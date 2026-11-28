@@ -113,6 +113,7 @@ export async function loadBookingsWithDetails(): Promise<BookingRow[]> {
       invoicedAt: b.invoicedAt,
       dropboxFolderLink: b.dropboxFolderLink,
       dropboxUploadLink: b.dropboxUploadLink,
+      dropboxUploadPath: b.dropboxUploadPath,
       galleryToken: b.galleryToken,
       shareToken: b.shareToken,
       stagingRequestsEnabled: b.stagingRequestsEnabled,

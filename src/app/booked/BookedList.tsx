@@ -73,6 +73,8 @@ export interface BookingWithDetails {
   dropboxFolderLink: string | null;
   /** Where a subcontracted photographer uploads the raw files — see src/lib/mediaUploads.ts. */
   dropboxUploadLink: string | null;
+  /** That folder's Dropbox path; its parent is the job folder for new jobs. */
+  dropboxUploadPath: string | null;
   galleryToken: string | null;
   /** The gallery's share link for non-clients (null until first copied). */
   shareToken: string | null;

@@ -643,11 +643,16 @@ Upload page (2026-11-21): the first time a shooter is put on a booking
 (`setBookingShooter`), it gets `bookings.upload_token` and the shooter's link
 is `gallery.lukashahn.media/upload/<upload_token>` (`src/app/upload/[token]`,
 gallery styling, public, token = access). Files go straight into the job's
-Dropbox folder `<DROPBOX_UPLOAD_ROOT>/<address>` (default `/Media Uploads`;
-made right after assigning, in `after()`, autorenamed " (1)" for a reshoot;
-path in `bookings.dropbox_upload_path`), so editing starts from Dropbox as
-before. `dropbox_upload_link` is now just a view link to that folder
-(Flambient import); older jobs' editor links are resolved back to their folder.
+Dropbox folder `<DROPBOX_JOBS_ROOT>/<address>/1 Shooter Upload` (default
+`/Subcontracted Jobs`; made right after assigning, in `after()`, the job
+folder autorenamed " (1)" for a reshoot; the "1 Shooter Upload" path is in
+`bookings.dropbox_upload_path`), so editing starts from Dropbox as before.
+`dropbox_upload_link` is now just a view link to that folder (Flambient
+import); older jobs' editor links are resolved back to their legacy
+`/Media Uploads` folder, which stays where it is. The app API's booking JSON
+carries `dropboxUploadPath` and `dropboxJobFolderPath` (the parent when the
+path ends in `1 Shooter Upload`, else null) so Flambient can reuse the job
+folder for `2 To Editor` / `3 From Editor`.
 The old "anyone can edit" Dropbox links made shooters sign in to Dropbox.
 Engine (`uploadEngine.ts`): files ≤150 MB upload browser → Dropbox through
 temporary upload links (`POST /api/upload/[token]` `action: links`), 4 at a

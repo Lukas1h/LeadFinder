@@ -205,10 +205,38 @@ function dropboxErrorTag(err: unknown): string | null {
   return typeof tag === "string" ? tag : null;
 }
 
-/** DROPBOX_UPLOAD_ROOT, as a path: leading slash, no trailing slash. */
+/** The shooter's raws folder inside a job folder (2026-11-28). */
+export const SHOOTER_UPLOAD_FOLDER = "1 Shooter Upload";
+
+/** DROPBOX_JOBS_ROOT, as a path: leading slash, no trailing slash. */
+function jobsRootPath(): string {
+  const raw = (process.env.DROPBOX_JOBS_ROOT ?? "").trim() || "/Subcontracted Jobs";
+  return `/${raw.replace(/^\/+/, "")}`.replace(/\/+$/, "");
+}
+
+/**
+ * DROPBOX_UPLOAD_ROOT, as a path: leading slash, no trailing slash. New jobs
+ * no longer live here — each one gets its own folder under jobsRootPath() —
+ * but legacy bookings' stored paths (and links) still point into it.
+ */
 function uploadRootPath(): string {
   const raw = (process.env.DROPBOX_UPLOAD_ROOT ?? "").trim() || "/Media Uploads";
   return `/${raw.replace(/^\/+/, "")}`.replace(/\/+$/, "");
+}
+
+/**
+ * The job folder around a stored upload path, when that path is the new
+ * layout's "<job folder>/1 Shooter Upload". Null for legacy
+ * "<DROPBOX_UPLOAD_ROOT>/<address>" paths, which have no job folder of their
+ * own — Flambient makes one under /Subcontracted Jobs for those.
+ */
+export function jobFolderPathFromUploadPath(path: string | null | undefined): string | null {
+  if (!path) return null;
+  const trimmed = path.replace(/\/+$/, "");
+  const suffix = `/${SHOOTER_UPLOAD_FOLDER}`;
+  if (!trimmed.endsWith(suffix)) return null;
+  const parent = trimmed.slice(0, -suffix.length);
+  return parent || null;
 }
 
 /** Creates the folder (and any missing parent), or returns the one that's already there. */
@@ -238,24 +266,42 @@ async function ensureFolder(path: string): Promise<string> {
 }
 
 /**
- * Makes a new `<DROPBOX_UPLOAD_ROOT>/<folderName>` for one job and returns its
- * path. `autorename`, so a reshoot at an address that already has a folder
- * gets "<address> (1)" instead of mixing its files into the old shoot's — the
- * path is stored on the booking, so the name only has to be unique once.
+ * Makes a new `<DROPBOX_JOBS_ROOT>/<folderName>` for one job and returns the
+ * `1 Shooter Upload` folder inside it — that upload path is what's stored on
+ * the booking, so the upload page and Flambient keep working unchanged.
+ *
+ * The job folder itself is `autorename`d, so a reshoot at an address that
+ * already has a folder gets "<address> (1)" instead of mixing its files into
+ * the old shoot's — the path is stored on the booking, so the name only has to
+ * be unique once. The 2 To Editor / 3 From Editor folders the editor workflow
+ * adds later sit beside the shooter's uploads.
  */
 export async function createUploadFolder(folderName: string): Promise<string> {
   const dbx = getClient();
-  await ensureFolder(uploadRootPath());
+  await ensureFolder(jobsRootPath());
   const res = await withDropboxRetry(() =>
-    dbx.filesCreateFolderV2({ path: `${uploadRootPath()}/${folderName}`, autorename: true })
+    dbx.filesCreateFolderV2({ path: `${jobsRootPath()}/${folderName}`, autorename: true })
   );
-  return res.result.metadata.path_display ?? res.result.metadata.path_lower!;
+  const jobPath = res.result.metadata.path_display ?? res.result.metadata.path_lower!;
+  return ensureFolder(`${jobPath}/${SHOOTER_UPLOAD_FOLDER}`);
 }
 
-/** Re-makes a stored upload folder if someone deleted or moved it in Dropbox. */
+/**
+ * Re-makes a stored upload folder if someone deleted or moved it in Dropbox.
+ * Two shapes exist: new jobs' "<job folder>/1 Shooter Upload" (re-make the job
+ * folder too), and legacy "<DROPBOX_UPLOAD_ROOT>/<address>" paths, which stay
+ * where their files and links already are.
+ */
 export async function ensureUploadFolder(path: string): Promise<string> {
-  await ensureFolder(uploadRootPath());
-  return ensureFolder(path);
+  const trimmed = path.replace(/\/+$/, "");
+  const jobPath = jobFolderPathFromUploadPath(trimmed);
+  if (jobPath) {
+    await ensureFolder(jobsRootPath());
+    await ensureFolder(jobPath);
+  } else {
+    await ensureFolder(uploadRootPath());
+  }
+  return ensureFolder(trimmed);
 }
 
 /**

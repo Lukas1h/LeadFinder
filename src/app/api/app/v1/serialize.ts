@@ -8,6 +8,7 @@ import type { MarketIndex } from "@/lib/markets";
 import type { BookingWithDetails } from "@/app/booked/BookedList";
 import type { LeadGroup, LeadListing } from "@/app/leads-data";
 import { GALLERY_ORIGIN } from "@/lib/siteUrls";
+import { jobFolderPathFromUploadPath } from "@/lib/dropbox";
 
 /**
  * DB rows → JSON for the iPhone app (/api/app/v1/*).
@@ -232,6 +233,11 @@ export function bookingJson(b: BookingWithDetails & { showcase?: boolean }, mk: 
     dropboxFolderLink: b.dropboxFolderLink,
     // The subcontracted shooter's raw-upload folder (lib/mediaUploads.ts); Flambient pulls it as an import source.
     dropboxUploadLink: b.dropboxUploadLink ?? null,
+    // That folder's path and, for jobs made under DROPBOX_JOBS_ROOT, the job
+    // folder around it ("<job>/1 Shooter Upload" → "<job>"). Null on older
+    // /Media Uploads jobs, which Flambient gives a fresh job folder instead.
+    dropboxUploadPath: b.dropboxUploadPath ?? null,
+    dropboxJobFolderPath: jobFolderPathFromUploadPath(b.dropboxUploadPath),
     galleryUrl: b.galleryToken ? `${GALLERY_ORIGIN}/${b.galleryToken}` : null,
     // A shoot worth showing other agents: cold follow-ups pitch it and the
     // portfolio page built for the reply leads with it (bookings.showcase).

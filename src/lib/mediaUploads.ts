@@ -4,8 +4,10 @@
  * A shooter only shoots; Lukas edits. A booking with a shooter gets an upload
  * page, <GALLERY_ORIGIN>/upload/<uploadToken> (src/app/upload/[token]), that
  * sends the files straight into the job's own Dropbox folder,
- * `<DROPBOX_UPLOAD_ROOT>/<address>` (default `/Media Uploads`), so editing
- * starts from Dropbox exactly as before. No Dropbox account or sign-in for the
+ * `<DROPBOX_JOBS_ROOT>/<address>/1 Shooter Upload` (default
+ * `/Subcontracted Jobs`), so editing starts from Dropbox exactly as before.
+ * The job folder is the one the editor workflow later adds `2 To Editor` and
+ * `3 From Editor` to. No Dropbox account or sign-in for the
  * shooter — the "anyone can edit" folder links this replaced make people sign
  * in to Dropbox before they can add anything.
  *
@@ -117,10 +119,12 @@ export async function ensureUploadToken(bookingId: string): Promise<string | nul
 }
 
 /**
- * The job's Dropbox folder, made on first use and stored. Older jobs that only
- * have an editor link get that link's folder, so new uploads land beside the
- * old ones. Also re-makes the folder if it was deleted. Gives new folders a
- * plain view link in dropbox_upload_link (Flambient imports from it).
+ * The job's Dropbox upload folder (`<job folder>/1 Shooter Upload` for new
+ * jobs), made on first use and stored. Older jobs that only have a legacy
+ * `/Media Uploads` path or an editor link keep that folder, so new uploads
+ * land beside the old ones. Also re-makes the folder if it was deleted. Gives
+ * new folders a plain view link in dropbox_upload_link (Flambient imports
+ * from it).
  */
 export async function ensureBookingUploadFolder(row: UploadBookingRow): Promise<string> {
   if (row.dropboxUploadPath) return ensureUploadFolder(row.dropboxUploadPath);
