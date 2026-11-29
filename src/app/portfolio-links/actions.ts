@@ -535,7 +535,12 @@ export async function savePortfolioTemplate(input: { id: string | null; name: st
     listings: c.listings ?? [],
     showTourOfHomes: c.showTourOfHomes ?? true,
     showOffer: c.showOffer ?? true,
-    streetOnly: c.streetOnly ?? false,
+    // Left out (a builder tab loaded before the setting existed): keep the saved value.
+    streetOnly:
+      c.streetOnly ??
+      (input.id
+        ? ((await db.select({ content: portfolioTemplates.content }).from(portfolioTemplates).where(eq(portfolioTemplates.id, input.id)))[0]?.content.streetOnly ?? false)
+        : false),
     video: c.video ?? null,
     leadPhoto: c.leadPhoto ?? null,
     ogImage: c.ogImage || null,
