@@ -454,6 +454,19 @@ export const bookings = pgTable("bookings", {
   // Paid = set: the "Subcontractors" expense that paid the editor, like
   // shooterExpenseId for the shooter.
   editorExpenseId: uuid("editor_expense_id").references((): AnyPgColumn => expenses.id, { onDelete: "set null" }),
+  // The exact editor cost in cents (Pixlmob charges e.g. $4.02). When set it
+  // wins over editorCost (which keeps the rounded dollars for older readers);
+  // null = use editorCost / the default. Added from the Pixlmob-balance work
+  // (drizzle/0009_editor_pixlmob_balance.sql) so the live columns stay in the
+  // schema even before that branch merges.
+  editorCostCents: integer("editor_cost_cents"),
+  // When the editor was marked paid and how: "expense" (the Paid button logged
+  // editorExpenseId) or "balance" (paid from the prepaid Pixlmob balance: the
+  // top-ups are the expenses, so no expense here; the cost still comes off the
+  // job's real revenue and profit). editorPaidReference = the Pixlmob order id.
+  editorPaidAt: timestamp("editor_paid_at", { withTimezone: true }),
+  editorPaidVia: text("editor_paid_via"),
+  editorPaidReference: text("editor_paid_reference"),
   shooterExpenseId: uuid("shooter_expense_id").references((): AnyPgColumn => expenses.id, { onDelete: "set null" }),
   // Internal notes — shown in the app and calendar, never on the invoice.
   notes: text("notes"),
