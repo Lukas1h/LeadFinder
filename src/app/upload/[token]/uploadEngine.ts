@@ -2,9 +2,9 @@
  * The shooter upload page's engine (no React in here; useUploader wraps it).
  *
  * Speed: files ≤150 MB (every photo) go from the browser straight to
- * Dropbox through temporary upload links — four at a time, links fetched
+ * Dropbox through temporary upload links — six at a time, links fetched
  * ahead in batches — so they never pass through this app. Bigger files
- * (video, drone clips) go as a Dropbox upload session, 4 MiB chunks, three
+ * (video, drone clips) go as a Dropbox upload session, 4 MiB chunks, four
  * at a time, through /api/upload/[token]/large.
  *
  * Reliability: every request retries with backoff; a dropped connection
@@ -54,9 +54,9 @@ export interface PickedFile {
 
 const DIRECT_MAX = 150 * 1024 * 1024;
 const CHUNK = 4 * 1024 * 1024;
-const FILE_WORKERS = 4;
+const FILE_WORKERS = 6;
 const MAX_LARGE_AT_ONCE = 2;
-const CHUNKS_PER_FILE = 3;
+const CHUNKS_PER_FILE = 4;
 const MAX_ATTEMPTS = 8;
 const STALL_MS = 60_000;
 const LINK_BATCH = 12;

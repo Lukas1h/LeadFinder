@@ -28,6 +28,8 @@ import {
   ensureUploadFolder,
   folderPathFromSharedLink,
   createViewLink,
+  listFolderFiles,
+  type FolderFile,
 } from "./dropbox";
 import { firstName } from "./sms";
 import { GALLERY_ORIGIN } from "./siteUrls";
@@ -474,4 +476,22 @@ export function safeRelativePath(raw: unknown): string | null {
 /** The job's folder path — stored, or made now. */
 export async function uploadFolderFor(row: UploadBookingRow): Promise<string> {
   return row.dropboxUploadPath ?? ensureBookingUploadFolder(row);
+}
+
+/**
+ * The job's folder and every file already in it. Lists the stored folder
+ * straight away and only re-makes it (up to six Dropbox calls) when that
+ * fails, so the upload page is ready to go a couple of seconds sooner. A
+ * deleted folder isn't fatal anyway: uploads recreate missing parents.
+ */
+export async function uploadFolderListing(row: UploadBookingRow): Promise<{ folder: string; files: FolderFile[] }> {
+  if (row.dropboxUploadPath) {
+    try {
+      return { folder: row.dropboxUploadPath, files: await listFolderFiles(row.dropboxUploadPath) };
+    } catch (err) {
+      console.error("uploadFolderListing: stored folder didn't list; re-making it", err);
+    }
+  }
+  const folder = await ensureBookingUploadFolder(row);
+  return { folder, files: await listFolderFiles(folder) };
 }

@@ -43,3 +43,8 @@ ALTER TABLE "media_import_files" ADD COLUMN IF NOT EXISTS "dropbox_job_id" text;
 CREATE INDEX IF NOT EXISTS "media_imports_booking_idx" ON "media_imports" ("booking_id", "created_at");
 CREATE INDEX IF NOT EXISTS "media_imports_status_idx" ON "media_imports" ("status");
 CREATE INDEX IF NOT EXISTS "media_import_files_import_status_idx" ON "media_import_files" ("import_id", "status");
+
+-- Resumable streamed copies and a cap on save_url jobs that never finish (2026-11-28).
+ALTER TABLE "media_import_files" ADD COLUMN IF NOT EXISTS "job_started_at" timestamp with time zone;
+ALTER TABLE "media_import_files" ADD COLUMN IF NOT EXISTS "upload_session_id" text;
+ALTER TABLE "media_import_files" ADD COLUMN IF NOT EXISTS "uploaded_bytes" bigint DEFAULT 0 NOT NULL;

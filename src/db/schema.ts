@@ -1747,6 +1747,11 @@ export const mediaImportFiles = pgTable("media_import_files", {
   attempts: integer("attempts").notNull().default(0),
   /** Dropbox save_url job, when Dropbox is fetching the file directly (no Vercel transfer). */
   dropboxJobId: text("dropbox_job_id"),
+  /** When that save_url job was submitted, so one Dropbox never finishes is given up on. */
+  jobStartedAt: timestamp("job_started_at", { withTimezone: true }),
+  /** A streamed copy's Dropbox upload session and how much of it is in, so a run that ends mid-file resumes there. */
+  uploadSessionId: text("upload_session_id"),
+  uploadedBytes: bigint("uploaded_bytes", { mode: "number" }).notNull().default(0),
   error: text("error"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

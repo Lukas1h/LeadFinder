@@ -143,14 +143,21 @@ function folderEntries(html: string): FolderEntry[] {
  * (and the cookie it came with) is replayed once.
  */
 export async function openGoogleDriveFile(
-  id: string
+  id: string,
+  options?: { start?: number; signal?: AbortSignal }
 ): Promise<{ response: Response; filename: string; size: number | null }> {
+  // `start`: resume a copy part-way (206 = honoured, 200 = whole file sent).
+  const range: Record<string, string> = options?.start ? { Range: `bytes=${options.start}-` } : {};
   const first = await fetch(googleDriveDirectUrl(id), {
-    headers: { "User-Agent": USER_AGENT },
+    headers: { "User-Agent": USER_AGENT, ...range },
     redirect: "follow",
     cache: "no-store",
+    signal: options?.signal,
   });
-  if (!first.ok) throw new Error(`Google Drive returned ${first.status}`);
+  if (!first.ok) {
+    await first.body?.cancel().catch(() => {});
+    throw new Error(`Google Drive returned ${first.status}`);
+  }
   if (first.headers.get("content-disposition")) return downloadResult(first, id);
 
   const html = await first.text();
@@ -172,9 +179,10 @@ export async function openGoogleDriveFile(
   if (uuid) retryUrl.searchParams.set("uuid", uuid);
 
   const retry = await fetch(retryUrl, {
-    headers: { "User-Agent": USER_AGENT, ...(cookies ? { Cookie: cookies } : {}) },
+    headers: { "User-Agent": USER_AGENT, ...range, ...(cookies ? { Cookie: cookies } : {}) },
     redirect: "follow",
     cache: "no-store",
+    signal: options?.signal,
   });
   if (!retry.ok) throw new Error(`Google Drive returned ${retry.status}`);
   if (!retry.headers.get("content-disposition")) {

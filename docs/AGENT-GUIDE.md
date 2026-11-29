@@ -673,9 +673,12 @@ path ends in `1 Shooter Upload`, else null) so Flambient can reuse the job
 folder for `2 To Editor` / `3 From Editor`.
 The old "anyone can edit" Dropbox links made shooters sign in to Dropbox.
 Engine (`uploadEngine.ts`): files ≤150 MB upload browser → Dropbox through
-temporary upload links (`POST /api/upload/[token]` `action: links`), 4 at a
-time; bigger ones as a Dropbox concurrent upload session in 4 MiB chunks via
-`/api/upload/[token]/large`. Retries with backoff, pauses while offline,
+temporary upload links (`POST /api/upload/[token]` `action: links`), 6 at a
+time; bigger ones as a Dropbox concurrent upload session in 4 MiB chunks
+(4 at once per file, 2 big files at once) via `/api/upload/[token]/large`.
+The page's folder listing (`uploadFolderListing`) lists the stored folder
+straight away and only re-makes it when that fails, so uploads start sooner.
+Retries with backoff, pauses while offline,
 aborts a transfer with no progress for 60 s, keeps the screen awake, and
 skips files already in the folder with the same path and size (so reopening
 the link resumes). Nothing is ever overwritten (`add` + autorename).
@@ -696,19 +699,28 @@ skips files already in the job's `1 Shooter Upload` folder by path/size,
 records the rest in `media_imports` / `media_import_files`, and starts a normal
 `upload_batches` row so the booking dialog shows "Uploading — x/y files".
 The copy runs in the request's `after()` and continues in
-`/api/cron/media-imports` (every minute, `vercel.json`). Google Drive files
-and Dropbox single-file links first try the cheap path: a one-byte probe
-checks the source really returns file bytes, then `files/save_url` makes
-**Dropbox fetch the URL itself**, so those bytes never pass through Vercel.
-Probes and submissions run ten at a time, up to 100 jobs per run, so a
-250-file shoot is minutes, not half an hour. The job id lives in
-`media_import_files.dropbox_job_id` while it runs, and completion is polled by
-the after-run and cron. Anything without a direct per-file URL (notably a
-Dropbox *folder* link), or whose `save_url` job fails, falls back to streaming
-source → this app → a Dropbox upload session. Per-file status makes a
-timed-out run resume. A file gets 3 tries, then counts as failed; subfolders
-are preserved, and nothing is overwritten (`add` + autorename; `save_url`
-auto-renames conflicts too). Google Drive folders are capped at 5,000 files.
+`/api/cron/media-imports` (every minute, `vercel.json`, up to 3 imports side
+by side). One run owns an import at a time (status/`last_activity_at` claim,
+refreshed by a 15 s heartbeat; a run that ends with files left sets it back
+to `queued` so the next cron minute picks it straight up). Inside a run six
+lanes copy files at once, each claiming one with `FOR UPDATE SKIP LOCKED`.
+Google Drive files and Dropbox single-file links first try the cheap path: a
+one-byte probe checks the source really returns file bytes, then
+`files/save_url` makes **Dropbox fetch the URL itself**, so those bytes never
+pass through Vercel (up to 20 jobs in flight per import; past that, lanes
+stream instead so both paths stay busy). The job id lives in
+`media_import_files.dropbox_job_id` (`job_started_at` when submitted; a job
+still running after 30 min is abandoned and streamed), and a poller settles
+finished jobs every 3 s during the run. Anything without a direct per-file
+URL (notably a Dropbox *folder* link), or whose `save_url` job fails, streams
+source → this app → a Dropbox upload session in 8 MiB chunks. After every
+chunk the file's `upload_session_id` / `uploaded_bytes` are saved, so a run
+that hits its deadline (or dies) mid-file resumes there with a Range request
+(both Drive and Dropbox honour it) instead of starting a multi-GB video over;
+a source silent for 90 s is dropped and retried. A file gets 3 tries (a
+deadline hand-off doesn't count), then counts as failed; subfolders are
+preserved, and nothing is overwritten (`add` + autorename; `save_url`
+auto-renames conflicts too). Links are capped at 5,000 files.
 Private/password-protected links fail on the shooter's page with a "make sure
 it's Anyone with the link" message.
 The booking dialog shows the upload batch state live

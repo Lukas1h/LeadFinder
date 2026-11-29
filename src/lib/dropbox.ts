@@ -439,14 +439,18 @@ export async function listSharedLinkFiles(url: string): Promise<SharedLinkListin
  * One file's bytes from a Dropbox shared link, streamed. `path` is relative to
  * the link's folder (omit for a single-file link). The response body goes
  * straight into a Dropbox upload session in the importer; the size comes from
- * the Dropbox-API-Result header when present.
+ * the Dropbox-API-Result header when present. `start` asks for the bytes from
+ * that offset on (a resumed copy): a 206 means Dropbox honoured it, a 200 means
+ * it sent the whole file instead.
  */
 export async function openSharedLinkFile(
   url: string,
-  path?: string | null
+  path?: string | null,
+  options?: { start?: number; signal?: AbortSignal }
 ): Promise<{ response: Response; size: number | null }> {
   const dbx = getClient();
   const linkPath = path ? (path.startsWith("/") ? path : `/${path}`) : null;
+  const start = options?.start ?? 0;
   const response = await withDropboxRetry(async () => {
     const auth = (dbx as unknown as { auth: { checkAndRefreshAccessToken(): Promise<void>; getAccessToken(): string } }).auth;
     await auth.checkAndRefreshAccessToken();
@@ -456,10 +460,13 @@ export async function openSharedLinkFile(
       headers: {
         Authorization: `Bearer ${auth.getAccessToken()}`,
         "Dropbox-API-Arg": arg.replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")),
+        ...(start > 0 ? { Range: `bytes=${start}-` } : {}),
       },
       cache: "no-store",
+      signal: options?.signal,
     });
     if (res.status === 429 || res.status >= 500) {
+      await res.body?.cancel().catch(() => {});
       throw Object.assign(new Error(`Dropbox shared link ${res.status}`), { status: res.status, headers: res.headers });
     }
     return res;
@@ -480,7 +487,6 @@ export async function openSharedLinkFile(
   }
   return { response, size };
 }
-
 
 /**
  * A one-file upload URL the browser POSTs the bytes to directly
@@ -551,6 +557,37 @@ export async function uploadSessionAppend(sessionId: string, offset: number, clo
   if (res.ok) return;
   const text = await res.text();
   if (res.status === 409 && text.includes("incorrect_offset")) return;
+  throw Object.assign(new Error(`Dropbox append ${res.status}: ${text}`), { status: res.status });
+}
+
+/** The upload session is gone or out of step: the copy has to start the file over. */
+export class UploadSessionRestartError extends Error {}
+
+/**
+ * One chunk of a *sequential* session (the link importer). A retry of a chunk
+ * Dropbox already took answers incorrect_offset with correct_offset just past
+ * it — that's success. Any other mismatch, or a session Dropbox no longer
+ * has, throws UploadSessionRestartError.
+ */
+export async function uploadSessionAppendSequential(
+  sessionId: string,
+  offset: number,
+  close: boolean,
+  body: ArrayBuffer | Uint8Array
+): Promise<void> {
+  const res = await contentCall("upload_session/append_v2", { cursor: { session_id: sessionId, offset }, close }, body);
+  if (res.ok) return;
+  const text = await res.text();
+  if (res.status === 409 && text.includes("incorrect_offset")) {
+    let correct: number | null = null;
+    try {
+      const parsed = JSON.parse(text) as { error?: { correct_offset?: number } };
+      correct = typeof parsed.error?.correct_offset === "number" ? parsed.error.correct_offset : null;
+    } catch {}
+    if (correct === offset + body.byteLength) return;
+    throw new UploadSessionRestartError(`Dropbox session out of step (at ${correct}, sent ${offset})`);
+  }
+  if (res.status === 404 || res.status === 409) throw new UploadSessionRestartError(`Dropbox session gone: ${text.slice(0, 200)}`);
   throw Object.assign(new Error(`Dropbox append ${res.status}: ${text}`), { status: res.status });
 }
 

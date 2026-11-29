@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse, after } from "next/server";
-import { listFolderFiles, temporaryUploadLink, TEMP_LINK_MAX_BYTES } from "@/lib/dropbox";
+import { temporaryUploadLink, TEMP_LINK_MAX_BYTES } from "@/lib/dropbox";
 import {
   bookingByUploadToken,
-  ensureBookingUploadFolder,
   finishUploadBatch,
   recordUploadProgress,
   safeRelativePath,
   startUploadBatch,
   uploadFolderFor,
+  uploadFolderListing,
 } from "@/lib/mediaUploads";
 import { runMediaImport, startMediaShareImport } from "@/lib/mediaImport";
 
@@ -32,9 +32,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
   const row = await bookingByUploadToken(token);
   if (!row) return NextResponse.json({ error: "This upload link isn't valid" }, { status: 404 });
   try {
-    // ensure (not just read) so a folder deleted in Dropbox comes back before uploads start.
-    const folder = await ensureBookingUploadFolder(row);
-    return NextResponse.json({ files: await listFolderFiles(folder) }, { headers: NO_STORE });
+    const { files } = await uploadFolderListing(row);
+    return NextResponse.json({ files }, { headers: NO_STORE });
   } catch (err) {
     console.error("upload: list failed", err);
     return NextResponse.json({ error: "Couldn't reach Dropbox" }, { status: 502, headers: NO_STORE });
@@ -71,7 +70,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
           files.map(async (f: { path?: unknown; size?: unknown }) => {
             const rel = safeRelativePath(f?.path);
             if (!rel || Number(f?.size) > TEMP_LINK_MAX_BYTES) return null;
-            return temporaryUploadLink(`${folder}/${rel}`);
+            // One bad link is a null (the page asks again), not a failed batch.
+            return temporaryUploadLink(`${folder}/${rel}`).catch((err) => {
+              console.error("upload: temporary link failed", err);
+              return null;
+            });
           })
         );
         return NextResponse.json({ links }, { headers: NO_STORE });
@@ -95,7 +98,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
         if (result.importId) {
           const importId = result.importId;
           // List + start immediately instead of waiting for the next cron pass.
-          after(() => runMediaImport(importId, { deadline: Date.now() + 4 * 60 * 1000 }));
+          after(() => runMediaImport(importId, { deadline: Date.now() + 3.5 * 60 * 1000 }));
         }
         return NextResponse.json(
           { url: result.url, kind: result.kind, files: result.files, skipped: result.skipped },
