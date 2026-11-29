@@ -281,7 +281,9 @@ it never counts twice, and Profit First (cash basis) counts paid shooters and ed
 Subcontractors expenses. The tax view keeps billed revenue and actual deductible
 expenses. Putting a shooter on a booking with no pay given defaults the
 pay from their rates and the job's line items (`defaultShooterPay` in
-`src/lib/shooters.ts`); an explicit pay wins. Drive minutes = `startMinutes
+`src/lib/shooterPay.ts`); an explicit pay wins. The booking dialog's
+shooter form prefills the same way: picking a known shooter fills in
+their phone and that rate-card pay before saving. Drive minutes = `startMinutes
 + straight-line miles × minutesPerMile` from the listing's geocode, else its
 town's coordinates. A listing's **owner** is its nearest main shooter within their
 `max_minutes` (`ownerMinutes`). The Photo / Video / Backup sections of a shooter-market

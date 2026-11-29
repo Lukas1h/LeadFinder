@@ -6,7 +6,7 @@
  * log a payment exactly the way the web does.
  */
 
-import { listEditors, listShooters, setBookingEditor, setBookingShooter, setEditorPaid, setShooterPaid } from "@/lib/shooters";
+import { listEditors, listShooters, setBookingEditor, setBookingShooter, setEditorPaid, setShooterPaid, type ShooterOption } from "@/lib/shooters";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { bookings } from "@/db/schema";
@@ -44,8 +44,9 @@ export async function markShooterPaid(bookingId: string, paid: boolean): Promise
   return setShooterPaid(bookingId, paid);
 }
 
-/** Every shooter on file, for the booking form's picker. */
-export async function getShooters(): Promise<{ id: string; name: string }[]> {
+/** Every shooter on file, for the booking form's picker — phone and rate card
+ * included, so picking one can prefill its number and this job's pay. */
+export async function getShooters(): Promise<ShooterOption[]> {
   return listShooters();
 }
 

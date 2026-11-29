@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Users, Check, RotateCcw, Pencil, Plus, X, Copy, MessageSquare, ExternalLink } from "lucide-react";
 import { saveBookingShooter, markShooterPaid, getShooters, getBookingUploadLink, getBookingUploadStatus } from "./shooterActions";
+import type { ShooterOption } from "@/lib/shooterReads";
+import { defaultShooterPay } from "@/lib/shooterPay";
 import type { BookingUploadStatus } from "@/lib/mediaUploads";
 import { stageIndex } from "@/lib/bookingStages";
 import { formatPhone, formatPrice } from "@/lib/format";
@@ -119,7 +121,11 @@ export function ShooterSection({ booking }: { booking: BookingWithDetails }) {
   const [name, setName] = useState(shooter?.name ?? "");
   const [phone, setPhone] = useState(shooter?.phone ?? "");
   const [pay, setPay] = useState(shooter?.pay != null ? String(shooter.pay) : "");
-  const [suggestions, setSuggestions] = useState<{ id: string; name: string }[]>([]);
+  const [suggestions, setSuggestions] = useState<ShooterOption[]>([]);
+  // The shooter whose phone and pay the form last filled in off their record,
+  // so picking a different shooter refills both, while re-typing the same
+  // name never clobbers a manual edit to either field.
+  const [filledFrom, setFilledFrom] = useState<string | null>(null);
   const [uploadLink, setUploadLink] = useState(booking.dropboxUploadLink);
   const [copied, setCopied] = useState(false);
 
@@ -131,8 +137,28 @@ export function ShooterSection({ booking }: { booking: BookingWithDetails }) {
     setName(shooter?.name ?? "");
     setPhone(shooter?.phone ?? "");
     setPay(shooter?.pay != null ? String(shooter.pay) : "");
+    // The fields above already carry this shooter's record, so picking them
+    // again shouldn't overwrite anything.
+    setFilledFrom(shooter?.id ?? null);
     setEditing(true);
     getShooters().then(setSuggestions).catch(() => {});
+  };
+
+  /**
+   * Typing or picking a name in the shooter field. Naming a shooter on file
+   * fills in their phone and the pay their rate card gives this job's line
+   * items (photos pay `photo`, photos + drone the bundle — see
+   * defaultShooterPay); a name that matches nobody (a new shooter, or
+   * mid-typing) leaves the other fields exactly as they are.
+   */
+  const changeName = (value: string) => {
+    setName(value);
+    const match = suggestions.find((s) => s.name.toLowerCase() === value.trim().toLowerCase());
+    if (!match || match.id === filledFrom) return;
+    setFilledFrom(match.id);
+    setPhone(match.phone ?? "");
+    const suggested = defaultShooterPay(match.rates, booking.lineItems.map((li) => li.description));
+    setPay(suggested != null ? String(suggested) : "");
   };
 
   const act = (fn: () => Promise<{ error?: string }>, done: string, after?: () => void) => {
@@ -174,7 +200,7 @@ export function ShooterSection({ booking }: { booking: BookingWithDetails }) {
           <Input
             list={listId}
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => changeName(e.target.value)}
             placeholder="Name"
             className="h-8 w-36"
             autoFocus

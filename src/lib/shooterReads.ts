@@ -7,6 +7,7 @@
 import { asc, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { expenses, shooters } from "@/db/schema";
+import type { ShooterRates } from "@/db/schema";
 import { editorCost } from "@/lib/markets";
 
 /** The shooter on one booking, as the Booked page and the app show it. */
@@ -33,9 +34,24 @@ export interface BookingShooter {
   expenseId: string | null;
 }
 
+/**
+ * A shooter as a picker option: their number and rate card ride along so the
+ * form picking them can prefill the phone and the pay their rates give the
+ * job's line items (lib/shooterPay.ts).
+ */
+export interface ShooterOption {
+  id: string;
+  name: string;
+  phone: string | null;
+  rates: ShooterRates;
+}
+
 /** Every shooter on file, for the picker on a booking. */
-export async function listShooters(): Promise<{ id: string; name: string }[]> {
-  return db.select({ id: shooters.id, name: shooters.name }).from(shooters).orderBy(asc(shooters.name));
+export async function listShooters(): Promise<ShooterOption[]> {
+  return db
+    .select({ id: shooters.id, name: shooters.name, phone: shooters.phone, rates: shooters.rates })
+    .from(shooters)
+    .orderBy(asc(shooters.name));
 }
 
 /**

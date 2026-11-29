@@ -12,7 +12,9 @@
 
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-export { shootersByBookingId, listShooters, type BookingShooter } from "./shooterReads";
+export { shootersByBookingId, listShooters, type BookingShooter, type ShooterOption } from "./shooterReads";
+export { defaultShooterPay } from "./shooterPay";
+import { defaultShooterPay } from "./shooterPay";
 import { db } from "@/db";
 import { bookingLineItems, bookings, expenses, listings, shooters, type ShooterRates } from "@/db/schema";
 import type { BookingStage } from "@/lib/bookingStages";
@@ -92,42 +94,9 @@ async function findOrCreateShooter(
   return row;
 }
 
-/**
- * What a job's line items say a shooter should be paid off their rate card,
- * in whole dollars; null when the card can't answer it.
- *
- * Shooter-market jobs are priced per kind of work, so the booking's line items
- * pick the rate: a video job pays `video` (plus `photo` when there are photo
- * items too, since that's extra work), photos + drone/aerial pays the
- * `photoDrone` bundle (or `photo` + `drone` when both are set separately),
- * photos alone pay `photo`, and a drone-only job pays `drone`. Anything the
- * card has no number for is skipped; if that leaves nothing, the pay stays
- * empty for Lukas to fill in, exactly as it did before rate cards existed.
- * Descriptions are matched case-insensitively.
- */
-export function defaultShooterPay(
-  rates: ShooterRates | null | undefined,
-  lineItemDescriptions: readonly string[]
-): number | null {
-  const descriptions = lineItemDescriptions.map((d) => d.toLowerCase());
-  const has = (pattern: RegExp) => descriptions.some((d) => pattern.test(d));
-  const photo = has(/photo/);
-  const video = has(/video/);
-  const drone = has(/drone|aerial/);
-  if (!photo && !video && !drone) return null;
-
-  if (video) {
-    if (rates?.video == null) return null;
-    // Photos alongside the video are extra work on the same visit.
-    return rates.video + (photo ? (rates.photo ?? 0) : 0);
-  }
-  if (photo && drone) {
-    if (rates?.photoDrone != null) return rates.photoDrone;
-    return rates?.photo != null && rates.drone != null ? rates.photo + rates.drone : null;
-  }
-  if (photo) return rates?.photo ?? null;
-  return rates?.drone ?? null;
-}
+// defaultShooterPay (rate card + line items → pay) now lives in its own module,
+// lib/shooterPay.ts, so the client-side booking dialog can prefill a picked
+// shooter's pay with it; re-exported above.
 
 /** The Booked page and Finances both show shooter money, so both refresh. */
 function revalidateShooterPaths() {
