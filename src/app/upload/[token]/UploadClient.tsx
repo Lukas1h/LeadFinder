@@ -197,9 +197,9 @@ export function UploadClient({
               {sentFiles === 0
                 ? "Everything in that link is already in Dropbox."
                 : sentFiles != null
-                  ? `Link received — copying ${sentFiles} file${sentFiles === 1 ? "" : "s"} into Dropbox. You can close this page.${
+                  ? `Link received — copying ${sentFiles} file${sentFiles === 1 ? "" : "s"} into Dropbox${
                       sentSkipped > 0 ? ` (${sentSkipped} already there)` : ""
-                    }`
+                    }. You can close this page.`
                   : "Link received — the files are copied into Dropbox automatically. You can close this page."}
             </span>
             <span className="flex w-full min-w-0 items-center gap-2">
