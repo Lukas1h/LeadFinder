@@ -1730,7 +1730,7 @@ export const mediaImports = pgTable("media_imports", {
 
 export type MediaImport = typeof mediaImports.$inferSelect;
 
-export const MEDIA_IMPORT_FILE_STATUSES = ["pending", "uploading", "done", "failed"] as const;
+export const MEDIA_IMPORT_FILE_STATUSES = ["pending", "uploading", "saving", "done", "failed"] as const;
 export type MediaImportFileStatus = (typeof MEDIA_IMPORT_FILE_STATUSES)[number];
 
 export const mediaImportFiles = pgTable("media_import_files", {
@@ -1746,6 +1746,8 @@ export const mediaImportFiles = pgTable("media_import_files", {
   size: bigint("size", { mode: "number" }),
   status: text("status").$type<MediaImportFileStatus>().notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),
+  /** Dropbox save_url job, when Dropbox is fetching the file directly (no Vercel transfer). */
+  dropboxJobId: text("dropbox_job_id"),
   error: text("error"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

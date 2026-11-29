@@ -680,12 +680,19 @@ skips files already in the job's `1 Shooter Upload` folder by path/size,
 records the rest in `media_imports` / `media_import_files`, and starts a normal
 `upload_batches` row so the booking dialog shows "Uploading — x/y files".
 The copy runs in the request's `after()` and continues in
-`/api/cron/media-imports` (every minute, `vercel.json`): each file streams
-source → this app → a Dropbox upload session, and per-file status makes a
-timed-out run resume. A file gets 3 tries, then counts as failed; subfolders
-are preserved, and nothing is overwritten (`add` + autorename). Google Drive
-folders are capped at 5,000 files. Private/password-protected links fail on
-the shooter's page with a "make sure it's Anyone with the link" message.
+`/api/cron/media-imports` (every minute, `vercel.json`). Google Drive files
+and Dropbox single-file links first try the cheap path: a one-byte probe
+checks the source really returns file bytes, then `files/save_url` makes
+**Dropbox fetch the URL itself**, so those bytes never pass through Vercel;
+the job id lives in `media_import_files.dropbox_job_id` while it runs, and
+completion is polled by the after-run and cron. Anything without a direct
+per-file URL (notably a Dropbox *folder* link), or whose `save_url` job fails,
+falls back to streaming source → this app → a Dropbox upload session. Per-file
+status makes a timed-out run resume. A file gets 3 tries, then counts as
+failed; subfolders are preserved, and nothing is overwritten (`add` +
+autorename; `save_url` auto-renames conflicts too). Google Drive folders are
+capped at 5,000 files. Private/password-protected links fail on the shooter's
+page with a "make sure it's Anyone with the link" message.
 The booking dialog shows the upload batch state live
 (`getBookingUploadStatus`: not opened / opened / uploading / stalled = no
 progress for 10 min / finished), an Open in Dropbox link, and "Sent a Google

@@ -571,3 +571,44 @@ export async function uploadEmptyFile(path: string): Promise<{ path: string; siz
   );
   return { path: res.result.path_display ?? path, size: res.result.size };
 }
+
+export type SaveUrlStart =
+  | { status: "complete"; path: string; size: number }
+  | { status: "pending"; jobId: string };
+
+/**
+ * Asks Dropbox to fetch a URL itself and save it at `path` (creating parent
+ * folders, and auto-renaming on a name conflict — tested). The bytes never
+ * pass through this app, which is the cheap import path for public Google
+ * Drive photos and Dropbox file links. `path` must stay under the job folder.
+ */
+export async function saveUrlToDropbox(path: string, url: string): Promise<SaveUrlStart> {
+  const res = await withDropboxRetry(() => getClient().filesSaveUrl({ path, url }));
+  const result = res.result;
+  if (result[".tag"] === "complete") {
+    return { status: "complete", path: result.path_display ?? path, size: result.size };
+  }
+  const jobId = (result as { async_job_id?: string }).async_job_id;
+  if (!jobId) throw new Error("Dropbox save_url returned no job id");
+  return { status: "pending", jobId };
+}
+
+export type SaveUrlStatus =
+  | { status: "in_progress" }
+  | { status: "complete"; path: string; size: number }
+  | { status: "failed"; error: string };
+
+/** One poll of a save_url job. Dropbox fetches the URL server-side; no bytes here either. */
+export async function checkSaveUrlJob(jobId: string): Promise<SaveUrlStatus> {
+  const res = await withDropboxRetry(() => getClient().filesSaveUrlCheckJobStatus({ async_job_id: jobId }));
+  const result = res.result;
+  if (result[".tag"] === "in_progress") return { status: "in_progress" };
+  if (result[".tag"] === "complete") {
+    return { status: "complete", path: result.path_display ?? "", size: result.size };
+  }
+  if (result[".tag"] === "failed") {
+    const failed = (result as { failed?: { ".tag"?: string } }).failed;
+    return { status: "failed", error: failed?.[".tag"] ?? "Dropbox couldn't fetch that file" };
+  }
+  return { status: "failed", error: "Dropbox returned an unexpected save_url status" };
+}

@@ -32,10 +32,13 @@ CREATE TABLE IF NOT EXISTS "media_import_files" (
   "size" bigint,
   "status" text DEFAULT 'pending' NOT NULL,
   "attempts" integer DEFAULT 0 NOT NULL,
+  "dropbox_job_id" text,
   "error" text,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
+
+ALTER TABLE "media_import_files" ADD COLUMN IF NOT EXISTS "dropbox_job_id" text;
 
 CREATE INDEX IF NOT EXISTS "media_imports_booking_idx" ON "media_imports" ("booking_id", "created_at");
 CREATE INDEX IF NOT EXISTS "media_imports_status_idx" ON "media_imports" ("status");

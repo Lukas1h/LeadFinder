@@ -13,10 +13,10 @@
  * before the next run, so a timed-out function resumes rather than restarts.
  */
 
-import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { bookings, mediaImportFiles, mediaImports, uploadBatches, type MediaImport } from "@/db/schema";
+import { bookings, mediaImportFiles, mediaImports, uploadBatches, type MediaImport, type MediaImportFile } from "@/db/schema";
 import {
   ensureBookingUploadFolder,
   finishUploadBatch,
@@ -32,15 +32,17 @@ import {
   type UploadBookingRow,
 } from "./mediaUploads";
 import {
+  checkSaveUrlJob,
   listFolderFiles,
   listSharedLinkFiles,
   openSharedLinkFile,
+  saveUrlToDropbox,
   uploadEmptyFile,
   uploadSessionAppend,
   uploadSessionFinish,
   uploadSessionStart,
 } from "./dropbox";
-import { listGoogleDriveFiles, openGoogleDriveFile } from "./googleDrive";
+import { googleDriveDirectUrl, listGoogleDriveFiles, openGoogleDriveFile } from "./googleDrive";
 import { broadcastPush } from "./push";
 
 /** Give a broken file three tries across runs, then let the batch report it. */
@@ -51,6 +53,10 @@ const STALE_IMPORT_MS = 2 * 60 * 1000;
 const STALE_FILE_MS = 10 * 60 * 1000;
 const MAX_FILES = 5000;
 const CHUNK_BYTES = 8 * 1024 * 1024;
+/** Don't fire an unbounded burst of save_url jobs at Dropbox in one run. */
+const MAX_SAVE_URL_SUBMISSIONS = 50;
+/** Poll at most this many in-flight save_url jobs per run. */
+const MAX_SAVE_URL_POLLS = 100;
 
 export interface MediaImportStartResult {
   importId?: string;
@@ -270,7 +276,21 @@ export async function runMediaImport(
     return markImportError(importId, "Couldn't get the job's Dropbox folder ready.", claimed.batchId);
   }
 
-  // Reset files a dead worker left mid-upload, so this run retries them.
+  // Reset files a dead worker left mid-upload, so this run retries them. A
+  // file waiting on a save_url job goes back to "saving" (keep its job id);
+  // anything else restarts from pending.
+  const staleFile = new Date(Date.now() - STALE_FILE_MS);
+  await db
+    .update(mediaImportFiles)
+    .set({ status: "saving", updatedAt: new Date() })
+    .where(
+      and(
+        eq(mediaImportFiles.importId, importId),
+        eq(mediaImportFiles.status, "uploading"),
+        isNotNull(mediaImportFiles.dropboxJobId),
+        lt(mediaImportFiles.updatedAt, staleFile)
+      )
+    );
   await db
     .update(mediaImportFiles)
     .set({ status: "pending", updatedAt: new Date() })
@@ -278,7 +298,8 @@ export async function runMediaImport(
       and(
         eq(mediaImportFiles.importId, importId),
         eq(mediaImportFiles.status, "uploading"),
-        lt(mediaImportFiles.updatedAt, new Date(Date.now() - STALE_FILE_MS))
+        isNull(mediaImportFiles.dropboxJobId),
+        lt(mediaImportFiles.updatedAt, staleFile)
       )
     );
 
@@ -297,6 +318,11 @@ export async function runMediaImport(
     }
   }
 
+  // Finish any save_url jobs Dropbox ran for us. These files never came
+  // through this app; a poll is all that's left.
+  await pollSavingFiles(row, batchId, importId, deadline);
+
+  let saveUrlSubmissions = 0;
   for (;;) {
     if (Date.now() >= deadline) break;
     const [current] = await db
@@ -316,6 +342,11 @@ export async function runMediaImport(
       .limit(1);
     if (!next) break;
 
+    // Leave save_url-eligible files pending if this run has used its budget
+    // of Dropbox jobs; the next run picks them up without a failed attempt.
+    const nextDirect = next.attempts === 0 ? directUrlFor(claimed, next) : null;
+    if (nextDirect && saveUrlSubmissions >= MAX_SAVE_URL_SUBMISSIONS) break;
+
     const [file] = await db
       .update(mediaImportFiles)
       .set({
@@ -329,28 +360,33 @@ export async function runMediaImport(
 
     await db.update(mediaImports).set({ lastActivityAt: new Date() }).where(eq(mediaImports.id, importId));
 
+    // First try the cheap path: Dropbox fetches the file itself. Only on a
+    // file's first attempt, and only when the source exposes a direct URL
+    // (Google Drive, or a Dropbox single-file link). A failed job falls back
+    // to streaming on the retry rather than re-submitting forever.
+    const direct = file.attempts === 1 ? directUrlFor(claimed, file) : null;
+    if (direct && (await probeDirectUrl(direct))) {
+      try {
+        const saved = await saveUrlToDropbox(`${folder.replace(/\/+$/, "")}/${file.targetPath}`, direct);
+        saveUrlSubmissions++;
+        if (saved.status === "complete") {
+          await markFileDone(row, batchId, importId, file, saved.size);
+        } else {
+          await db
+            .update(mediaImportFiles)
+            .set({ status: "saving", dropboxJobId: saved.jobId, error: null, updatedAt: new Date() })
+            .where(eq(mediaImportFiles.id, file.id));
+        }
+        continue;
+      } catch (err) {
+        console.error(`media import: save_url for ${file.targetPath} failed; streaming`, err);
+        // fall through to the streaming path
+      }
+    }
+
     try {
       const size = await copyOneFile(claimed, file.sourceRef, file.targetPath, folder);
-      await db
-        .update(mediaImportFiles)
-        .set({ status: "done", size, error: null, updatedAt: new Date() })
-        .where(eq(mediaImportFiles.id, file.id));
-      await db
-        .update(mediaImports)
-        .set({
-          filesDone: sql`${mediaImports.filesDone} + 1`,
-          bytesDone: sql`${mediaImports.bytesDone} + ${size}`,
-          lastActivityAt: new Date(),
-        })
-        .where(eq(mediaImports.id, importId));
-      if (batchId) {
-        await recordUploadProgress(
-          row,
-          batchId,
-          { doneFiles: 1, doneBytes: size, recovered: 0, failed: [] },
-          new Headers()
-        );
-      }
+      await markFileDone(row, batchId, importId, file, size);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`media import: ${file.targetPath} failed`, err);
@@ -389,10 +425,25 @@ export async function runMediaImport(
     }
   }
 
+  // save_url jobs often finish in seconds; give them a couple of short
+  // rounds so a small folder can finish in this run, then let the cron take
+  // the rest. (Each poll settles every job Dropbox has completed.)
+  for (let round = 0; round < 3 && Date.now() < deadline; round++) {
+    const [waiting] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(mediaImportFiles)
+      .where(and(eq(mediaImportFiles.importId, importId), eq(mediaImportFiles.status, "saving")));
+    if ((waiting?.n ?? 0) === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await pollSavingFiles(row, batchId, importId, deadline);
+  }
+
   const [left] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(mediaImportFiles)
-    .where(and(eq(mediaImportFiles.importId, importId), inArray(mediaImportFiles.status, ["pending", "uploading"])));
+    .where(
+      and(eq(mediaImportFiles.importId, importId), inArray(mediaImportFiles.status, ["pending", "uploading", "saving"]))
+    );
   if ((left?.n ?? 0) > 0) return { state: "more" };
 
   await db
@@ -402,6 +453,68 @@ export async function runMediaImport(
   if (batchId) await finishUploadBatch(row, batchId, new Headers());
   revalidatePath("/booked");
   return { state: "done" };
+}
+
+/**
+ * Poll in-flight save_url jobs and settle the ones Dropbox has finished.
+ * Each file is claimed (saving → uploading) so concurrent runs can't count
+ * the same job twice; in-progress jobs are put back to "saving".
+ */
+async function pollSavingFiles(
+  row: UploadBookingRow,
+  batchId: string | null,
+  importId: string,
+  deadline: number
+): Promise<void> {
+  const saving = await db
+    .select()
+    .from(mediaImportFiles)
+    .where(and(eq(mediaImportFiles.importId, importId), eq(mediaImportFiles.status, "saving")))
+    .orderBy(asc(mediaImportFiles.updatedAt))
+    .limit(MAX_SAVE_URL_POLLS);
+
+  for (const candidate of saving) {
+    if (Date.now() >= deadline) return;
+    const [file] = await db
+      .update(mediaImportFiles)
+      .set({ status: "uploading", updatedAt: new Date() })
+      .where(and(eq(mediaImportFiles.id, candidate.id), eq(mediaImportFiles.status, "saving")))
+      .returning();
+    if (!file) continue;
+    if (!file.dropboxJobId) {
+      await db
+        .update(mediaImportFiles)
+        .set({ status: "pending", updatedAt: new Date() })
+        .where(eq(mediaImportFiles.id, file.id));
+      continue;
+    }
+    try {
+      const result = await checkSaveUrlJob(file.dropboxJobId);
+      if (result.status === "in_progress") {
+        await db
+          .update(mediaImportFiles)
+          .set({ status: "saving", updatedAt: new Date() })
+          .where(eq(mediaImportFiles.id, file.id));
+        continue;
+      }
+      if (result.status === "complete") {
+        await markFileDone(row, batchId, importId, file, result.size);
+      } else {
+        // Dropbox couldn't fetch it; stream it instead on the next claim.
+        await db
+          .update(mediaImportFiles)
+          .set({ status: "pending", dropboxJobId: null, error: result.error.slice(0, 500), updatedAt: new Date() })
+          .where(eq(mediaImportFiles.id, file.id));
+      }
+    } catch (err) {
+      // A poll failure is transient; leave the job alone for the next run.
+      console.error("media import: save_url poll failed", err);
+      await db
+        .update(mediaImportFiles)
+        .set({ status: "saving", updatedAt: new Date() })
+        .where(eq(mediaImportFiles.id, file.id));
+    }
+  }
 }
 
 /** The cron's entry point: a few queued/stale imports, until the function's budget runs out. */
@@ -426,6 +539,79 @@ export async function runPendingMediaImports(deadline: number): Promise<{ proces
     if (result.state !== "busy") processed++;
   }
   return { processed, more: processed < rows.length };
+}
+
+/**
+ * One file done (either streamed through us or fetched by Dropbox's
+ * save_url): mark it, bump the import and the booking's upload batch.
+ */
+async function markFileDone(
+  row: UploadBookingRow,
+  batchId: string | null,
+  importId: string,
+  file: MediaImportFile,
+  size: number
+): Promise<void> {
+  await db
+    .update(mediaImportFiles)
+    .set({ status: "done", size, error: null, dropboxJobId: null, updatedAt: new Date() })
+    .where(eq(mediaImportFiles.id, file.id));
+  await db
+    .update(mediaImports)
+    .set({
+      filesDone: sql`${mediaImports.filesDone} + 1`,
+      bytesDone: sql`${mediaImports.bytesDone} + ${size}`,
+      lastActivityAt: new Date(),
+    })
+    .where(eq(mediaImports.id, importId));
+  if (batchId) {
+    await recordUploadProgress(
+      row,
+      batchId,
+      { doneFiles: 1, doneBytes: size, recovered: 0, failed: [] },
+      new Headers()
+    );
+  }
+}
+
+/**
+ * A URL Dropbox can fetch directly, or null when only we can read it.
+ * Google Drive files have one; a Dropbox single-file link can use dl=1.
+ * A Dropbox folder link doesn't expose per-file URLs, so those stream.
+ */
+function directUrlFor(imp: MediaImport, file: MediaImportFile): string | null {
+  if (imp.kind === "drive") return googleDriveDirectUrl(file.sourceRef);
+  if (file.sourceRef) return null;
+  try {
+    const url = new URL(imp.sourceUrl);
+    url.searchParams.set("dl", "1");
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A cheap one-byte GET to confirm the URL really returns file bytes, not
+ * Google's virus-scan confirmation page. The body is cancelled immediately;
+ * this is not a download. False just means "stream it the old way."
+ */
+async function probeDirectUrl(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Range: "bytes=0-0" },
+      redirect: "follow",
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    });
+    const type = (res.headers.get("content-type") ?? "").toLowerCase();
+    const direct = res.ok && !!res.headers.get("content-disposition") && !type.includes("text/html");
+    await res.body?.cancel().catch(() => {});
+    return direct;
+  } catch {
+    return false;
+  }
 }
 
 /**

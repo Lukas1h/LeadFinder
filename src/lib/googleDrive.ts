@@ -15,8 +15,11 @@ const USER_AGENT =
 
 const FOLDER_PAGE = (id: string) => `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(id)}#list`;
 const FILE_PAGE = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
-const DOWNLOAD_PAGE = (id: string) =>
-  `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&authuser=0`;
+
+/** The public direct-download URL for a Drive file; Dropbox's save_url can fetch this directly. */
+export function googleDriveDirectUrl(id: string): string {
+  return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&authuser=0`;
+}
 
 /** Same cap as the Dropbox lister, so one link can't queue an unbounded import. */
 const MAX_FILES = 5000;
@@ -142,7 +145,7 @@ function folderEntries(html: string): FolderEntry[] {
 export async function openGoogleDriveFile(
   id: string
 ): Promise<{ response: Response; filename: string; size: number | null }> {
-  const first = await fetch(DOWNLOAD_PAGE(id), {
+  const first = await fetch(googleDriveDirectUrl(id), {
     headers: { "User-Agent": USER_AGENT },
     redirect: "follow",
     cache: "no-store",
@@ -164,7 +167,7 @@ export async function openGoogleDriveFile(
     "t";
   const uuid = html.match(/name="uuid"\s+value="([^"]+)"/i)?.[1] ?? "";
   const cookies = setCookies(first);
-  const retryUrl = new URL(DOWNLOAD_PAGE(id));
+  const retryUrl = new URL(googleDriveDirectUrl(id));
   retryUrl.searchParams.set("confirm", confirm);
   if (uuid) retryUrl.searchParams.set("uuid", uuid);
 
