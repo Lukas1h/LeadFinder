@@ -37,6 +37,67 @@ export function uploadPageUrl(token: string): string {
   return `${GALLERY_ORIGIN}/upload/${token}`;
 }
 
+/** The two kinds of share link the upload page accepts instead of files. */
+export type MediaShareLinkKind = "dropbox" | "drive";
+
+export interface ParsedMediaShareLink {
+  url: string;
+  kind: MediaShareLinkKind;
+}
+
+/**
+ * A pasted link, made safe to store and show: http(s) only, on a Dropbox or
+ * Google Drive host. Null for anything else — including `javascript:` and
+ * other schemes — so whoever holds an upload token can't leave an arbitrary
+ * link in Lukas's booking dialog. The page only offers Drive folders/files
+ * and Dropbox share links, which both live on these hosts.
+ */
+export function parseMediaShareLink(raw: unknown): ParsedMediaShareLink | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2000) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const host = url.hostname.toLowerCase();
+  const dropbox = host === "dropbox.com" || host.endsWith(".dropbox.com") || host === "dropboxusercontent.com" || host.endsWith(".dropboxusercontent.com");
+  const drive = host === "drive.google.com" || host === "docs.google.com";
+  if (!dropbox && !drive) return null;
+  return { url: url.toString(), kind: dropbox ? "dropbox" : "drive" };
+}
+
+export interface MediaShareLinkResult {
+  url?: string;
+  kind?: MediaShareLinkKind;
+  error?: string;
+}
+
+/**
+ * A shooter pasted a Dropbox or Google Drive link on their upload page
+ * instead of uploading. Latest wins (a corrected link replaces the old one),
+ * logged in upload_events and pushed to Lukas. The files stay where they are;
+ * the booking dialog links out to them — this doesn't copy anything into the
+ * job's Dropbox folder.
+ */
+export async function submitMediaShareLink(row: UploadBookingRow, rawUrl: unknown, headers: Headers): Promise<MediaShareLinkResult> {
+  const link = parseMediaShareLink(rawUrl);
+  if (!link) return { error: "Paste a Dropbox or Google Drive share link starting with https://" };
+
+  await db.update(bookings).set({ mediaShareLink: link.url, mediaShareLinkAt: new Date() }).where(eq(bookings.id, row.id));
+  await recordUploadEvent(row.id, "link", headers, `${link.kind}: ${link.url}`);
+  revalidatePath("/booked");
+  await broadcastPush({
+    title: `${row.shooterName ?? "Shooter"} sent a ${link.kind === "drive" ? "Google Drive" : "Dropbox"} link`,
+    body: uploadRowAddress(row) ?? "a job",
+    url: "/booked",
+  }).catch((err) => console.error("upload link push failed", err));
+  return { url: link.url, kind: link.kind };
+}
+
 /**
  * The folder's name: the shoot's address. City stands in when there's no
  * street address, and a dated "Booking …" when there's neither. Dropbox
@@ -68,7 +129,7 @@ export function shooterUploadText({
   const who = firstName(shooterName) ?? shooterName;
   const where = address ? ` for ${address}` : "";
   const when = jobDate ? ` (${shootDay(jobDate)})` : "";
-  return `Hey ${who}, here's where to upload the raw photos and video${where}${when}: ${url}\n\nNo login needed, just drop the files in. Thanks!`;
+  return `Hey ${who}, here's where to upload the raw photos and video${where}${when}: ${url}\n\nNo login needed — drop the files in, or paste a Dropbox or Google Drive link on that page. Thanks!`;
 }
 
 async function loadUploadRow(where: ReturnType<typeof eq>) {
@@ -78,6 +139,8 @@ async function loadUploadRow(where: ReturnType<typeof eq>) {
       uploadToken: bookings.uploadToken,
       dropboxUploadPath: bookings.dropboxUploadPath,
       dropboxUploadLink: bookings.dropboxUploadLink,
+      mediaShareLink: bookings.mediaShareLink,
+      mediaShareLinkAt: bookings.mediaShareLinkAt,
       address: bookings.address,
       city: bookings.city,
       listingAddress: listings.address,

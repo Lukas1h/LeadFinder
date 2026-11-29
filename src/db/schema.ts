@@ -530,6 +530,12 @@ export const bookings = pgTable("bookings", {
   // path is read back from that link (src/lib/mediaUploads.ts).
   uploadToken: text("upload_token").unique(),
   dropboxUploadPath: text("dropbox_upload_path"),
+  // Some shooters already have the raw files in Dropbox or Google Drive and
+  // would rather paste a share link than upload through the page. The latest
+  // link they sent from <GALLERY_ORIGIN>/upload/<upload_token>; null until
+  // then. The booking dialog shows it as "Sent a Google Drive link".
+  mediaShareLink: text("media_share_link"),
+  mediaShareLinkAt: timestamp("media_share_link_at", { withTimezone: true }),
 
   // Assigned once, the first time "Get client gallery link" is clicked (see
   // getOrAssignGalleryToken in src/app/booked/actions.ts) — same
@@ -1668,8 +1674,9 @@ export const uploadBatches = pgTable("upload_batches", {
 export type UploadBatch = typeof uploadBatches.$inferSelect;
 
 // The upload page's log: view (page opened), start / finish (a batch),
-// file_failed (detail: path — error), as gallery_views is for galleries.
-export const UPLOAD_EVENTS = ["view", "start", "finish", "file_failed"] as const;
+// file_failed (detail: path — error), link (a Dropbox/Drive share link the
+// shooter pasted instead of uploading), as gallery_views is for galleries.
+export const UPLOAD_EVENTS = ["view", "start", "finish", "file_failed", "link"] as const;
 export type UploadEvent = (typeof UPLOAD_EVENTS)[number];
 
 export const uploadEvents = pgTable("upload_events", {

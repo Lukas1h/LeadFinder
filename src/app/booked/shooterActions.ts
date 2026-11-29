@@ -11,7 +11,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { bookings } from "@/db/schema";
 import { dropboxWebUrl } from "@/lib/dropbox";
-import { getOrCreateBookingUploadLink, loadUploadStatus, uploadPageUrl, type BookingUploadStatus } from "@/lib/mediaUploads";
+import { getOrCreateBookingUploadLink, loadUploadStatus, parseMediaShareLink, uploadPageUrl, type BookingUploadStatus, type MediaShareLinkKind } from "@/lib/mediaUploads";
 
 /** Attaches a shooter (and pay, and phone) to a booking; a null / blank name clears it. */
 export async function saveBookingShooter(
@@ -64,21 +64,33 @@ export async function getBookingUploadLink(
 
 /**
  * What the booking dialog shows under the shooter: the upload page link (if
- * made), the Dropbox folder, and whether the shooter has opened it, is
- * uploading, stalled or finished. Read live each time the dialog opens.
+ * made), the Dropbox folder, a Dropbox/Drive link the shooter pasted instead
+ * of uploading, and whether the shooter has opened it, is uploading, stalled
+ * or finished. Read live each time the dialog opens.
  */
 export async function getBookingUploadStatus(bookingId: string): Promise<{
   url: string | null;
   dropboxUrl: string | null;
+  mediaShareLink: string | null;
+  mediaShareLinkAt: string | null;
+  mediaShareKind: MediaShareLinkKind | null;
   status: BookingUploadStatus;
 }> {
   const [row] = await db
-    .select({ token: bookings.uploadToken, path: bookings.dropboxUploadPath })
+    .select({
+      token: bookings.uploadToken,
+      path: bookings.dropboxUploadPath,
+      mediaShareLink: bookings.mediaShareLink,
+      mediaShareLinkAt: bookings.mediaShareLinkAt,
+    })
     .from(bookings)
     .where(eq(bookings.id, bookingId));
   return {
     url: row?.token ? uploadPageUrl(row.token) : null,
     dropboxUrl: row?.path ? dropboxWebUrl(row.path) : null,
+    mediaShareLink: row?.mediaShareLink ?? null,
+    mediaShareLinkAt: row?.mediaShareLinkAt?.toISOString() ?? null,
+    mediaShareKind: row?.mediaShareLink ? (parseMediaShareLink(row.mediaShareLink)?.kind ?? null) : null,
     status: await loadUploadStatus(bookingId),
   };
 }

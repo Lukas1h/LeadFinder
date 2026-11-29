@@ -574,7 +574,7 @@ Email is plain text by choice: no HTML, no tracking pixels.
 booking's own), `contact_agent_id`, `job_date`, `date_tentative`,
 `lockbox_code`, `notes`, line items in `booking_line_items` (`description`,
 `amount` in whole dollars, negative for a deduction; the total is their sum), `dropbox_folder_link`,
-`dropbox_upload_link` / `dropbox_upload_path` / `upload_token` (a shooter's raw-file folder and upload page), `gallery_token`,
+`dropbox_upload_link` / `dropbox_upload_path` / `upload_token` (a shooter's raw-file folder and upload page), `media_share_link` / `media_share_link_at` (a Dropbox/Drive link a shooter pasted instead), `gallery_token`,
 `invoice_number`, `square_invoice_id` / `square_invoice_url`,
 `paid_at`, and the hours columns.
 
@@ -681,12 +681,20 @@ skips files already in the folder with the same path and size (so reopening
 the link resumes). Nothing is ever overwritten (`add` + autorename).
 Tracking: `upload_batches` (one run: files/bytes total, done, failed,
 skipped, `last_activity_at`, `finished_at`) and `upload_events` (`view`,
-`start`, `finish`, `file_failed`). Push to Lukas on a batch's start
+`start`, `finish`, `file_failed`, `link`). Push to Lukas on a batch's start
 ("Chris started uploading 212 files (9.8 GB)") and finish (or "finished with
 errors"); more files added within 15 min of finishing reopen the same batch.
+A shooter whose raw files are already in Dropbox or Google Drive can paste
+that share link above the dropzone (after an "OR" divider) instead of
+uploading: `parseMediaShareLink` only accepts http(s) links on Dropbox or
+`drive.google.com` / `docs.google.com`, the latest wins in `media_share_link`
+with `media_share_link_at`, it's logged as a `link` upload event, and Lukas
+gets a push. Nothing is copied into the job's Dropbox folder — the booking
+dialog just links out to it.
 The booking dialog shows the state live (`getBookingUploadStatus`: not
-opened / opened / uploading / stalled = no progress for 10 min / finished)
-and an Open in Dropbox link. **Copy upload link** / **Text upload link**
+opened / opened / uploading / stalled = no progress for 10 min / finished),
+an Open in Dropbox link, and "Sent a Google Drive link … · Open Drive link"
+when a share link is on file. **Copy upload link** / **Text upload link**
 give the page link (`getOrCreateBookingUploadLink`, `src/lib/mediaUploads.ts`);
 clearing the shooter keeps the token and folder.
 
