@@ -84,7 +84,7 @@ const PUBLIC_PATHS = new Set([
   "/api/compose/cold-outreach",
 ]);
 
-const PUBLIC_PREFIXES = ["/gallery/", "/upload/", "/api/upload/", "/portfolio/", "/api/gallery/", "/api/portfolio/", "/api/portfolio-image/", "/api/vertical/", "/api/site-listings", "/api/webhooks/", "/api/cron/", "/api/app/", "/.well-known/"];
+const PUBLIC_PREFIXES = ["/gallery/", "/upload/", "/api/upload/", "/portfolio/", "/area/", "/api/area/", "/api/gallery/", "/api/portfolio/", "/api/portfolio-image/", "/api/vertical/", "/api/site-listings", "/api/webhooks/", "/api/cron/", "/api/app/", "/.well-known/"];
 
 const HANDOFF_FILE_RE = /^\/api\/(agents|bookings)\/[^/]+\/(vcard|calendar)$/;
 
@@ -152,7 +152,7 @@ export async function proxy(req: NextRequest) {
     // domain (the admin app's own aliases, or someone who bookmarked an old
     // link) still needs to be chrome-less — same header, same single source
     // of truth in layout.tsx.
-    if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/portfolio/") || VERTICAL_PREFIXES.some((p) => pathname.startsWith(p))) {
+    if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/portfolio/") || pathname.startsWith("/area/") || VERTICAL_PREFIXES.some((p) => pathname.startsWith(p))) {
       return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
     }
     return NextResponse.next();
@@ -178,7 +178,8 @@ export async function proxy(req: NextRequest) {
     return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
   }
   // A shooter's upload page (src/app/upload/[token]); the page checks the token.
-  if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/")) {
+  // An area page (lukashahn.media/<area>, lib/areaPages.ts) 404s on its own.
+  if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/area/")) {
     return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
   }
   // A vertical's page (lukashahn.media/roofing/<word>, forwarded by the main

@@ -12,9 +12,10 @@ export const LUKAS_PHONE = LUKAS_PHONE_541;
  * card that says so (the market row's `vcard`, lib/markets.ts), everyone else
  * (null) gets the Eugene & Roseburg one. A market with no vcard yet falls back
  * to that same card rather than half a note. `phone` is the number on the
- * card (an agent page's resolveLukasPhone), the 541 one by default.
+ * card (an agent page's resolveLukasPhone), the 541 one by default. `note`
+ * replaces the market's line (the main site's card names every area).
  */
-export function lukasVcard(market: MarketDef | null, phone: string = LUKAS_PHONE): string {
+export function lukasVcard(market: MarketDef | null, phone: string = LUKAS_PHONE, note?: string): string {
   const card = market?.vcard ?? null;
   return [
     "BEGIN:VCARD",
@@ -29,7 +30,9 @@ export function lukasVcard(market: MarketDef | null, phone: string = LUKAS_PHONE
     "EMAIL;TYPE=WORK:lukas@lukashahn.media",
     `URL:${MAIN_SITE_URL}`,
     card ? `ADR;TYPE=WORK:;;;${card.city};${market?.state ?? "OR"};;USA` : "ADR;TYPE=WORK:;;;Eugene;OR;;USA",
-    card
+    note
+      ? `NOTE:Real estate photography\\, walkthrough video & drone. ${note}`
+      : card
       ? `NOTE:Real estate photography\\, walkthrough video & drone. ${card.note}`
       : "NOTE:Real estate photography\\, walkthrough video & drone. Eugene & Roseburg.",
     "END:VCARD",

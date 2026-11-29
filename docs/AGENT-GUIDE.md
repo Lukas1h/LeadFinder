@@ -960,6 +960,30 @@ next listing comes up (usually 1–4 weeks after first contact).
   tiny and slightly transparent in its bottom-left corner (`ShooterPhotos`
   in the page) — a credit that doesn't interrupt the page. Same on old-style
   Portland pages, after their closing full-width photo.
+- The page itself is `AgentPageView` (`src/app/portfolio/[slug]/view.tsx`),
+  shared by personal links (`page.tsx`: loads the link, counts the view,
+  tracker) and the public area pages below. Change the agent page there.
+
+#### Public area pages (SEO, 2026-11-29)
+
+- One per area at `lukashahn.media/<slug>` (portland, eugene, salem,
+  roseburg, medford, oregon-coast, sacramento), for search. Defined in
+  `src/lib/areaPages.ts` (`AREA_PAGES`: area, template town, title,
+  description, towns, intro); served by `src/app/area/[slug]`, card photos
+  and vCard under `/api/area/[slug]/…`. The main site (lukashahnart repo)
+  forwards each slug (`lib/areas.ts` there: keep the two lists in sync) and
+  lists them in its sitemap and Service Areas section.
+- Each is the agent page as a new link for that area would be built (area
+  template's video, lead photo, prices, Tour of Homes badge; the market's
+  footer, phone, shooter photos), with no agent, no offer, no tracking, plus
+  an intro paragraph under the headline, a "Serving …" towns line and links
+  to the other areas in the footer, and canonical / JSON-LD
+  (ProfessionalService + BreadcrumbList) pointing at www.lukashahn.media.
+- Listings are picked live (`areaPageContent`): Lukas's newest finished jobs
+  in the area's towns (its own list plus the template's towns), then the
+  template's picks, then his newest jobs anywhere, three cards in all.
+- `/api/area/vcard` is the main site's own "Save contact" card (no market,
+  541 number, every area in its note).
 
 ### Other verticals (roofing)
 
