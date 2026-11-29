@@ -456,9 +456,8 @@ export const bookings = pgTable("bookings", {
   editorExpenseId: uuid("editor_expense_id").references((): AnyPgColumn => expenses.id, { onDelete: "set null" }),
   // The exact editor cost in cents (Pixlmob charges e.g. $4.02). When set it
   // wins over editorCost (which keeps the rounded dollars for older readers);
-  // null = use editorCost / the default. Added from the Pixlmob-balance work
-  // (drizzle/0009_editor_pixlmob_balance.sql) so the live columns stay in the
-  // schema even before that branch merges.
+  // null = use editorCost / the default. Written by setBookingEditor and the
+  // balance payment below.
   editorCostCents: integer("editor_cost_cents"),
   // When the editor was marked paid and how: "expense" (the Paid button logged
   // editorExpenseId) or "balance" (paid from the prepaid Pixlmob balance: the

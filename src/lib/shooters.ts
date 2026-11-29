@@ -128,7 +128,18 @@ export async function setBookingShooter(
     if (ed?.id) await db.delete(expenses).where(eq(expenses.id, ed.id));
     await db
       .update(bookings)
-      .set({ shooterId: null, shooterPay: null, shooterExpenseId: null, editorCost: null, editorName: null, editorExpenseId: null })
+      .set({
+        shooterId: null,
+        shooterPay: null,
+        shooterExpenseId: null,
+        editorCost: null,
+        editorCostCents: null,
+        editorName: null,
+        editorExpenseId: null,
+        editorPaidAt: null,
+        editorPaidVia: null,
+        editorPaidReference: null,
+      })
       .where(eq(bookings.id, bookingId));
     revalidateShooterPaths();
     return {};
@@ -231,7 +242,11 @@ export async function setBookingEditor(
 
   const patch: Partial<typeof bookings.$inferInsert> = {};
   if (input.name !== undefined) patch.editorName = input.name?.trim() || null;
-  if (cost !== undefined) patch.editorCost = cost == null ? null : Math.round(cost);
+  if (cost !== undefined) {
+    // Dollars may carry cents ($4.02): editorCostCents keeps the exact amount.
+    patch.editorCost = cost == null ? null : Math.round(cost);
+    patch.editorCostCents = cost == null ? null : Math.round(cost * 100);
+  }
   if (Object.keys(patch).length > 0) await db.update(bookings).set(patch).where(eq(bookings.id, bookingId));
 
   if (row.editorExpenseId) {
@@ -252,15 +267,25 @@ async function loadEditorRow(bookingId: string) {
   const booking = await loadBookingShooterRow(bookingId);
   if (!booking) return null;
   const [extra] = await db
-    .select({ editorName: bookings.editorName, editorCost: bookings.editorCost, editorExpenseId: bookings.editorExpenseId, style: shooters.style })
+    .select({
+      editorName: bookings.editorName,
+      editorCost: bookings.editorCost,
+      editorCostCents: bookings.editorCostCents,
+      editorExpenseId: bookings.editorExpenseId,
+      editorPaidVia: bookings.editorPaidVia,
+      editorPaidReference: bookings.editorPaidReference,
+      style: shooters.style,
+    })
     .from(bookings)
     .leftJoin(shooters, eq(shooters.id, bookings.shooterId))
     .where(eq(bookings.id, bookingId));
-  const cost = editorCost(extra?.style ?? null, extra?.editorCost ?? null);
+  const cost = editorCost(extra?.style ?? null, extra?.editorCost ?? null, extra?.editorCostCents ?? null);
   return {
     ...booking,
     editorName: extra?.editorName ?? null,
     editorExpenseId: extra?.editorExpenseId ?? null,
+    editorPaidVia: extra?.editorPaidVia ?? null,
+    editorPaidReference: extra?.editorPaidReference ?? null,
     cost,
     vendor: extra?.editorName?.trim() || "Photo editor",
     description: `Editing for ${shootAddress(booking) || "booking"}`,
@@ -282,23 +307,69 @@ async function syncEditorExpense(bookingId: string, expenseId: string): Promise<
   return result.error ? { error: result.error } : {};
 }
 
+/** How the editor was paid: logged as a Subcontractors expense, or from the prepaid Pixlmob balance (no expense). */
+export type EditorPaidVia = "expense" | "balance";
+
+export interface EditorPaidInput {
+  /** Default "expense". */
+  via?: EditorPaidVia;
+  /** "balance" only: the exact amount charged, in cents (e.g. 402); omitted = the booking's current cost. */
+  amountCents?: number;
+  /** "balance" only: names the editor (e.g. "Pixlmob") when given. */
+  editorName?: string | null;
+  /** "balance" only: the Pixlmob order id, so a retry is recognised. */
+  reference?: string | null;
+}
+
 /**
- * "Paid" for the editor, exactly like the shooter's: logs the editor's cost
- * as a Subcontractors expense on the job (dated today), or removes it again.
- * Needs a cost above $0 (recorded, or the HDR default).
+ * "Paid" for the editor. via "expense" (default), like the shooter's: logs
+ * the editor's cost as a Subcontractors expense on the job (dated today).
+ * via "balance" (Lukas, 2026-11-28): paid out of the prepaid Pixlmob
+ * balance, whose top-ups are the real expenses, so it records the exact
+ * amount (editorCostCents), the time and the order id but never an expense;
+ * the cost still comes off the job's real revenue and profit like an unpaid
+ * one. paid: false undoes either. Needs a cost above $0.
  */
-export async function setEditorPaid(bookingId: string, paid: boolean): Promise<{ error?: string }> {
+export async function setEditorPaid(bookingId: string, paid: boolean, input: EditorPaidInput = {}): Promise<{ error?: string }> {
   const row = await loadEditorRow(bookingId);
   if (!row) return { error: "No booking with that id" };
+  const via: EditorPaidVia = input.via ?? "expense";
 
   if (!paid) {
-    if (!row.editorExpenseId) return {};
-    await db.delete(expenses).where(eq(expenses.id, row.editorExpenseId));
-    await db.update(bookings).set({ editorExpenseId: null }).where(eq(bookings.id, bookingId));
+    if (row.editorExpenseId) await db.delete(expenses).where(eq(expenses.id, row.editorExpenseId));
+    if (!row.editorExpenseId && !row.editorPaidVia) return {};
+    await db
+      .update(bookings)
+      .set({ editorExpenseId: null, editorPaidAt: null, editorPaidVia: null, editorPaidReference: null })
+      .where(eq(bookings.id, bookingId));
     revalidateShooterPaths();
     return {};
   }
+
+  if (via === "balance") {
+    if (row.editorExpenseId) return { error: "The editor is already paid with a logged expense; mark it unpaid first" };
+    const { amountCents } = input;
+    if (amountCents !== undefined && (!Number.isInteger(amountCents) || amountCents <= 0)) {
+      return { error: "amountCents must be a positive whole number of cents" };
+    }
+    const cents = amountCents ?? Math.round(row.cost * 100);
+    if (cents <= 0) return { error: "Set the editor's cost first" };
+    const patch: Partial<typeof bookings.$inferInsert> = {
+      editorCost: Math.round(cents / 100),
+      editorCostCents: cents,
+      editorPaidVia: "balance",
+      editorPaidReference: input.reference?.trim() || null,
+    };
+    // A retry of the same payment keeps the first paid time.
+    if (row.editorPaidVia !== "balance") patch.editorPaidAt = new Date();
+    if (input.editorName !== undefined) patch.editorName = input.editorName?.trim() || null;
+    await db.update(bookings).set(patch).where(eq(bookings.id, bookingId));
+    revalidateShooterPaths();
+    return {};
+  }
+
   if (row.editorExpenseId) return {};
+  if (row.editorPaidVia === "balance") return { error: "The editor is already paid from the Pixlmob balance; undo that first" };
   if (row.cost <= 0) return { error: "Set the editor's cost first" };
 
   const result = await writeExpense(null, {
@@ -319,7 +390,10 @@ export async function setEditorPaid(bookingId: string, paid: boolean): Promise<{
     notes: null,
   });
   if (result.error || !result.id) return { error: result.error ?? "Couldn't log the payment" };
-  await db.update(bookings).set({ editorExpenseId: result.id }).where(eq(bookings.id, bookingId));
+  await db
+    .update(bookings)
+    .set({ editorExpenseId: result.id, editorPaidAt: new Date(), editorPaidVia: "expense", editorPaidReference: null })
+    .where(eq(bookings.id, bookingId));
   revalidateShooterPaths();
   return {};
 }

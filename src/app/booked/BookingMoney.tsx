@@ -81,7 +81,8 @@ export function BookingMoney({ booking, open }: { booking: BookingWithDetails; o
           <Row label={`${booking.shooter!.name} (not paid yet)`} value={`−${money(unpaidPay)}`} />
         )}
         {unpaidEditor > 0 && (
-          <Row label={`${booking.shooter!.editorName ?? "Editor"} (not paid yet)`} value={`−${money(unpaidEditor)}`} />
+          <Row
+            label={`${booking.shooter!.editorName ?? "Editor"} (${booking.shooter!.editorPaidVia === "balance" ? "paid from Pixlmob balance" : "not paid yet"})`} value={`−${money(unpaidEditor)}`} />
         )}
         {hasTrip && <Row label="Gas" value={`−${money(costs.gas)}`} />}
         {costs.expenseItems.map((e) => (

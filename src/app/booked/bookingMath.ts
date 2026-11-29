@@ -45,7 +45,9 @@ type ProfitInputs = Pick<BookingWithDetails, "lineItems" | "costs" | "shooter">;
  * Real revenue minus the job's gas and linked expenses (see
  * src/lib/finance/math.ts). A paid shooter's or editor's cost is already one
  * of the linked expenses (lib/shooters.ts writes it with the bookingId), so
- * each is only taken off separately while unpaid.
+ * each is only taken off separately while unpaid. An editor paid from the
+ * Pixlmob balance has no expense (the top-ups are), so its exact cost is
+ * taken off here like an unpaid one.
  */
 export function bookingProfit(booking: ProfitInputs): number {
   const { pay, editor } = contractorCost(booking);

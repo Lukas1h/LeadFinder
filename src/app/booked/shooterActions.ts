@@ -31,6 +31,7 @@ export async function saveBookingEditor(
 
 /** "Paid" for the editor: logs (or removes) their cost as a Subcontractors expense on the job. */
 export async function markEditorPaid(bookingId: string, paid: boolean): Promise<{ error?: string }> {
+  // Undo also clears a Pixlmob-balance payment.
   return setEditorPaid(bookingId, paid);
 }
 

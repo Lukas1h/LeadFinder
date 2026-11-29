@@ -169,6 +169,7 @@ export async function loadMarketsOverview(): Promise<MarketsOverview> {
         shooterPay: sql<number>`coalesce(${bookings.shooterPay}, 0)::int`,
         shooterStyle: shooters.style,
         editorCost: bookings.editorCost,
+        editorCostCents: bookings.editorCostCents,
       })
       .from(bookings)
       .leftJoin(listings, eq(listings.id, bookings.listingId))
@@ -199,7 +200,7 @@ export async function loadMarketsOverview(): Promise<MarketsOverview> {
     entry.bookings++;
     entry.revenue += revenueByBooking.get(row.id) ?? 0;
     // A contracted HDR shoot also pays an editor; flambient Lukas blends himself.
-    entry.shooterCost += Number(row.shooterPay) + (row.shooterStyle ? editorCost(row.shooterStyle, row.editorCost) : 0);
+    entry.shooterCost += Number(row.shooterPay) + (row.shooterStyle ? editorCost(row.shooterStyle, row.editorCost, row.editorCostCents) : 0);
   }
 
   const toPerformance = (
