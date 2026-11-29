@@ -47,6 +47,7 @@ export default async function UploadPage({ params }: { params: Promise<{ token: 
         token={token}
         address={uploadRowAddress(row)}
         jobDate={jobDate}
+        initialMediaShareLink={row.mediaShareLink}
       />
     </div>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { CheckCircle2, File as FileIcon, Film, Image as ImageIcon, UploadCloud, X, WifiOff, AlertCircle } from "lucide-react";
+import { CheckCircle2, File as FileIcon, Film, Image as ImageIcon, Link2, UploadCloud, X, WifiOff, AlertCircle } from "lucide-react";
 import { UploadEngine, filesFromDrop, filesFromInput, type UploadItem, type UploadStatus } from "./uploadEngine";
 
 const MAX_ROWS = 200;
@@ -42,10 +42,12 @@ export function UploadClient({
   token,
   address,
   jobDate,
+  initialMediaShareLink,
 }: {
   token: string;
   address: string | null;
   jobDate: string | null;
+  initialMediaShareLink: string | null;
 }) {
   const [engine] = useState(() => new UploadEngine(token));
   useEffect(() => () => engine.destroy(), [engine]);
@@ -56,6 +58,50 @@ export function UploadClient({
   const folderOk = useFolderPickerSupported();
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
+
+  // "The files are already in Dropbox / Google Drive": the shooter pastes a
+  // link instead of uploading here. Separate from the engine, so sending one
+  // doesn't stop them uploading files too.
+  const [linkInput, setLinkInput] = useState("");
+  const [sentLink, setSentLink] = useState(initialMediaShareLink);
+  const [linkSending, setLinkSending] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
+
+  const sendLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const value = linkInput.trim();
+    if (!value) {
+      setLinkError("Paste a link first");
+      return;
+    }
+    try {
+      const url = new URL(value);
+      if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error();
+    } catch {
+      setLinkError("Paste a full link starting with https://");
+      return;
+    }
+    setLinkSending(true);
+    setLinkError(null);
+    try {
+      const res = await fetch(`/api/upload/${token}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "link", url: value }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { url?: unknown; error?: unknown };
+      if (!res.ok) {
+        setLinkError(typeof data.error === "string" ? data.error : "Couldn't send that link — try again.");
+        return;
+      }
+      setSentLink(typeof data.url === "string" ? data.url : value);
+      setLinkInput("");
+    } catch {
+      setLinkError("Couldn't send that link — check your connection and try again.");
+    } finally {
+      setLinkSending(false);
+    }
+  };
 
   // Accept drops anywhere on the page.
   useEffect(() => {
@@ -122,6 +168,76 @@ export function UploadClient({
 
       <h1 className="text-xl font-semibold text-center">{address ?? "Upload"}</h1>
       {jobDate && <p className="text-sm text-[#181A1C]/60">{jobDate}</p>}
+
+      <div className="w-full mt-6 rounded-xl border border-[#181A1C]/10 bg-[#F9F4F1]/40 p-5">
+        <div className="flex items-start gap-2.5">
+          <Link2 className="size-4 mt-0.5 shrink-0 text-[#181A1C]/50" />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">Already uploaded the files somewhere?</p>
+            <p className="text-xs text-[#181A1C]/60 mt-1">
+              Paste a Dropbox or Google Drive share link instead of uploading here. Make sure it&rsquo;s set to &ldquo;Anyone with the
+              link&rdquo;.
+            </p>
+          </div>
+        </div>
+
+        {sentLink ? (
+          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+            <span className="flex items-center gap-1.5 text-green-700">
+              <CheckCircle2 className="size-4 shrink-0" />
+              Link sent — Lukas will grab the files from there.
+            </span>
+            <span className="flex w-full min-w-0 items-center gap-2">
+              <a
+                href={sentLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="truncate text-xs text-[#181A1C]/60 underline underline-offset-2 hover:text-[#181A1C]"
+              >
+                {sentLink}
+              </a>
+              <button
+                type="button"
+                onClick={() => setSentLink(null)}
+                className="shrink-0 text-xs font-semibold underline underline-offset-2 hover:text-[#181A1C]/70"
+              >
+                Replace link
+              </button>
+            </span>
+          </div>
+        ) : (
+          <form className="mt-4 flex flex-col sm:flex-row gap-2" onSubmit={sendLink} noValidate>
+            <input
+              type="url"
+              inputMode="url"
+              autoComplete="url"
+              value={linkInput}
+              onChange={(e) => {
+                setLinkInput(e.target.value);
+                setLinkError(null);
+              }}
+              placeholder="https://www.dropbox.com/… or https://drive.google.com/…"
+              aria-label="Dropbox or Google Drive share link"
+              disabled={linkSending}
+              className="min-w-0 flex-1 rounded-lg border border-[#181A1C]/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#181A1C]/40 disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={linkSending}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#181A1C] text-white px-5 py-2.5 text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-60"
+            >
+              {linkSending ? "Sending…" : "Send link"}
+            </button>
+          </form>
+        )}
+        {linkError && <p className="mt-2 text-xs text-red-700">{linkError}</p>}
+      </div>
+
+      <div className="w-full mt-6 flex items-center gap-3">
+        <span className="h-px flex-1 bg-[#181A1C]/10" />
+        <span className="text-[11px] font-semibold uppercase tracking-[0.25em] text-[#181A1C]/40">or</span>
+        <span className="h-px flex-1 bg-[#181A1C]/10" />
+      </div>
 
       <div
         className={`w-full mt-6 rounded-xl border-2 border-dashed px-6 py-10 flex flex-col items-center gap-3 text-center transition-colors ${

@@ -7,6 +7,7 @@ import {
   recordUploadProgress,
   safeRelativePath,
   startUploadBatch,
+  submitMediaShareLink,
   uploadFolderFor,
 } from "@/lib/mediaUploads";
 
@@ -20,6 +21,7 @@ import {
  *   POST { action: "links", files: [{ path, size }] }         → { links: [url|null] }
  *   POST { action: "progress", batchId, doneFiles, doneBytes, failed } → {}
  *   POST { action: "finish", batchId }                        → {}
+ *   POST { action: "link", url }                              → { url, kind } (Dropbox/Drive)
  */
 export const maxDuration = 60;
 
@@ -86,6 +88,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
         if (!batchId) return NextResponse.json({ error: "batchId is required" }, { status: 400 });
         await finishUploadBatch(row, batchId, req.headers);
         return NextResponse.json({}, { headers: NO_STORE });
+      }
+      case "link": {
+        const result = await submitMediaShareLink(row, body.url, req.headers);
+        if (result.error) return NextResponse.json({ error: result.error }, { status: 400, headers: NO_STORE });
+        return NextResponse.json({ url: result.url, kind: result.kind }, { headers: NO_STORE });
       }
       default:
         return NextResponse.json({ error: "Unknown action" }, { status: 400 });

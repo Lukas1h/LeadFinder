@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Users, Check, RotateCcw, Pencil, Plus, X, Copy, MessageSquare, ExternalLink } from "lucide-react";
+import { Users, Check, RotateCcw, Pencil, Plus, X, Copy, MessageSquare, ExternalLink, Link2 } from "lucide-react";
 import { saveBookingShooter, markShooterPaid, getShooters, getBookingUploadLink, getBookingUploadStatus } from "./shooterActions";
 import type { ShooterOption } from "@/lib/shooterReads";
 import { defaultShooterPay } from "@/lib/shooterPay";
@@ -39,7 +39,14 @@ function shortTime(iso: string | null) {
 
 /** How far the shooter got with the upload page: opened, uploading, stalled, done. */
 function UploadStatusLine({ bookingId }: { bookingId: string }) {
-  const [data, setData] = useState<{ url: string | null; dropboxUrl: string | null; status: BookingUploadStatus } | null>(null);
+  const [data, setData] = useState<{
+    url: string | null;
+    dropboxUrl: string | null;
+    mediaShareLink: string | null;
+    mediaShareLinkAt: string | null;
+    mediaShareKind: "dropbox" | "drive" | null;
+    status: BookingUploadStatus;
+  } | null>(null);
   const uploading = data?.status.state === "uploading";
 
   useEffect(() => {
@@ -57,7 +64,7 @@ function UploadStatusLine({ bookingId }: { bookingId: string }) {
   }, [bookingId, uploading]);
 
   if (!data) return null;
-  const { status: s, url, dropboxUrl } = data;
+  const { status: s, url, dropboxUrl, mediaShareLink, mediaShareLinkAt, mediaShareKind } = data;
   let line: React.ReactNode = null;
   if (s.state === "never_opened") {
     if (url) line = <span>Upload link not opened yet</span>;
@@ -88,9 +95,16 @@ function UploadStatusLine({ bookingId }: { bookingId: string }) {
       </span>
     );
   }
-  if (!line && !dropboxUrl) return null;
+  if (!line && !dropboxUrl && !mediaShareLink) return null;
   return (
     <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
+      {mediaShareLink && (
+        <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+          <Link2 className="size-3 shrink-0" />
+          Sent a {mediaShareKind === "drive" ? "Google Drive" : "Dropbox"} link
+          {mediaShareLinkAt ? ` ${shortTime(mediaShareLinkAt)}` : ""}
+        </span>
+      )}
       {line}
       {dropboxUrl && (
         <a
@@ -101,6 +115,17 @@ function UploadStatusLine({ bookingId }: { bookingId: string }) {
         >
           <ExternalLink className="size-3" />
           Open in Dropbox
+        </a>
+      )}
+      {mediaShareLink && (
+        <a
+          href={mediaShareLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+        >
+          <ExternalLink className="size-3" />
+          Open {mediaShareKind === "drive" ? "Drive" : "Dropbox"} link
         </a>
       )}
     </div>
