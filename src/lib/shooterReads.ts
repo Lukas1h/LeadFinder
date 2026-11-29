@@ -9,6 +9,7 @@ import { db } from "@/db";
 import { expenses, shooters } from "@/db/schema";
 import type { ShooterRates } from "@/db/schema";
 import { editorCost } from "@/lib/markets";
+import { pacificDate } from "@/lib/finance/math";
 
 /** The shooter on one booking, as the Booked page and the app show it. */
 export interface BookingShooter {
@@ -24,9 +25,13 @@ export interface BookingShooter {
   editorCostIsDefault: boolean;
   /** Who edited it ("Pixlmob"); null = not named. */
   editorName: string | null;
-  /** The editor's paid expense date ("YYYY-MM-DD"); null while unpaid. */
+  /** When the editor was paid ("YYYY-MM-DD"): the expense's date, else editor_paid_at; null while unpaid. */
   editorPaidAt: string | null;
   editorExpenseId: string | null;
+  /** "expense" (a logged Subcontractors expense), "balance" (from the prepaid Pixlmob balance, no expense), null = unpaid. */
+  editorPaidVia: "expense" | "balance" | null;
+  /** The Pixlmob order id a balance payment came from. */
+  editorPaidReference: string | null;
   /** Whole dollars agreed for this job; null until it's set. */
   pay: number | null;
   /** The linked expense's date ("YYYY-MM-DD") when paid; null while unpaid. */
@@ -66,8 +71,12 @@ export async function shootersByBookingId(
     shooterPay: number | null;
     shooterExpenseId: string | null;
     editorCost?: number | null;
+    editorCostCents?: number | null;
     editorName?: string | null;
     editorExpenseId?: string | null;
+    editorPaidAt?: Date | null;
+    editorPaidVia?: string | null;
+    editorPaidReference?: string | null;
   }[]
 ): Promise<Map<string, BookingShooter | null>> {
   const shooterIds = [...new Set(rows.map((r) => r.shooterId).filter((id): id is string => id != null))];
@@ -104,11 +113,17 @@ export async function shootersByBookingId(
             name: shooter.name,
             phone: shooter.phone,
             style: shooter.style === "flambient" ? "flambient" : "hdr",
-            editorCost: editorCost(shooter.style, row.editorCost),
-            editorCostIsDefault: row.editorCost == null,
+            editorCost: editorCost(shooter.style, row.editorCost, row.editorCostCents),
+            editorCostIsDefault: row.editorCost == null && row.editorCostCents == null,
             editorName: row.editorName ?? null,
-            editorPaidAt: row.editorExpenseId ? (expenseDateById.get(row.editorExpenseId) ?? null) : null,
+            editorPaidAt: row.editorExpenseId
+              ? (expenseDateById.get(row.editorExpenseId) ?? null)
+              : row.editorPaidVia === "balance" && row.editorPaidAt
+                ? pacificDate(row.editorPaidAt)
+                : null,
             editorExpenseId: row.editorExpenseId ?? null,
+            editorPaidVia: row.editorExpenseId ? "expense" : row.editorPaidVia === "balance" ? "balance" : null,
+            editorPaidReference: row.editorPaidVia === "balance" ? (row.editorPaidReference ?? null) : null,
             pay: row.shooterPay,
             paidAt: row.shooterExpenseId ? (expenseDateById.get(row.shooterExpenseId) ?? null) : null,
             expenseId: row.shooterExpenseId,

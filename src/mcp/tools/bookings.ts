@@ -367,14 +367,18 @@ export function registerBookingTools(server: McpServer): void {
     {
       title: "Mark a booking's photo editor paid (or unpaid)",
       description:
-        "Like mark_shooter_paid, for the photo editor on a contracted job: logs the editor's cost (recorded, else $18 for an HDR shooter) as a Subcontractors expense on that job, or removes it with paid: false.",
+        "Like mark_shooter_paid, for the photo editor on a contracted job: via \"expense\" (default) logs the editor's cost (recorded, else $18 for an HDR shooter) as a Subcontractors expense on that job. via \"balance\" records a payment from the prepaid Pixlmob balance (exact amountCents, optional editorName and Pixlmob order reference) with NO expense, since the balance top-ups are the expenses; the cost still comes off the job's real revenue/profit. paid: false undoes either.",
       inputSchema: {
         id: z.string().uuid(),
-        paid: z.boolean().describe("true = log the payment, false = remove it"),
+        paid: z.boolean().describe("true = mark paid, false = undo"),
+        via: z.enum(["expense", "balance"]).optional().describe("expense (default) logs an expense; balance = paid from the Pixlmob balance, no expense"),
+        amountCents: z.number().int().positive().optional().describe("balance only: exact amount charged in cents, e.g. 402"),
+        editorName: z.string().optional().describe("balance only: the editor's name, e.g. Pixlmob"),
+        reference: z.string().optional().describe("balance only: the Pixlmob order id"),
       },
     },
-    async ({ id, paid }) => {
-      const result = await setEditorPaid(id, paid);
+    async ({ id, paid, via, amountCents, editorName, reference }) => {
+      const result = await setEditorPaid(id, paid, { via, amountCents, editorName, reference });
       if (result.error) return errorText(result.error);
       return text(await joinedBooking(id));
     }

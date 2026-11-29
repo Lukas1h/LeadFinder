@@ -266,7 +266,23 @@ the editor name, kept in step when the name/cost changes; `setEditorPaid`).
 Set it in the booking's Editor block under the shooter, the phone API's PATCH
 `editorName` / `editorCost` (null resets) and POST `bookings/{id}/editor-paid`
 (GET `editors` for the picker), or MCP `update_booking` `editorName` /
-`editorCost` and `mark_editor_paid`. Removing the editor saves $0 with no name (null would bring back the HDR default), which also deletes a paid editor's expense; a $0 unnamed editor shows as "Add editor". Clearing the shooter clears the editor
+`editorCost` and `mark_editor_paid`. **Pixlmob balance** (Lukas, 2026-11-28):
+Pixlmob is paid from a prepaid balance whose top-ups are logged as the
+expenses, so an editor paid from it must never log another one. POST
+`bookings/{id}/editor-paid` `{paid: true, via: "balance", amountCents: 402,
+editorName?: "Pixlmob", reference?: "<pixlmob order id>"}` (MCP
+`mark_editor_paid` `via`/`amountCents`/`editorName`/`reference`; Flambient
+sends it after ordering) sets `bookings.editor_cost_cents` (the exact cost;
+wins over `editor_cost`, which keeps the rounded dollars),
+`editor_paid_via` = `balance`, `editor_paid_at`, `editor_paid_reference`
+(order id) and no expense; repeating it is safe. That cost comes off real
+revenue and profit exactly like an unpaid editor. The expense Paid button sets
+`editor_paid_via` = `expense` + `editor_paid_at` too; `{paid: false}` undoes
+either. The booking's Editor block shows "Paid from Pixlmob balance · $4.02 ·
+Nov 28" with Undo; the API's `shooter` adds `editorPaidVia`,
+`editorPaidReference`, `editorCostCents` (`editorPaid` is true for both).
+`setBookingEditor` also takes cents ($4.02 → `editor_cost_cents` 402).
+Removing the editor saves $0 with no name (null would bring back the HDR default), which also deletes a paid editor's expense; a $0 unnamed editor shows as "Add editor". Clearing the shooter clears the editor
 and deletes its expense. A paid editor's expense, like a paid shooter's, is
 skipped as a cost wherever real revenue already took it off. The Booked page's cards, rows and stats show it (the card
 adds "of $N billed"; Outstanding stays the billed total), the booking's Time &

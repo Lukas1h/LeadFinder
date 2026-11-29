@@ -269,8 +269,14 @@ export function bookingJson(b: BookingWithDetails & { showcase?: boolean }, mk: 
           editorCostIsDefault: b.shooter.editorCostIsDefault,
           // The editor, paid like the shooter (POST ../editor-paid).
           editorName: b.shooter.editorName,
-          editorPaid: b.shooter.editorExpenseId != null,
+          // Paid = a logged expense ("expense") or from the prepaid Pixlmob
+          // balance ("balance", no expense; the top-ups are the expenses).
+          editorPaid: b.shooter.editorPaidVia != null,
           editorPaidAt: b.shooter.editorPaidAt,
+          editorPaidVia: b.shooter.editorPaidVia,
+          editorPaidReference: b.shooter.editorPaidReference,
+          // Exact cost in cents (editorCost is dollars and may carry cents, e.g. 4.02).
+          editorCostCents: Math.round(b.shooter.editorCost * 100),
         }
       : null,
   };

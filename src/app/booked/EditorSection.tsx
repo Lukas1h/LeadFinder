@@ -17,6 +17,11 @@ function shortDay(ymd: string) {
   return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+/** Dollars with cents only when there are any: $18, $4.02. */
+function money(n: number) {
+  return Number.isInteger(n) ? formatPrice(n) : n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
 /**
  * The photo editor on a contracted job — same look and flow as the shooter:
  * name, cost (recorded or the style default), Owed/Paid, and a Paid button
@@ -34,7 +39,9 @@ export function EditorSection({ booking, shot }: { booking: BookingWithDetails; 
 
   if (!shooter) return null;
 
-  const paid = shooter.editorExpenseId != null;
+  const paid = shooter.editorPaidVia != null;
+  // Paid out of the prepaid Pixlmob balance: no expense (the top-ups are), cost still off the job.
+  const fromBalance = shooter.editorPaidVia === "balance";
   const listId = `editors-${booking.id}`;
   const defaultCost = shooter.editorCostIsDefault ? shooter.editorCost : shooter.style === "flambient" ? 0 : HDR_EDITOR_COST;
 
@@ -59,7 +66,7 @@ export function EditorSection({ booking, shot }: { booking: BookingWithDetails; 
   };
 
   const save = () => {
-    const n = cost.trim() === "" ? null : Math.round(Number(cost));
+    const n = cost.trim() === "" ? null : Math.round(Number(cost) * 100) / 100;
     if (n != null && (!Number.isFinite(n) || n < 0)) return toast.error("Cost must be a dollar amount");
     act(
       () => saveBookingEditor(booking.id, { name: name.trim() || null, cost: n }),
@@ -96,9 +103,9 @@ export function EditorSection({ booking, shot }: { booking: BookingWithDetails; 
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">$</span>
             <Input
               type="number"
-              inputMode="numeric"
+              inputMode="decimal"
               min={0}
-              step={1}
+              step={0.01}
               value={cost}
               onChange={(e) => setCost(e.target.value)}
               placeholder={`${defaultCost} default`}
@@ -150,7 +157,7 @@ export function EditorSection({ booking, shot }: { booking: BookingWithDetails; 
   }
 
   const label = shooter.editorName ?? "Photo editor";
-  const costLabel = formatPrice(shooter.editorCost);
+  const costLabel = money(shooter.editorCost);
 
   return (
     <div className="border-t pt-3">
@@ -163,7 +170,15 @@ export function EditorSection({ booking, shot }: { booking: BookingWithDetails; 
             · {costLabel}
             {shooter.editorCostIsDefault && <span className="text-xs opacity-70"> default</span>}
           </span>
-          {paid ? (
+          {fromBalance ? (
+            <span
+              className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+              title={shooter.editorPaidReference ? `Pixlmob order ${shooter.editorPaidReference}` : undefined}
+            >
+              Paid from Pixlmob balance · {costLabel}
+              {shooter.editorPaidAt ? ` · ${shortDay(shooter.editorPaidAt)}` : ""}
+            </span>
+          ) : paid ? (
             <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
               Paid{shooter.editorPaidAt ? ` ${shortDay(shooter.editorPaidAt)}` : ""}
             </span>
@@ -196,7 +211,7 @@ export function EditorSection({ booking, shot }: { booking: BookingWithDetails; 
               onClick={() => act(() => markEditorPaid(booking.id, false), "Marked unpaid")}
             >
               <RotateCcw />
-              Mark unpaid
+              {fromBalance ? "Undo" : "Mark unpaid"}
             </Button>
           )}
           {!paid && (

@@ -42,10 +42,11 @@ export type ShooterStyle = "hdr" | "flambient";
 export const HDR_EDITOR_COST = 18;
 /**
  * A contracted job's editing cost: the amount recorded on the booking
- * (bookings.editor_cost) if any, else the default for the shooter's style
+ * (bookings.editor_cost_cents, else editor_cost) if any, else the default for the shooter's style
  * (HDR_EDITOR_COST for HDR, 0 for flambient or no shooter).
  */
-export function editorCost(style: string | null | undefined, recorded?: number | null): number {
+export function editorCost(style: string | null | undefined, recorded?: number | null, recordedCents?: number | null): number {
+  if (recordedCents != null) return recordedCents / 100;
   if (recorded != null) return recorded;
   return style === "hdr" ? HDR_EDITOR_COST : 0;
 }
