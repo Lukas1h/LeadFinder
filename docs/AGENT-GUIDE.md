@@ -189,18 +189,19 @@ bounds), `area_codes`, `drive` {startMinutes, minutesPerMile},
 `area_phrase` ({{area}}), `portfolio_area`, `page_location`, `vcard_city` /
 `vcard_note`, `jobs_per_week`, `prices`, `listings_street_only`,
 `testimonial_name_only`, `launched_at`, `killed_at`, `notes`.
-`testimonial_name_only` (2026-11-27, on for Sacramento while every job is in
-Oregon) drops the reviewer's brokerage line on the market's agent pages; a
-toggle in the Markets page's edit dialog. **Street-only listings are a
-setting on each agent page, not the market** (since 2026-11-29; the
-`listings_street_only` column is no longer read): `content.streetOnly` titles
+**Street-only listings and the name-only testimonial are settings on each
+agent page, not the market** (since 2026-11-29; the `listings_street_only` and
+`testimonial_name_only` columns are no longer read, and matching on the page's
+Area text was fragile). `content.testimonialNameOnly` drops the reviewer's
+brokerage line and is set exactly like `streetOnly` below. `content.streetOnly` titles
 the listing cards "Recent work" and shows only each card's street ("McMillan
 St": no house number, unit, town or state; stripped server-side so the full
 address never reaches the HTML). The builder sets it from the area
 template's `streetOnly` (only the **Sacramento** template has it on) with a
 checkbox to override; a link made or edited without the field (iPhone
 builds) gets its area template's value on create and keeps its saved value
-on edit (`templateForLinkArea` / `templateStreetOnly` in
+on edit; a template saved without them keeps its values (`templateForLinkArea` /
+`templatePageFlags` in
 `src/app/portfolio-links/actions.ts`). Area pages take it from their template.
 `src/lib/markets.ts` is the pure logic: `MarketIndex`, built once
 per request by `getMarkets()` (`src/lib/marketsData.ts`; scripts use

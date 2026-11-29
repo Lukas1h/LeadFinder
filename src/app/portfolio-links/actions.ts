@@ -198,7 +198,10 @@ export async function createPortfolioLinkAction(
   content: PortfolioContent
 ): Promise<{ id: string; slug: string; url: string }> {
   // Left out (the iPhone builder doesn't know it): the area template decides.
-  if (content.streetOnly === undefined) content = { ...content, streetOnly: await templateStreetOnly(content.area) };
+  if (content.streetOnly === undefined || content.testimonialNameOnly === undefined) {
+    const d = await templatePageFlags(content.area);
+    content = { ...content, streetOnly: content.streetOnly ?? d.streetOnly, testimonialNameOnly: content.testimonialNameOnly ?? d.testimonialNameOnly };
+  }
   const { id, slug } = await createPortfolioLink(agentId, content);
   return { id, slug, url: portfolioUrl(slug) };
 }
@@ -418,10 +421,15 @@ export async function updatePortfolioLinkAction(linkId: string, agentId: string 
   // The builder doesn't edit prices, so they survive a save. The featured shoot
   // survives when the field is left out (iPhone builds that don't know it);
   // an explicit null is the builder's Remove and clears it.
-  if (!content.prices || content.featuredBookingId === undefined || content.myPhone === undefined || content.streetOnly === undefined) {
+  if (!content.prices || content.featuredBookingId === undefined || content.myPhone === undefined || content.streetOnly === undefined || content.testimonialNameOnly === undefined) {
     const [existing] = await db.select({ content: portfolioLinks.content }).from(portfolioLinks).where(eq(portfolioLinks.id, linkId));
-    if (content.streetOnly === undefined) {
-      content = { ...content, streetOnly: existing?.content.streetOnly ?? (await templateStreetOnly(content.area)) };
+    if (content.streetOnly === undefined || content.testimonialNameOnly === undefined) {
+      const d = await templatePageFlags(content.area);
+      content = {
+        ...content,
+        streetOnly: content.streetOnly ?? existing?.content.streetOnly ?? d.streetOnly,
+        testimonialNameOnly: content.testimonialNameOnly ?? existing?.content.testimonialNameOnly ?? d.testimonialNameOnly,
+      };
     }
     if (!content.prices && existing?.content.prices) content = { ...content, prices: existing.content.prices };
     if (content.myPhone === undefined && existing?.content.myPhone) content = { ...content, myPhone: existing.content.myPhone };
@@ -517,11 +525,11 @@ export async function templateForLinkArea(area: string): Promise<PortfolioTempla
   return (await templateForArea(m.base.name.toLowerCase())) ?? (await templateForArea(mk.shooterMarketTowns(m.key)[0] ?? ""));
 }
 
-/** A link's street-only default: its area template's setting, else off. */
-async function templateStreetOnly(area: string | null | undefined): Promise<boolean> {
+/** A new link's page flags when the builder doesn't send them: its area template's settings, else off. */
+async function templatePageFlags(area: string | null | undefined): Promise<{ streetOnly: boolean; testimonialNameOnly: boolean }> {
   const a = area?.trim();
-  if (!a) return false;
-  return (await templateForLinkArea(a))?.content.streetOnly ?? false;
+  const t = a ? (await templateForLinkArea(a))?.content : undefined;
+  return { streetOnly: t?.streetOnly ?? false, testimonialNameOnly: t?.testimonialNameOnly ?? false };
 }
 
 /** Creates (no id) or replaces a template. Towns are stored lowercased; content keeps only what a template can set. */
@@ -531,16 +539,17 @@ export async function savePortfolioTemplate(input: { id: string | null; name: st
   const towns = [...new Set(input.towns.map((t) => t.trim().toLowerCase()).filter(Boolean))];
   if (towns.length === 0) throw new Error("Add at least one city");
   const c = input.content;
+  const saved =
+    input.id && (c.streetOnly === undefined || c.testimonialNameOnly === undefined)
+      ? (await db.select({ content: portfolioTemplates.content }).from(portfolioTemplates).where(eq(portfolioTemplates.id, input.id)))[0]?.content
+      : undefined;
   const content: PortfolioTemplateContent = {
     listings: c.listings ?? [],
     showTourOfHomes: c.showTourOfHomes ?? true,
     showOffer: c.showOffer ?? true,
     // Left out (a builder tab loaded before the setting existed): keep the saved value.
-    streetOnly:
-      c.streetOnly ??
-      (input.id
-        ? ((await db.select({ content: portfolioTemplates.content }).from(portfolioTemplates).where(eq(portfolioTemplates.id, input.id)))[0]?.content.streetOnly ?? false)
-        : false),
+    streetOnly: c.streetOnly ?? saved?.streetOnly ?? false,
+    testimonialNameOnly: c.testimonialNameOnly ?? saved?.testimonialNameOnly ?? false,
     video: c.video ?? null,
     leadPhoto: c.leadPhoto ?? null,
     ogImage: c.ogImage || null,

@@ -80,6 +80,7 @@ export function parseContent(raw: unknown): PortfolioContent {
     // Left out (iPhone builds without the toggle): the area template decides on
     // create, an edit keeps the saved value (portfolio-links/actions.ts).
     streetOnly: flag(c.streetOnly, "streetOnly"),
+    testimonialNameOnly: flag(c.testimonialNameOnly, "testimonialNameOnly"),
     newStyle: flag(c.newStyle, "newStyle") ?? true,
     beforeAfter: Boolean(afterSrc),
     beforeSrc,

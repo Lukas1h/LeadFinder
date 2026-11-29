@@ -164,6 +164,7 @@ export const areaPageContent = cache(async (page: AreaPage): Promise<PortfolioCo
     // No agent to give a first-shoot discount to.
     showOffer: false,
     streetOnly: t?.streetOnly ?? false,
+    testimonialNameOnly: t?.testimonialNameOnly ?? false,
     newStyle: true,
     prices: t?.prices,
     listings: picked,

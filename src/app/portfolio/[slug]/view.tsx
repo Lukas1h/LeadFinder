@@ -311,7 +311,7 @@ export async function AgentPageView({
             </blockquote>
             <figcaption className="mt-5 flex flex-col items-center gap-1">
               <span className="text-[clamp(20px,2.4vw,22px)] font-bold">Serenity Thompson</span>
-              {!market?.testimonialNameOnly && (
+              {!c.testimonialNameOnly && (
                 <span className="text-sm font-semibold uppercase tracking-[0.18em] text-[#995000]">Oregon Live Homes</span>
               )}
               <a

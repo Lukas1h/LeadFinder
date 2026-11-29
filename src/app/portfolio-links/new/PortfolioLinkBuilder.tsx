@@ -62,6 +62,7 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
   const [showTourOfHomes, setShowTourOfHomes] = useState(c.showTourOfHomes ?? true);
   const [showOffer, setShowOffer] = useState(c.showOffer ?? true);
   const [streetOnly, setStreetOnly] = useState(c.streetOnly ?? false);
+  const [testimonialNameOnly, setTestimonialNameOnly] = useState(c.testimonialNameOnly ?? false);
   const [newStyle, setNewStyle] = useState(c.newStyle ?? true);
   // "" = Auto: the page picks by the agent's area code, else its market (lib/lukasPhones.ts).
   const [myPhone, setMyPhone] = useState(isLukasPhone(c.myPhone) ? c.myPhone : "");
@@ -113,6 +114,7 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
       setShowTourOfHomes(t?.showTourOfHomes ?? true);
       setShowOffer(t?.showOffer ?? true);
       setStreetOnly(t?.streetOnly ?? false);
+      setTestimonialNameOnly(t?.testimonialNameOnly ?? false);
       setVideo(t?.video ?? "summit");
       setLeadPhoto(t?.leadPhoto ?? AGENT_PAGE_PHOTOS[0].key);
       setOgImage(t?.ogImage ?? null);
@@ -138,6 +140,7 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
         showTourOfHomes,
         showOffer,
         streetOnly,
+        testimonialNameOnly,
         newStyle,
         // Only the after is needed: on its own it's shown against a dulled copy of itself.
         beforeAfter: Boolean(afterSrc),
@@ -338,6 +341,10 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={streetOnly} onChange={(e) => setStreetOnly(e.target.checked)} />
           Listings show only the street (no full address)
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={testimonialNameOnly} onChange={(e) => setTestimonialNameOnly(e.target.checked)} />
+          Review shows only the reviewer&apos;s name (no brokerage)
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={newStyle} onChange={(e) => setNewStyle(e.target.checked)} />

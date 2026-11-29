@@ -689,6 +689,8 @@ export interface PortfolioContent {
    * Absent = off.
    */
   streetOnly?: boolean;
+  /** The testimonial shows the reviewer's name without their brokerage. Set like streetOnly (Sacramento template, 2026-11-29). Absent = off. */
+  testimonialNameOnly?: boolean;
   /** The 2026-11-12 layout: listings first, outcome tiles, no hero discount or sound button, pricing last. Off = the original page, unchanged. */
   newStyle?: boolean;
   /** Before/after split at the top (video becomes the second hero). With no beforeSrc, the after photo is shown dulled as a fake "before". */
@@ -723,7 +725,7 @@ export interface PortfolioContent {
 }
 
 /** What an area template presets in the builder; every field optional = leave the builder's default. */
-export type PortfolioTemplateContent = Pick<PortfolioContent, "listings" | "showTourOfHomes" | "showOffer" | "streetOnly" | "video" | "leadPhoto" | "ogImage"> & {
+export type PortfolioTemplateContent = Pick<PortfolioContent, "listings" | "showTourOfHomes" | "showOffer" | "streetOnly" | "testimonialNameOnly" | "video" | "leadPhoto" | "ogImage"> & {
   /** Agent-page prices for this area (dollars); a missing key = the default in src/lib/portfolioPrices.ts. */
   prices?: Partial<PortfolioPrices>;
 };

@@ -42,6 +42,7 @@ export function TemplatesEditor({ templates }: { templates: PortfolioTemplateSum
               {t.content.showOffer === false ? " · no $50 offer" : ""}
               {t.content.showTourOfHomes === false ? " · no Tour of Homes" : ""}
               {t.content.streetOnly ? " · street only" : ""}
+              {t.content.testimonialNameOnly ? " · review name only" : ""}
               {t.content.ogImage ? " · own preview image" : ""}
               {Object.keys(t.content.prices ?? {}).length ? " · own prices" : ""}
             </p>
@@ -82,6 +83,7 @@ function TemplateForm({ template, onDone }: { template: PortfolioTemplateSummary
   const [showTourOfHomes, setShowTourOfHomes] = useState(c?.showTourOfHomes ?? true);
   const [showOffer, setShowOffer] = useState(c?.showOffer ?? true);
   const [streetOnly, setStreetOnly] = useState(c?.streetOnly ?? false);
+  const [testimonialNameOnly, setTestimonialNameOnly] = useState(c?.testimonialNameOnly ?? false);
   const [video, setVideo] = useState(c?.video ?? "summit");
   const [ogImage, setOgImage] = useState<string | null>(c?.ogImage ?? null);
   const [prices, setPrices] = useState<Partial<Record<keyof PortfolioPrices, string>>>(() =>
@@ -105,7 +107,7 @@ function TemplateForm({ template, onDone }: { template: PortfolioTemplateSummary
         id: template?.id ?? null,
         name,
         towns: towns.split(","),
-        content: { listings, showTourOfHomes, showOffer, streetOnly, video, leadPhoto: c?.leadPhoto ?? null, ogImage, prices: parsedPrices() },
+        content: { listings, showTourOfHomes, showOffer, streetOnly, testimonialNameOnly, video, leadPhoto: c?.leadPhoto ?? null, ogImage, prices: parsedPrices() },
       });
       toast.success("Template saved");
       onDone();
@@ -164,6 +166,10 @@ function TemplateForm({ template, onDone }: { template: PortfolioTemplateSummary
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={streetOnly} onChange={(e) => setStreetOnly(e.target.checked)} />
           Listings show only the street (no full address)
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={testimonialNameOnly} onChange={(e) => setTestimonialNameOnly(e.target.checked)} />
+          Review shows only the reviewer&apos;s name (no brokerage)
         </label>
       </div>
 
