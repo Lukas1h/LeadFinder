@@ -359,6 +359,7 @@ const shooterInputSchema = z.object({
   rates: ratesSchema.optional(),
   active: z.boolean().optional(),
   w9OnFile: z.boolean().optional(),
+  contractSigned: z.boolean().optional(),
 });
 
 export type ShooterInput = z.input<typeof shooterInputSchema>;
@@ -447,6 +448,7 @@ export async function saveShooter(input: ShooterInput): Promise<{ error?: string
     rates: s.rates === undefined ? undefined : cleanRates(s.rates),
     active: s.active,
     w9OnFile: s.w9OnFile,
+    contractSigned: s.contractSigned,
   });
 
   try {
@@ -461,6 +463,7 @@ export async function saveShooter(input: ShooterInput): Promise<{ error?: string
         rates: cleanRates(s.rates),
         active: s.active ?? true,
         w9OnFile: s.w9OnFile ?? false,
+        contractSigned: s.contractSigned ?? false,
       });
     }
   } catch (err) {

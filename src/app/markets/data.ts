@@ -89,6 +89,7 @@ export interface ShooterRow {
   rates: ShooterRates;
   active: boolean;
   w9OnFile: boolean;
+  contractSigned: boolean;
   portfolioPhotos: { src: string; alt: string; credit?: string | null }[];
   createdAt: string;
 }
@@ -260,6 +261,7 @@ export async function loadMarketsOverview(): Promise<MarketsOverview> {
       rates: shooters.rates,
       active: shooters.active,
       w9OnFile: shooters.w9OnFile,
+      contractSigned: shooters.contractSigned,
       portfolioPhotos: shooters.portfolioPhotos,
       createdAt: shooters.createdAt,
     })

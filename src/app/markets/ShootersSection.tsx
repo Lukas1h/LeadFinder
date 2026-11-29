@@ -58,6 +58,13 @@ export function ShootersSection({ shooters, markets }: { shooters: ShooterRow[];
                     No W-9
                   </Badge>
                 )}
+                {s.contractSigned ? (
+                  <Badge variant="outline">Contract</Badge>
+                ) : (
+                  <Badge variant="outline" className="text-muted-foreground">
+                    No contract
+                  </Badge>
+                )}
               </div>
               <div className="flex-1 min-w-0 text-xs flex flex-col gap-0.5">
                 <span>{rateLine(s.rates)}</span>
@@ -138,6 +145,7 @@ function ShooterDialog({ markets, shooter }: { markets: MarketOption[]; shooter?
     drone: str(shooter?.rates.drone),
     active: shooter?.active ?? true,
     w9OnFile: shooter?.w9OnFile ?? false,
+    contractSigned: shooter?.contractSigned ?? false,
     notes: shooter?.notes ?? "",
   });
   const [f, setF] = useState(init);
@@ -180,6 +188,7 @@ function ShooterDialog({ markets, shooter }: { markets: MarketOption[]; shooter?
         rates: { photo: num(f.photo), photoDrone: num(f.photoDrone), video: num(f.video), drone: num(f.drone) },
         active: f.active,
         w9OnFile: f.w9OnFile,
+        contractSigned: f.contractSigned,
       };
       if (address) {
         // A typed address wins: clear the coordinates so the action geocodes it.
@@ -308,6 +317,9 @@ function ShooterDialog({ markets, shooter }: { markets: MarketOption[]; shooter?
           </label>
           <label className="flex items-center gap-2">
             <Switch checked={f.w9OnFile} onCheckedChange={(v) => set("w9OnFile", v)} /> W-9 on file
+          </label>
+          <label className="flex items-center gap-2">
+            <Switch checked={f.contractSigned} onCheckedChange={(v) => set("contractSigned", v)} /> Contract signed
           </label>
         </div>
 

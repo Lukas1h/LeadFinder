@@ -1563,6 +1563,8 @@ export const shooters = pgTable("shooters", {
   // Off = kept for history and pay, gone from cards and sorting.
   active: boolean("active").notNull().default(true),
   w9OnFile: boolean("w9_on_file").notNull().default(false),
+  // Whether they've signed Lukas's subcontracting contract.
+  contractSigned: boolean("contract_signed").notNull().default(false),
   // Their photos for the portfolio pages of their market (public paths or URLs).
   portfolioPhotos: jsonb("portfolio_photos").$type<{ src: string; alt: string; credit?: string | null }[]>().notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
