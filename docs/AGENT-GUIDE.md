@@ -558,7 +558,7 @@ Email is plain text by choice: no HTML, no tracking pixels.
 booking's own), `contact_agent_id`, `job_date`, `date_tentative`,
 `lockbox_code`, `notes`, line items in `booking_line_items` (`description`,
 `amount` in whole dollars, negative for a deduction; the total is their sum), `dropbox_folder_link`,
-`dropbox_upload_link` / `dropbox_upload_path` / `upload_token` (a shooter's raw-file folder and upload page), `media_share_link` / `media_share_link_at` (a Dropbox/Drive link a shooter pasted instead), `gallery_token`,
+`dropbox_upload_link` / `dropbox_upload_path` / `upload_token` (a shooter's raw-file folder and upload page), `media_share_link` / `media_share_link_at` (a Dropbox/Drive link a shooter pasted instead; the copy is tracked in `media_imports` / `media_import_files`), `gallery_token`,
 `invoice_number`, `square_invoice_id` / `square_invoice_url`,
 `paid_at`, and the hours columns.
 
@@ -672,15 +672,26 @@ A shooter whose raw files are already in Dropbox or Google Drive can paste
 that share link above the dropzone (after an "OR" divider) instead of
 uploading: `parseMediaShareLink` only accepts http(s) links on Dropbox or
 `drive.google.com` / `docs.google.com`, the latest wins in `media_share_link`
-with `media_share_link_at`, it's logged as a `link` upload event, and Lukas
-gets a push. Nothing is copied into the job's Dropbox folder — the booking
-dialog just links out to it.
-The booking dialog shows the state live (`getBookingUploadStatus`: not
-opened / opened / uploading / stalled = no progress for 10 min / finished),
-an Open in Dropbox link, and "Sent a Google Drive link … · Open Drive link"
-when a share link is on file. **Copy upload link** / **Text upload link**
-give the page link (`getOrCreateBookingUploadLink`, `src/lib/mediaUploads.ts`);
-clearing the shooter keeps the token and folder.
+with `media_share_link_at`, and it's logged as a `link` upload event.
+It is not just a saved link: `startMediaShareImport` (`src/lib/mediaImport.ts`)
+lists the source (`listSharedLinkFiles` walks Dropbox subfolders;
+`src/lib/googleDrive.ts` reads Drive's public `embeddedfolderview` pages),
+skips files already in the job's `1 Shooter Upload` folder by path/size,
+records the rest in `media_imports` / `media_import_files`, and starts a normal
+`upload_batches` row so the booking dialog shows "Uploading — x/y files".
+The copy runs in the request's `after()` and continues in
+`/api/cron/media-imports` (every minute, `vercel.json`): each file streams
+source → this app → a Dropbox upload session, and per-file status makes a
+timed-out run resume. A file gets 3 tries, then counts as failed; subfolders
+are preserved, and nothing is overwritten (`add` + autorename). Google Drive
+folders are capped at 5,000 files. Private/password-protected links fail on
+the shooter's page with a "make sure it's Anyone with the link" message.
+The booking dialog shows the upload batch state live
+(`getBookingUploadStatus`: not opened / opened / uploading / stalled = no
+progress for 10 min / finished), an Open in Dropbox link, and "Sent a Google
+Drive link … · Open Drive link" when a share link is on file. **Copy upload
+link** / **Text upload link** give the page link (`getOrCreateBookingUploadLink`,
+`src/lib/mediaUploads.ts`); clearing the shooter keeps the token and folder.
 
 Dropbox calls go through `withDropboxRetry` (`src/lib/dropbox.ts`): 429 (with
 Retry-After), 5xx and network errors retry, so a big gallery's burst of

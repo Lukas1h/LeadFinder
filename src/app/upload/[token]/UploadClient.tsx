@@ -64,6 +64,8 @@ export function UploadClient({
   // doesn't stop them uploading files too.
   const [linkInput, setLinkInput] = useState("");
   const [sentLink, setSentLink] = useState(initialMediaShareLink);
+  const [sentFiles, setSentFiles] = useState<number | null>(null);
+  const [sentSkipped, setSentSkipped] = useState(0);
   const [linkSending, setLinkSending] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
 
@@ -89,12 +91,19 @@ export function UploadClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "link", url: value }),
       });
-      const data = (await res.json().catch(() => ({}))) as { url?: unknown; error?: unknown };
+      const data = (await res.json().catch(() => ({}))) as {
+        url?: unknown;
+        files?: unknown;
+        skipped?: unknown;
+        error?: unknown;
+      };
       if (!res.ok) {
         setLinkError(typeof data.error === "string" ? data.error : "Couldn't send that link — try again.");
         return;
       }
       setSentLink(typeof data.url === "string" ? data.url : value);
+      setSentFiles(typeof data.files === "number" ? data.files : null);
+      setSentSkipped(typeof data.skipped === "number" ? data.skipped : 0);
       setLinkInput("");
     } catch {
       setLinkError("Couldn't send that link — check your connection and try again.");
@@ -185,7 +194,13 @@ export function UploadClient({
           <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
             <span className="flex items-center gap-1.5 text-green-700">
               <CheckCircle2 className="size-4 shrink-0" />
-              Link sent — Lukas will grab the files from there.
+              {sentFiles === 0
+                ? "Everything in that link is already in Dropbox."
+                : sentFiles != null
+                  ? `Link received — copying ${sentFiles} file${sentFiles === 1 ? "" : "s"} into Dropbox. You can close this page.${
+                      sentSkipped > 0 ? ` (${sentSkipped} already there)` : ""
+                    }`
+                  : "Link received — the files are copied into Dropbox automatically. You can close this page."}
             </span>
             <span className="flex w-full min-w-0 items-center gap-2">
               <a
@@ -198,7 +213,11 @@ export function UploadClient({
               </a>
               <button
                 type="button"
-                onClick={() => setSentLink(null)}
+                onClick={() => {
+                  setSentLink(null);
+                  setSentFiles(null);
+                  setSentSkipped(0);
+                }}
                 className="shrink-0 text-xs font-semibold underline underline-offset-2 hover:text-[#181A1C]/70"
               >
                 Replace link

@@ -1681,6 +1681,66 @@ export const uploadEvents = pgTable("upload_events", {
   userAgent: text("user_agent"),
 });
 
+// A Dropbox or Google Drive link a shooter pasted on their upload page
+// instead of uploading, and the job of copying its files into the booking's
+// Dropbox upload folder (src/lib/mediaImport.ts). The cron picks queued
+// imports up, and upload_batches gives the booking dialog the same live
+// progress a normal browser upload gets.
+export const MEDIA_IMPORT_STATUSES = ["queued", "importing", "done", "error", "cancelled"] as const;
+export type MediaImportStatus = (typeof MEDIA_IMPORT_STATUSES)[number];
+
+export const mediaImports = pgTable("media_imports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  bookingId: uuid("booking_id")
+    .notNull()
+    .references(() => bookings.id, { onDelete: "cascade" }),
+  batchId: uuid("batch_id").references(() => uploadBatches.id, { onDelete: "set null" }),
+  sourceUrl: text("source_url").notNull(),
+  /** "dropbox" or "drive". */
+  kind: text("kind").notNull(),
+  /** The linked folder/file's own name, for the notification text. */
+  sourceName: text("source_name"),
+  status: text("status").$type<MediaImportStatus>().notNull().default("queued"),
+  /** Files that actually need copying (already-present ones are filesSkipped). */
+  filesTotal: integer("files_total").notNull().default(0),
+  filesDone: integer("files_done").notNull().default(0),
+  filesFailed: integer("files_failed").notNull().default(0),
+  filesSkipped: integer("files_skipped").notNull().default(0),
+  bytesTotal: bigint("bytes_total", { mode: "number" }).notNull().default(0),
+  bytesDone: bigint("bytes_done", { mode: "number" }).notNull().default(0),
+  lastError: text("last_error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  lastActivityAt: timestamp("last_activity_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type MediaImport = typeof mediaImports.$inferSelect;
+
+export const MEDIA_IMPORT_FILE_STATUSES = ["pending", "uploading", "done", "failed"] as const;
+export type MediaImportFileStatus = (typeof MEDIA_IMPORT_FILE_STATUSES)[number];
+
+export const mediaImportFiles = pgTable("media_import_files", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  importId: uuid("import_id")
+    .notNull()
+    .references(() => mediaImports.id, { onDelete: "cascade" }),
+  /** Dropbox: path relative to the shared folder ("" for a single-file link). Drive: the file id. */
+  sourceRef: text("source_ref").notNull(),
+  /** Path under the job's upload folder ("Video/DJI_0001.MP4"). */
+  targetPath: text("target_path").notNull(),
+  /** Known up front for Dropbox, learned from the download for Drive. */
+  size: bigint("size", { mode: "number" }),
+  status: text("status").$type<MediaImportFileStatus>().notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  error: text("error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type MediaImportFile = typeof mediaImportFiles.$inferSelect;
+
+
 export type Expense = typeof expenses.$inferSelect;
 export type NewExpense = typeof expenses.$inferInsert;
 

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { listFolderFiles, temporaryUploadLink, TEMP_LINK_MAX_BYTES } from "@/lib/dropbox";
 import {
   bookingByUploadToken,
@@ -7,9 +7,9 @@ import {
   recordUploadProgress,
   safeRelativePath,
   startUploadBatch,
-  submitMediaShareLink,
   uploadFolderFor,
 } from "@/lib/mediaUploads";
+import { runMediaImport, startMediaShareImport } from "@/lib/mediaImport";
 
 /**
  * The shooter upload page's API (src/app/upload/[token]). The token is the
@@ -21,9 +21,9 @@ import {
  *   POST { action: "links", files: [{ path, size }] }         → { links: [url|null] }
  *   POST { action: "progress", batchId, doneFiles, doneBytes, failed } → {}
  *   POST { action: "finish", batchId }                        → {}
- *   POST { action: "link", url }                              → { url, kind } (Dropbox/Drive)
+ *   POST { action: "link", url }                              → { files, skipped, ... } (Dropbox/Drive, queued for import)
  */
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -90,9 +90,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
         return NextResponse.json({}, { headers: NO_STORE });
       }
       case "link": {
-        const result = await submitMediaShareLink(row, body.url, req.headers);
+        const result = await startMediaShareImport(row, body.url, req.headers);
         if (result.error) return NextResponse.json({ error: result.error }, { status: 400, headers: NO_STORE });
-        return NextResponse.json({ url: result.url, kind: result.kind }, { headers: NO_STORE });
+        if (result.importId) {
+          const importId = result.importId;
+          // List + start immediately instead of waiting for the next cron pass.
+          after(() => runMediaImport(importId, { deadline: Date.now() + 4 * 60 * 1000 }));
+        }
+        return NextResponse.json(
+          { url: result.url, kind: result.kind, files: result.files, skipped: result.skipped },
+          { headers: NO_STORE }
+        );
       }
       default:
         return NextResponse.json({ error: "Unknown action" }, { status: 400 });

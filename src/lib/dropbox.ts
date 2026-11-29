@@ -369,6 +369,119 @@ export async function listFolderFiles(folderPath: string): Promise<FolderFile[]>
   return files;
 }
 
+/** A shared link's contents, for importing a shooter's folder into a job folder. */
+export interface SharedLinkListing {
+  /** Whether the link points at one file or a folder. */
+  root: "file" | "folder";
+  /** The linked file/folder's own name, when Dropbox gives one. */
+  name: string | null;
+  /** Paths relative to the shared folder (the file's name for a single-file link), with sizes. */
+  files: FolderFile[];
+}
+
+/** Hard stop so one pasted link can't queue an unbounded import. */
+export const SHARED_LINK_MAX_FILES = 5000;
+const SHARED_LINK_MAX_DEPTH = 12;
+
+/**
+ * Everything in a Dropbox file or folder shared link, recursively. Folder
+ * links can't be listed recursively through the API, so subfolders are walked
+ * by hand. Sizes come from Dropbox, so the importer can skip files already in
+ * the job folder. Throws a readable error for private/password-protected
+ * links, which the upload page shows the shooter.
+ */
+export async function listSharedLinkFiles(url: string): Promise<SharedLinkListing> {
+  const dbx = getClient();
+  const meta = await withDropboxRetry(() => dbx.sharingGetSharedLinkMetadata({ url }));
+  if (meta.result[".tag"] === "file" && "size" in meta.result) {
+    return {
+      root: "file",
+      name: meta.result.name ?? null,
+      files: [{ path: meta.result.name ?? "", size: meta.result.size }],
+    };
+  }
+  if (meta.result[".tag"] !== "folder") throw new Error("That Dropbox link isn't a file or folder");
+
+  const files: FolderFile[] = [];
+  const seenFolders = new Set<string>();
+  const stack: { path: string; depth: number }[] = [{ path: "", depth: 0 }];
+  while (stack.length > 0) {
+    const { path, depth } = stack.pop()!;
+    if (seenFolders.has(path)) continue;
+    seenFolders.add(path);
+    // Subfolders are addressed from the shared link's root with a leading
+    // slash; the API rejects a bare "sub" and full owner paths.
+    const listPath = path ? `/${path}` : "";
+    let res = await withDropboxRetry(() =>
+      dbx.filesListFolder({ path: listPath, shared_link: { url }, limit: 2000 })
+    );
+    for (;;) {
+      for (const entry of res.result.entries) {
+        // path_display is the owner's full path, not relative to the link.
+        const rel = path ? `${path}/${entry.name}` : entry.name;
+        if (entry[".tag"] === "folder") {
+          if (depth < SHARED_LINK_MAX_DEPTH) stack.push({ path: rel, depth: depth + 1 });
+        } else if (entry[".tag"] === "file") {
+          files.push({ path: rel, size: entry.size });
+          if (files.length > SHARED_LINK_MAX_FILES) {
+            throw new Error(`That link has more than ${SHARED_LINK_MAX_FILES} files`);
+          }
+        }
+      }
+      if (!res.result.has_more) break;
+      res = await withDropboxRetry(() => dbx.filesListFolderContinue({ cursor: res.result.cursor }));
+    }
+  }
+  return { root: "folder", name: meta.result.name ?? null, files };
+}
+
+/**
+ * One file's bytes from a Dropbox shared link, streamed. `path` is relative to
+ * the link's folder (omit for a single-file link). The response body goes
+ * straight into a Dropbox upload session in the importer; the size comes from
+ * the Dropbox-API-Result header when present.
+ */
+export async function openSharedLinkFile(
+  url: string,
+  path?: string | null
+): Promise<{ response: Response; size: number | null }> {
+  const dbx = getClient();
+  const linkPath = path ? (path.startsWith("/") ? path : `/${path}`) : null;
+  const response = await withDropboxRetry(async () => {
+    const auth = (dbx as unknown as { auth: { checkAndRefreshAccessToken(): Promise<void>; getAccessToken(): string } }).auth;
+    await auth.checkAndRefreshAccessToken();
+    const arg = JSON.stringify(linkPath ? { url, path: linkPath } : { url });
+    const res = await fetch("https://content.dropboxapi.com/2/sharing/get_shared_link_file", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${auth.getAccessToken()}`,
+        "Dropbox-API-Arg": arg.replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")),
+      },
+      cache: "no-store",
+    });
+    if (res.status === 429 || res.status >= 500) {
+      throw Object.assign(new Error(`Dropbox shared link ${res.status}`), { status: res.status, headers: res.headers });
+    }
+    return res;
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Dropbox couldn't download that file (${response.status}): ${detail.slice(0, 300)}`);
+  }
+  let size: number | null = null;
+  const metaHeader = response.headers.get("dropbox-api-result");
+  if (metaHeader) {
+    try {
+      const meta = JSON.parse(metaHeader) as { size?: unknown };
+      if (typeof meta.size === "number") size = meta.size;
+    } catch {
+      // metadata is only an optimization; the body still carries the bytes
+    }
+  }
+  return { response, size };
+}
+
+
 /**
  * A one-file upload URL the browser POSTs the bytes to directly
  * (content.dropboxapi.com/apitul/…, CORS open, no token needed, ≤150 MB,
@@ -396,7 +509,7 @@ export const SESSION_CHUNK_BYTES = 4 * 1024 * 1024;
 // account's token, so they run here; the browser sends 4 MiB chunks, several
 // at once, to /api/upload/[token]/large. Raw fetch rather than the SDK, to
 // pass the chunk bytes straight through.
-async function contentCall(endpoint: string, arg: unknown, body?: ArrayBuffer): Promise<Response> {
+async function contentCall(endpoint: string, arg: unknown, body?: ArrayBuffer | Uint8Array): Promise<Response> {
   const dbx = getClient();
   return withDropboxRetry(async () => {
     const auth = (dbx as unknown as { auth: { checkAndRefreshAccessToken(): Promise<void>; getAccessToken(): string } }).auth;
@@ -408,7 +521,7 @@ async function contentCall(endpoint: string, arg: unknown, body?: ArrayBuffer): 
         "Content-Type": "application/octet-stream",
         "Dropbox-API-Arg": JSON.stringify(arg).replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")),
       },
-      body: body ?? new ArrayBuffer(0),
+      body: (body ?? new ArrayBuffer(0)) as BodyInit,
       cache: "no-store",
     });
     if (res.status === 429 || res.status >= 500) {
@@ -433,7 +546,7 @@ export async function uploadSessionStart(): Promise<string> {
  * One chunk. A retry of a chunk Dropbox already took answers
  * incorrect_offset — that's success, not a failure.
  */
-export async function uploadSessionAppend(sessionId: string, offset: number, close: boolean, body: ArrayBuffer): Promise<void> {
+export async function uploadSessionAppend(sessionId: string, offset: number, close: boolean, body: ArrayBuffer | Uint8Array): Promise<void> {
   const res = await contentCall("upload_session/append_v2", { cursor: { session_id: sessionId, offset }, close }, body);
   if (res.ok) return;
   const text = await res.text();
@@ -449,4 +562,12 @@ export async function uploadSessionFinish(sessionId: string, size: number, path:
   });
   const meta = await dropboxJson<{ path_display: string; size: number }>(res, "upload_session/finish");
   return { path: meta.path_display, size: meta.size };
+}
+
+/** A zero-byte file (an empty raw file shouldn't happen, but an upload session can't append one). */
+export async function uploadEmptyFile(path: string): Promise<{ path: string; size: number }> {
+  const res = await withDropboxRetry(() =>
+    getClient().filesUpload({ path, mode: { ".tag": "add" }, autorename: true, mute: true, contents: new Uint8Array(0) })
+  );
+  return { path: res.result.path_display ?? path, size: res.result.size };
 }

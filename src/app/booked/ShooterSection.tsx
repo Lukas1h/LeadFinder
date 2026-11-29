@@ -45,6 +45,12 @@ function UploadStatusLine({ bookingId }: { bookingId: string }) {
     mediaShareLink: string | null;
     mediaShareLinkAt: string | null;
     mediaShareKind: "dropbox" | "drive" | null;
+    mediaImport: {
+      status: "queued" | "importing" | "done" | "error" | "cancelled";
+      filesDone: number;
+      filesTotal: number;
+      filesFailed: number;
+    } | null;
     status: BookingUploadStatus;
   } | null>(null);
   const uploading = data?.status.state === "uploading";
@@ -64,7 +70,7 @@ function UploadStatusLine({ bookingId }: { bookingId: string }) {
   }, [bookingId, uploading]);
 
   if (!data) return null;
-  const { status: s, url, dropboxUrl, mediaShareLink, mediaShareLinkAt, mediaShareKind } = data;
+  const { status: s, url, dropboxUrl, mediaShareLink, mediaShareLinkAt, mediaShareKind, mediaImport } = data;
   let line: React.ReactNode = null;
   if (s.state === "never_opened") {
     if (url) line = <span>Upload link not opened yet</span>;
@@ -95,13 +101,21 @@ function UploadStatusLine({ bookingId }: { bookingId: string }) {
       </span>
     );
   }
+  const mediaVerb =
+    mediaImport?.status === "queued" || mediaImport?.status === "importing"
+      ? "Copying from a"
+      : mediaImport?.status === "done"
+        ? "Copied from a"
+        : mediaImport?.status === "error"
+          ? "Copy failed from a"
+          : "Sent a";
   if (!line && !dropboxUrl && !mediaShareLink) return null;
   return (
     <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
       {mediaShareLink && (
         <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
           <Link2 className="size-3 shrink-0" />
-          Sent a {mediaShareKind === "drive" ? "Google Drive" : "Dropbox"} link
+          {mediaVerb} {mediaShareKind === "drive" ? "Google Drive" : "Dropbox"} link
           {mediaShareLinkAt ? ` ${shortTime(mediaShareLinkAt)}` : ""}
         </span>
       )}

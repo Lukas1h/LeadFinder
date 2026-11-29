@@ -7,9 +7,9 @@
  */
 
 import { listEditors, listShooters, setBookingEditor, setBookingShooter, setEditorPaid, setShooterPaid, type ShooterOption } from "@/lib/shooters";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { bookings } from "@/db/schema";
+import { bookings, mediaImports } from "@/db/schema";
 import { dropboxWebUrl } from "@/lib/dropbox";
 import { getOrCreateBookingUploadLink, loadUploadStatus, parseMediaShareLink, uploadPageUrl, type BookingUploadStatus, type MediaShareLinkKind } from "@/lib/mediaUploads";
 
@@ -73,23 +73,44 @@ export async function getBookingUploadStatus(bookingId: string): Promise<{
   mediaShareLink: string | null;
   mediaShareLinkAt: string | null;
   mediaShareKind: MediaShareLinkKind | null;
+  mediaImport: {
+    status: "queued" | "importing" | "done" | "error" | "cancelled";
+    filesDone: number;
+    filesTotal: number;
+    filesFailed: number;
+  } | null;
   status: BookingUploadStatus;
 }> {
-  const [row] = await db
-    .select({
-      token: bookings.uploadToken,
-      path: bookings.dropboxUploadPath,
-      mediaShareLink: bookings.mediaShareLink,
-      mediaShareLinkAt: bookings.mediaShareLinkAt,
-    })
-    .from(bookings)
-    .where(eq(bookings.id, bookingId));
+  const [[row], [imp], status] = await Promise.all([
+    db
+      .select({
+        token: bookings.uploadToken,
+        path: bookings.dropboxUploadPath,
+        mediaShareLink: bookings.mediaShareLink,
+        mediaShareLinkAt: bookings.mediaShareLinkAt,
+      })
+      .from(bookings)
+      .where(eq(bookings.id, bookingId)),
+    db
+      .select({
+        status: mediaImports.status,
+        filesDone: mediaImports.filesDone,
+        filesTotal: mediaImports.filesTotal,
+        filesFailed: mediaImports.filesFailed,
+      })
+      .from(mediaImports)
+      .where(eq(mediaImports.bookingId, bookingId))
+      .orderBy(desc(mediaImports.createdAt))
+      .limit(1),
+    loadUploadStatus(bookingId),
+  ]);
   return {
     url: row?.token ? uploadPageUrl(row.token) : null,
     dropboxUrl: row?.path ? dropboxWebUrl(row.path) : null,
     mediaShareLink: row?.mediaShareLink ?? null,
     mediaShareLinkAt: row?.mediaShareLinkAt?.toISOString() ?? null,
     mediaShareKind: row?.mediaShareLink ? (parseMediaShareLink(row.mediaShareLink)?.kind ?? null) : null,
-    status: await loadUploadStatus(bookingId),
+    mediaImport: imp ?? null,
+    status,
   };
 }

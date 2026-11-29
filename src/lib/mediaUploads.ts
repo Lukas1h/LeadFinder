@@ -70,33 +70,6 @@ export function parseMediaShareLink(raw: unknown): ParsedMediaShareLink | null {
   return { url: url.toString(), kind: dropbox ? "dropbox" : "drive" };
 }
 
-export interface MediaShareLinkResult {
-  url?: string;
-  kind?: MediaShareLinkKind;
-  error?: string;
-}
-
-/**
- * A shooter pasted a Dropbox or Google Drive link on their upload page
- * instead of uploading. Latest wins (a corrected link replaces the old one),
- * logged in upload_events and pushed to Lukas. The files stay where they are;
- * the booking dialog links out to them — this doesn't copy anything into the
- * job's Dropbox folder.
- */
-export async function submitMediaShareLink(row: UploadBookingRow, rawUrl: unknown, headers: Headers): Promise<MediaShareLinkResult> {
-  const link = parseMediaShareLink(rawUrl);
-  if (!link) return { error: "Paste a Dropbox or Google Drive share link starting with https://" };
-
-  await db.update(bookings).set({ mediaShareLink: link.url, mediaShareLinkAt: new Date() }).where(eq(bookings.id, row.id));
-  await recordUploadEvent(row.id, "link", headers, `${link.kind}: ${link.url}`);
-  revalidatePath("/booked");
-  await broadcastPush({
-    title: `${row.shooterName ?? "Shooter"} sent a ${link.kind === "drive" ? "Google Drive" : "Dropbox"} link`,
-    body: uploadRowAddress(row) ?? "a job",
-    url: "/booked",
-  }).catch((err) => console.error("upload link push failed", err));
-  return { url: link.url, kind: link.kind };
-}
 
 /**
  * The folder's name: the shoot's address. City stands in when there's no
@@ -166,6 +139,11 @@ export function uploadRowAddress(row: UploadBookingRow): string | null {
 export function bookingByUploadToken(token: string) {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return Promise.resolve(null);
   return loadUploadRow(eq(bookings.uploadToken, token));
+}
+
+/** The same row, by booking id — the background link importer uses it for push text and folder paths. */
+export function uploadBookingRow(bookingId: string): Promise<UploadBookingRow | null> {
+  return loadUploadRow(eq(bookings.id, bookingId));
 }
 
 /** Assigns the job's upload token if it has none. DB only, so it can't fail on Dropbox. */
@@ -308,7 +286,8 @@ const REOPEN_WINDOW_MS = 15 * 60 * 1000;
 export async function startUploadBatch(
   row: UploadBookingRow,
   input: { batchId?: string | null; files: number; bytes: number; skipped: number },
-  headers: Headers
+  headers: Headers,
+  options?: { notify?: boolean }
 ): Promise<string> {
   const files = clampInt(input.files);
   const bytes = clampInt(input.bytes);
@@ -351,7 +330,7 @@ export async function startUploadBatch(
     .returning({ id: uploadBatches.id });
 
   await recordUploadEvent(row.id, "start", headers, `${plural(files, "file")}, ${formatBytes(bytes)}`, batch.id);
-  if (files > 0) {
+  if (files > 0 && options?.notify !== false) {
     await broadcastPush({
       title: `${row.shooterName ?? "Shooter"} started uploading`,
       body: `${plural(files, "file")} (${formatBytes(bytes)}) · ${uploadRowAddress(row) ?? "a job"}`,
