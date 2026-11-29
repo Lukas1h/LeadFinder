@@ -48,13 +48,15 @@ import { broadcastPush } from "./push";
 /** Give a broken file three tries across runs, then let the batch report it. */
 const MAX_ATTEMPTS = 3;
 /** A run that hasn't touched its import in this long is gone; another may take over. */
-const STALE_IMPORT_MS = 2 * 60 * 1000;
+const STALE_IMPORT_MS = 60 * 1000;
 /** A file stuck mid-upload this long is retried from the start. */
 const STALE_FILE_MS = 10 * 60 * 1000;
 const MAX_FILES = 5000;
 const CHUNK_BYTES = 8 * 1024 * 1024;
 /** Don't fire an unbounded burst of save_url jobs at Dropbox in one run. */
-const MAX_SAVE_URL_SUBMISSIONS = 50;
+const MAX_SAVE_URL_SUBMISSIONS = 100;
+/** Probe/submit this many direct-fetch jobs at once. */
+const SAVE_URL_BATCH = 10;
 /** Poll at most this many in-flight save_url jobs per run. */
 const MAX_SAVE_URL_POLLS = 100;
 
@@ -334,6 +336,22 @@ export async function runMediaImport(
       return { state: current.status };
     }
 
+    // Submit a batch of Dropbox-fetch jobs concurrently instead of one at a
+    // time. Ten probes/submissions in flight turns a 250-file folder from
+    // half an hour of waves into a couple of minutes.
+    if (saveUrlSubmissions < MAX_SAVE_URL_SUBMISSIONS) {
+      const submitted = await submitSaveUrlBatch(
+        claimed,
+        row,
+        batchId,
+        importId,
+        folder,
+        MAX_SAVE_URL_SUBMISSIONS - saveUrlSubmissions
+      );
+      saveUrlSubmissions += submitted;
+      if (submitted > 0) continue;
+    }
+
     const [next] = await db
       .select()
       .from(mediaImportFiles)
@@ -342,10 +360,15 @@ export async function runMediaImport(
       .limit(1);
     if (!next) break;
 
-    // Leave save_url-eligible files pending if this run has used its budget
-    // of Dropbox jobs; the next run picks them up without a failed attempt.
     const nextDirect = next.attempts === 0 ? directUrlFor(claimed, next) : null;
-    if (nextDirect && saveUrlSubmissions >= MAX_SAVE_URL_SUBMISSIONS) break;
+    if (nextDirect) {
+      // Budget is used up: leave it for the next run rather than streaming it.
+      if (saveUrlSubmissions >= MAX_SAVE_URL_SUBMISSIONS) break;
+      // Another worker may have claimed the candidates between the batch's
+      // SELECT and its claim; try the batch again in a moment.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      continue;
+    }
 
     const [file] = await db
       .update(mediaImportFiles)
@@ -359,30 +382,6 @@ export async function runMediaImport(
     if (!file) continue;
 
     await db.update(mediaImports).set({ lastActivityAt: new Date() }).where(eq(mediaImports.id, importId));
-
-    // First try the cheap path: Dropbox fetches the file itself. Only on a
-    // file's first attempt, and only when the source exposes a direct URL
-    // (Google Drive, or a Dropbox single-file link). A failed job falls back
-    // to streaming on the retry rather than re-submitting forever.
-    const direct = file.attempts === 1 ? directUrlFor(claimed, file) : null;
-    if (direct && (await probeDirectUrl(direct))) {
-      try {
-        const saved = await saveUrlToDropbox(`${folder.replace(/\/+$/, "")}/${file.targetPath}`, direct);
-        saveUrlSubmissions++;
-        if (saved.status === "complete") {
-          await markFileDone(row, batchId, importId, file, saved.size);
-        } else {
-          await db
-            .update(mediaImportFiles)
-            .set({ status: "saving", dropboxJobId: saved.jobId, error: null, updatedAt: new Date() })
-            .where(eq(mediaImportFiles.id, file.id));
-        }
-        continue;
-      } catch (err) {
-        console.error(`media import: save_url for ${file.targetPath} failed; streaming`, err);
-        // fall through to the streaming path
-      }
-    }
 
     try {
       const size = await copyOneFile(claimed, file.sourceRef, file.targetPath, folder);
@@ -539,6 +538,107 @@ export async function runPendingMediaImports(deadline: number): Promise<{ proces
     if (result.state !== "busy") processed++;
   }
   return { processed, more: processed < rows.length };
+}
+
+/**
+ * Claim and hand up to SAVE_URL_BATCH direct-eligible files to Dropbox at
+ * once. All probes run in parallel, then all save_url jobs start in parallel;
+ * files that can't use the direct path go back to pending (with attempts
+ * bumped) so the main loop streams them. Returns how many jobs were started.
+ */
+async function submitSaveUrlBatch(
+  imp: MediaImport,
+  row: UploadBookingRow,
+  batchId: string | null,
+  importId: string,
+  folder: string,
+  budget: number
+): Promise<number> {
+  const limit = Math.min(SAVE_URL_BATCH, budget);
+  if (limit <= 0) return 0;
+
+  // Plenty of candidates, so a run of non-direct files (a Dropbox folder
+  // link) doesn't hide the direct ones further down the list.
+  const candidates = await db
+    .select()
+    .from(mediaImportFiles)
+    .where(
+      and(
+        eq(mediaImportFiles.importId, importId),
+        eq(mediaImportFiles.status, "pending"),
+        eq(mediaImportFiles.attempts, 0)
+      )
+    )
+    .orderBy(asc(mediaImportFiles.createdAt), asc(mediaImportFiles.id))
+    .limit(500);
+
+  const direct = candidates
+    .map((file) => ({ file, url: directUrlFor(imp, file) }))
+    .filter((entry): entry is { file: MediaImportFile; url: string } => !!entry.url)
+    .slice(0, limit);
+  if (direct.length === 0) return 0;
+
+  const urls = new Map(direct.map((entry) => [entry.file.id, entry.url]));
+  const claimed = await db
+    .update(mediaImportFiles)
+    .set({
+      status: "uploading",
+      attempts: sql`${mediaImportFiles.attempts} + 1`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(mediaImportFiles.importId, importId),
+        inArray(
+          mediaImportFiles.id,
+          direct.map((entry) => entry.file.id)
+        ),
+        eq(mediaImportFiles.status, "pending")
+      )
+    )
+    .returning();
+  if (claimed.length === 0) return 0;
+
+  await db.update(mediaImports).set({ lastActivityAt: new Date() }).where(eq(mediaImports.id, importId));
+
+  const probes = await Promise.all(
+    claimed.map(async (file) => {
+      const url = urls.get(file.id)!;
+      return { file, url, ok: await probeDirectUrl(url) };
+    })
+  );
+
+  let submitted = 0;
+  await Promise.all(
+    probes.map(async ({ file, url, ok }) => {
+      if (!ok) {
+        await db
+          .update(mediaImportFiles)
+          .set({ status: "pending", updatedAt: new Date() })
+          .where(eq(mediaImportFiles.id, file.id));
+        return;
+      }
+      try {
+        const saved = await saveUrlToDropbox(`${folder.replace(/\/+$/, "")}/${file.targetPath}`, url);
+        submitted++;
+        if (saved.status === "complete") {
+          await markFileDone(row, batchId, importId, file, saved.size);
+        } else {
+          await db
+            .update(mediaImportFiles)
+            .set({ status: "saving", dropboxJobId: saved.jobId, error: null, updatedAt: new Date() })
+            .where(eq(mediaImportFiles.id, file.id));
+        }
+      } catch (err) {
+        console.error(`media import: save_url for ${file.targetPath} failed; streaming`, err);
+        await db
+          .update(mediaImportFiles)
+          .set({ status: "pending", updatedAt: new Date() })
+          .where(eq(mediaImportFiles.id, file.id));
+      }
+    })
+  );
+  return submitted;
 }
 
 /**
