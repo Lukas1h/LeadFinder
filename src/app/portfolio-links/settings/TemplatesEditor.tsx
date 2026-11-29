@@ -41,6 +41,7 @@ export function TemplatesEditor({ templates }: { templates: PortfolioTemplateSum
               {t.towns.map((town) => town.replace(/\b\w/g, (ch) => ch.toUpperCase())).join(", ")} · {t.content.listings?.length ?? 0} listings
               {t.content.showOffer === false ? " · no $50 offer" : ""}
               {t.content.showTourOfHomes === false ? " · no Tour of Homes" : ""}
+              {t.content.streetOnly ? " · street only" : ""}
               {t.content.ogImage ? " · own preview image" : ""}
               {Object.keys(t.content.prices ?? {}).length ? " · own prices" : ""}
             </p>
@@ -80,6 +81,7 @@ function TemplateForm({ template, onDone }: { template: PortfolioTemplateSummary
   const [listings, setListings] = useState<PortfolioListing[]>(c?.listings ?? []);
   const [showTourOfHomes, setShowTourOfHomes] = useState(c?.showTourOfHomes ?? true);
   const [showOffer, setShowOffer] = useState(c?.showOffer ?? true);
+  const [streetOnly, setStreetOnly] = useState(c?.streetOnly ?? false);
   const [video, setVideo] = useState(c?.video ?? "summit");
   const [ogImage, setOgImage] = useState<string | null>(c?.ogImage ?? null);
   const [prices, setPrices] = useState<Partial<Record<keyof PortfolioPrices, string>>>(() =>
@@ -103,7 +105,7 @@ function TemplateForm({ template, onDone }: { template: PortfolioTemplateSummary
         id: template?.id ?? null,
         name,
         towns: towns.split(","),
-        content: { listings, showTourOfHomes, showOffer, video, leadPhoto: c?.leadPhoto ?? null, ogImage, prices: parsedPrices() },
+        content: { listings, showTourOfHomes, showOffer, streetOnly, video, leadPhoto: c?.leadPhoto ?? null, ogImage, prices: parsedPrices() },
       });
       toast.success("Template saved");
       onDone();
@@ -158,6 +160,10 @@ function TemplateForm({ template, onDone }: { template: PortfolioTemplateSummary
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={showOffer} onChange={(e) => setShowOffer(e.target.checked)} />
           Show the $50-off first shoot offer
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={streetOnly} onChange={(e) => setStreetOnly(e.target.checked)} />
+          Listings show only the street (no full address)
         </label>
       </div>
 

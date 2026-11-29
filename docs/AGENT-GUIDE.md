@@ -188,13 +188,20 @@ lng]), `point_area` (radius miles around the base, optional lat/lng
 bounds), `area_codes`, `drive` {startMinutes, minutesPerMile},
 `area_phrase` ({{area}}), `portfolio_area`, `page_location`, `vcard_city` /
 `vcard_note`, `jobs_per_week`, `prices`, `listings_street_only`,
-`testimonial_name_only`, `launched_at`, `killed_at`, `notes`. The two
-booleans (2026-11-27, on for Sacramento while every job is in Oregon) change
-the market's agent pages: `listings_street_only` titles the listing cards
-"Recent work" and shows only each card's street ("McMillan St": no house
-number, unit, town or state; stripped server-side so the full address never
-reaches the HTML), and `testimonial_name_only` drops the reviewer's
-brokerage line. Both are toggles in the Markets page's edit dialog.
+`testimonial_name_only`, `launched_at`, `killed_at`, `notes`.
+`testimonial_name_only` (2026-11-27, on for Sacramento while every job is in
+Oregon) drops the reviewer's brokerage line on the market's agent pages; a
+toggle in the Markets page's edit dialog. **Street-only listings are a
+setting on each agent page, not the market** (since 2026-11-29; the
+`listings_street_only` column is no longer read): `content.streetOnly` titles
+the listing cards "Recent work" and shows only each card's street ("McMillan
+St": no house number, unit, town or state; stripped server-side so the full
+address never reaches the HTML). The builder sets it from the area
+template's `streetOnly` (only the **Sacramento** template has it on) with a
+checkbox to override; a link made or edited without the field (iPhone
+builds) gets its area template's value on create and keeps its saved value
+on edit (`templateForLinkArea` / `templateStreetOnly` in
+`src/app/portfolio-links/actions.ts`). Area pages take it from their template.
 `src/lib/markets.ts` is the pure logic: `MarketIndex`, built once
 per request by `getMarkets()` (`src/lib/marketsData.ts`; scripts use
 `loadMarketDefs()` + `new MarketIndex(defs)`), answers every question:
@@ -218,7 +225,8 @@ towns; WA listings outside those towns and the 30-mile radius are no longer
 Portland) and `central_coast`, labelled **Coast** (Tillamook and Lincoln
 counties; Clatsop County and Florence stay regional), and `sacramento`
 (Testing since 2026-11-26: the first out-of-state test, 30 miles around
-Sacramento CA, Portland prices, no shooter yet, jobs target 0, goal ~50 cold
+Sacramento CA, $299 photos / $399 video, shooters Kali and Rob (contracts signed
+2026-11-29), outreach from 2026-11-30, goal ~50 cold
 texts a week at a 10% reply rate; its Zillow alerts are option "upper end":
 Sacramento County $700k+ and Placer County $550k+, because Compass misses
 about half of California listings and each miss costs a Zillapi credit). Salem and the rest of

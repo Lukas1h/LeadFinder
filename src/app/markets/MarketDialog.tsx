@@ -225,12 +225,7 @@ export function MarketDialog({ mode, market }: { mode: "create" | "edit"; market
 
         {mode === "edit" && (
           <div className="grid gap-2">
-            <PageToggle
-              checked={f.listingsStreetOnly}
-              onChange={(v) => set("listingsStreetOnly", v)}
-              title="Recent work: street name only"
-              body="Agent pages here title the cards “Recent work” and show only each listing's street, no number, town or state."
-            />
+            {/* Street-only listings moved to each agent page (content.streetOnly, set by its area template), 2026-11-29. */}
             <PageToggle
               checked={f.testimonialNameOnly}
               onChange={(v) => set("testimonialNameOnly", v)}

@@ -159,10 +159,11 @@ export const areaPageContent = cache(async (page: AreaPage): Promise<PortfolioCo
     video: t?.video ?? null,
     leadPhoto: t?.leadPhoto ?? null,
     ogImage: t?.ogImage ?? null,
-    // No template (Sacramento): leave the Eugene badge off out of state, as Portland's template does.
+    // No template: leave the Eugene badge off out of state, as Portland's template does.
     showTourOfHomes: t?.showTourOfHomes ?? page.region === "Oregon",
     // No agent to give a first-shoot discount to.
     showOffer: false,
+    streetOnly: t?.streetOnly ?? false,
     newStyle: true,
     prices: t?.prices,
     listings: picked,

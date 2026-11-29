@@ -197,6 +197,8 @@ export async function createPortfolioLinkAction(
   agentId: string | null,
   content: PortfolioContent
 ): Promise<{ id: string; slug: string; url: string }> {
+  // Left out (the iPhone builder doesn't know it): the area template decides.
+  if (content.streetOnly === undefined) content = { ...content, streetOnly: await templateStreetOnly(content.area) };
   const { id, slug } = await createPortfolioLink(agentId, content);
   return { id, slug, url: portfolioUrl(slug) };
 }
@@ -416,8 +418,11 @@ export async function updatePortfolioLinkAction(linkId: string, agentId: string 
   // The builder doesn't edit prices, so they survive a save. The featured shoot
   // survives when the field is left out (iPhone builds that don't know it);
   // an explicit null is the builder's Remove and clears it.
-  if (!content.prices || content.featuredBookingId === undefined || content.myPhone === undefined) {
+  if (!content.prices || content.featuredBookingId === undefined || content.myPhone === undefined || content.streetOnly === undefined) {
     const [existing] = await db.select({ content: portfolioLinks.content }).from(portfolioLinks).where(eq(portfolioLinks.id, linkId));
+    if (content.streetOnly === undefined) {
+      content = { ...content, streetOnly: existing?.content.streetOnly ?? (await templateStreetOnly(content.area)) };
+    }
     if (!content.prices && existing?.content.prices) content = { ...content, prices: existing.content.prices };
     if (content.myPhone === undefined && existing?.content.myPhone) content = { ...content, myPhone: existing.content.myPhone };
     if (content.featuredBookingId === undefined && existing?.content.featuredBookingId) {
@@ -498,6 +503,27 @@ export async function templateForArea(area: string): Promise<PortfolioTemplateSu
   return row ?? null;
 }
 
+/**
+ * The area template for a link's area: the same exact-town match the builder
+ * uses, and for a shooter-market area ("the Sacramento area") the template
+ * covering the market's base town, else its first town.
+ */
+export async function templateForLinkArea(area: string): Promise<PortfolioTemplateSummary | null> {
+  const direct = await templateForArea(area);
+  if (direct) return direct;
+  const mk = await getMarkets();
+  const m = mk.shooterMarketForArea(area);
+  if (!m) return null;
+  return (await templateForArea(m.base.name.toLowerCase())) ?? (await templateForArea(mk.shooterMarketTowns(m.key)[0] ?? ""));
+}
+
+/** A link's street-only default: its area template's setting, else off. */
+async function templateStreetOnly(area: string | null | undefined): Promise<boolean> {
+  const a = area?.trim();
+  if (!a) return false;
+  return (await templateForLinkArea(a))?.content.streetOnly ?? false;
+}
+
 /** Creates (no id) or replaces a template. Towns are stored lowercased; content keeps only what a template can set. */
 export async function savePortfolioTemplate(input: { id: string | null; name: string; towns: string[]; content: PortfolioTemplateContent }): Promise<{ id: string }> {
   const name = input.name.trim();
@@ -509,6 +535,7 @@ export async function savePortfolioTemplate(input: { id: string | null; name: st
     listings: c.listings ?? [],
     showTourOfHomes: c.showTourOfHomes ?? true,
     showOffer: c.showOffer ?? true,
+    streetOnly: c.streetOnly ?? false,
     video: c.video ?? null,
     leadPhoto: c.leadPhoto ?? null,
     ogImage: c.ogImage || null,

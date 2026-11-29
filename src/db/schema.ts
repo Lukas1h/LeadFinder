@@ -682,6 +682,13 @@ export interface PortfolioContent {
   leadPhoto?: string | null;
   showTourOfHomes?: boolean;
   showOffer?: boolean;
+  /**
+   * Listing cards name only the street ("McMillan St"), titled "Recent work";
+   * the full address is stripped server-side. Set per link, from its area
+   * template when made (the Sacramento template turns it on, 2026-11-29).
+   * Absent = off.
+   */
+  streetOnly?: boolean;
   /** The 2026-11-12 layout: listings first, outcome tiles, no hero discount or sound button, pricing last. Off = the original page, unchanged. */
   newStyle?: boolean;
   /** Before/after split at the top (video becomes the second hero). With no beforeSrc, the after photo is shown dulled as a fake "before". */
@@ -716,7 +723,7 @@ export interface PortfolioContent {
 }
 
 /** What an area template presets in the builder; every field optional = leave the builder's default. */
-export type PortfolioTemplateContent = Pick<PortfolioContent, "listings" | "showTourOfHomes" | "showOffer" | "video" | "leadPhoto" | "ogImage"> & {
+export type PortfolioTemplateContent = Pick<PortfolioContent, "listings" | "showTourOfHomes" | "showOffer" | "streetOnly" | "video" | "leadPhoto" | "ogImage"> & {
   /** Agent-page prices for this area (dollars); a missing key = the default in src/lib/portfolioPrices.ts. */
   prices?: Partial<PortfolioPrices>;
 };

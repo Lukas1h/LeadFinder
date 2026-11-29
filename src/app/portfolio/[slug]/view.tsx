@@ -104,9 +104,9 @@ export async function AgentPageView({
   const gridTop = ba ? photos.slice(0, 4) : [];
   const gridBottom = ba ? photos.slice(4, 10) : photos.slice(0, 6);
   const featureLast = ba ? null : photos[photos.length - 1];
-  // A market can name only each card's street (see markets.listings_street_only):
-  // done here, so the full address never reaches the page's HTML.
-  const streetOnly = market?.listingsStreetOnly ?? false;
+  // A link can name only each card's street (content.streetOnly, set from its
+  // area template): done here, so the full address never reaches the page's HTML.
+  const streetOnly = c.streetOnly ?? false;
   const listings = (c.listings ?? []).map((l) => (streetOnly ? { ...l, address: streetName(l.address), city: "" } : l));
   const featured = c.featuredBookingId && slug ? await getFeaturedShoot(c.featuredBookingId, slug).catch(() => null) : null;
 
