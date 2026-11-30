@@ -2,6 +2,7 @@ import { db } from "@/db";
 import { listings, agents, bookings, type Agent, type Listing } from "@/db/schema";
 import { and, desc, eq, getTableColumns, inArray, notExists, sql } from "drizzle-orm";
 import { applyLastContact, lastContactByAgent } from "@/lib/agentLastContact";
+import { bySacWeekTier, sacWeekActive } from "@/lib/sacWeekPriority";
 import { byLeadPriority, findAttachedAgent, buildAgentLookups, isUnscored } from "@/lib/pipeline";
 import { refreshLeadSections, lastTextByAgent, isRecentlyTexted, LEAD_SECTION_ORDER, type LeadSection } from "@/lib/leadSections";
 import { getQueuedListingIds } from "@/lib/queueMessages";
@@ -378,12 +379,20 @@ export async function getLeadsBoard(options?: { cardPhotosOnly?: boolean; market
   }
   if (shooterTab) {
     const placeOf = (g: LeadGroup) => g.best;
+    // This week's Sacramento push (lib/sacWeekPriority.ts, through Sat
+    // 2026-12-05): each tier is balanced on its own and the tiers stacked, so
+    // the preferred listings lead every shooter's queue.
+    const sacWeek = sacWeekActive(shooterTab);
+    const balance = (list: LeadGroup[]) =>
+      sacWeek
+        ? bySacWeekTier(list, placeOf, (tier) => mk.balanceByShooter(tier, placeOf, shooterTab))
+        : mk.balanceByShooter(list, placeOf, shooterTab);
     // Photo: the pipeline's priority score breaks ties.
     sections.photo.sort((a, b) => byLeadPriority(a.best, b.best));
-    sections.photo = mk.balanceByShooter(sections.photo, placeOf, shooterTab);
+    sections.photo = balance(sections.photo);
     // Backup: the priciest first.
     sections.backup.sort((a, b) => (b.best.price ?? 0) - (a.best.price ?? 0));
-    sections.backup = mk.balanceByShooter(sections.backup, placeOf, shooterTab);
+    sections.backup = balance(sections.backup);
     // Video: never-texted agents before texted ones, each group priciest
     // first, and each balanced separately so a texted card never jumps ahead
     // of a never-texted one.
@@ -392,8 +401,8 @@ export async function getLeadsBoard(options?: { cardPhotosOnly?: boolean; market
     neverTexted.sort((a, b) => (b.best.price ?? 0) - (a.best.price ?? 0));
     texted.sort((a, b) => (b.best.price ?? 0) - (a.best.price ?? 0));
     sections.video = [
-      ...mk.balanceByShooter(neverTexted, placeOf, shooterTab),
-      ...mk.balanceByShooter(texted, placeOf, shooterTab),
+      ...balance(neverTexted),
+      ...balance(texted),
     ];
   }
   known.sort(

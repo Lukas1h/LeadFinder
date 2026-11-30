@@ -319,6 +319,12 @@ minutes + 0.5 × the other mains' average minutes, then interleaved
 round-robin so every main shooter gets an even share of outreach; unknown
 location last; Video still puts never-texted first. Texted before goes by
 owner minutes, and so does Agents you know within each of its groups.
+**Temporary, through Sat 2026-12-05** (`src/lib/sacWeekPriority.ts`): on the
+Sacramento tab those three sections are tiered first (each tier balanced on
+its own): $400–800k in Carmichael / Lincoln / Rocklin / Roseville, then one of
+the two, then neither, then $800k+ or Sacramento proper / Elk Grove last.
+It switches itself off after that; delete the file and its use in
+`src/app/leads-data.ts` then.
 Cards' drive time: from Winston for local/regional; for shooter markets
 every shooter, owner first, backups marked, drive charge as "+$N" (web
 `ShooterDrives`; the iPhone gets the joined string, e.g. "~20 min Chris ·
