@@ -470,12 +470,19 @@ told Lukas new agents are the best-value cold texts (roughly 2 in 10 book).
     `cold`, never contacted (no `last_contacted_at`, no outbound
     interaction), a cell line, and no open listing of theirs (that shows as a
     normal listing card instead).
-  - **Text** sends the **Newly licensed** template: the preset with
-    `lead_section` `new_agent`, seeded by `ensureNewAgentPreset` and never
-    overwritten. It sends text 1, then `second_message`, with variants by
-    market as usual. `recordNewAgentSend` writes a `message_sends` row
-    (`initial_outreach`, no listing, both texts).
-  - **Exclusions:** the template is never offered for a listing
+  - **Templates** (Lukas, 2026-11-30): two presets with `lead_section`
+    `new_agent`, picked automatically. They're seeded by
+    `ensureNewAgentPreset` only when missing (by name), so edits stick.
+    Both send the second text "I was wondering if I could send a few
+    samples and pricing?".
+    - **"New agent: office client"** (`same_office`): "I work with some
+      {{office}} agents…". `{{office}}` is the agent's brokerage without
+      its legal suffix. It's offered and recommended only when a client of
+      his is at that exact office near their town (`officeClientFor`, the
+      listing same-office rule; cloud brokerages never count).
+    - **"New agent"**: "I run a real estate media business {{area}}…". This
+      is the recommendation for everyone else.
+  - **Exclusions:** these templates are never offered for a listing
     (`getMessageOptions`, `list_message_templates`).
   - **After a text** they're ordinary cold agents; a later listing goes to
     Texted before (hard rule 5).

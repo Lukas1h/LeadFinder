@@ -13,7 +13,7 @@
 //
 // Server-only (queries the DB).
 
-import { and, count, eq, isNotNull, isNull, notExists, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentInteractions,
@@ -31,19 +31,45 @@ import { marketMessageContext } from "@/lib/areaPhrase";
 import { renderMessageBody } from "@/lib/messageTemplate";
 import { normalizeName } from "@/lib/normalize";
 import { presetSections } from "@/lib/presetSections";
+import { clientOffices, officeClientFor } from "@/lib/clientOffices";
 
 /** message_presets.lead_section value that targets this section. Never offered for a listing. */
 export const NEW_AGENT_SECTION = "new_agent";
 export const NEW_AGENT_SECTION_LABEL = "Newly licensed";
-/** The template the section's cards send, created by ensureNewAgentPreset. */
-export const NEW_AGENT_PRESET_NAME = "Newly licensed";
+/**
+ * The section's two templates (Lukas, 2026-11-30), picked automatically:
+ * the office one when a client of his works at the new agent's brokerage
+ * (officeClientFor, the same rule as the listing "same office" templates),
+ * the generic one otherwise. Seeded by ensureNewAgentPreset only when
+ * missing (by name), so his edits stick. {{office}} is the agent's
+ * brokerage, {{area}} the market's wording ("in the Bend area").
+ */
+export const NEW_AGENT_PRESET_NAME = "New agent";
+export const NEW_AGENT_OFFICE_PRESET_NAME = "New agent: office client";
 
-/** The seeded variant's body. {{area}} and friends are filled in per agent (messageTemplate.ts). */
-const NEW_AGENT_BODY =
-  "Hey {{firstName}}, I'm Lukas! Congrats on getting your real estate license! My business does real estate photography {{area}}, and I love working with agents who are just starting out. When you get your first listing, I'd love to help make it stand out.";
-/** The seeded second text — pasted right after the first. */
-const NEW_AGENT_SECOND_MESSAGE =
-  "No pressure at all, just save my number for when that first listing comes up. Happy to answer any questions as you're getting started too!";
+const NEW_AGENT_SECOND_MESSAGE = "I was wondering if I could send a few samples and pricing?";
+const NEW_AGENT_PRESETS = [
+  {
+    name: NEW_AGENT_PRESET_NAME,
+    sameOffice: false,
+    body:
+      "Hey {{firstName}}! I'm Lukas, I run a real estate media business {{area}} and thought I'd reach out and say hi!\n\n" +
+      "My business does photo, drone, video, floor plans, and print media.",
+  },
+  {
+    name: NEW_AGENT_OFFICE_PRESET_NAME,
+    sameOffice: true,
+    body:
+      "Hey {{firstName}}! I'm Lukas, I work with some {{office}} agents handling real estate media for their listings, so I thought I'd reach out and say hi.\n\n" +
+      "My business does photo, drone, video, floor plans, and print media.",
+  },
+];
+
+/** {{office}}: the agent's brokerage without its legal suffix ("Keller Williams Realty Mid-Willamette"). */
+function fillOffice(body: string, brokerage: string | null): string {
+  const office = (brokerage ?? "").replace(/,?\s*\b(LLC|PLLC|Inc\.?|Co\.?|Corp\.?|Ltd\.?)$/i, "").trim();
+  return body.replaceAll("{{office}}", office || "your office");
+}
 
 export interface NewAgentLead {
   agent: Agent;
@@ -226,34 +252,31 @@ export async function getNewAgentLeads(market: Market | null): Promise<NewAgentL
   return leads;
 }
 
-/** Creates the "Newly licensed" template (preset + one variant + second message) if it doesn't exist. */
+/** Creates the section's templates (generic + office client) when they're missing, by name. */
 export async function ensureNewAgentPreset(): Promise<void> {
-  // By name only: Lukas may have edited the copy, and this must never overwrite it.
-  const [existing] = await db
-    .select({ id: messagePresets.id })
+  const existing = await db
+    .select({ name: messagePresets.name })
     .from(messagePresets)
-    .where(eq(messagePresets.name, NEW_AGENT_PRESET_NAME))
-    .limit(1);
-  if (existing) return;
-
-  const [preset] = await db
-    .insert(messagePresets)
-    .values({
-      name: NEW_AGENT_PRESET_NAME,
-      type: "initial_outreach",
-      channel: "sms",
-      enabled: true,
-      leadSection: NEW_AGENT_SECTION,
-      // The text is about him, not a property — there's no listing to pitch.
-      pitchesListing: false,
-      secondMessage: NEW_AGENT_SECOND_MESSAGE,
-    })
-    .returning({ id: messagePresets.id });
-  await db.insert(messagePresetVariants).values({
-    presetId: preset.id,
-    label: "A",
-    body: NEW_AGENT_BODY,
-  });
+    .where(inArray(messagePresets.name, NEW_AGENT_PRESETS.map((p) => p.name)));
+  const have = new Set(existing.map((r) => r.name));
+  for (const p of NEW_AGENT_PRESETS) {
+    if (have.has(p.name)) continue;
+    const [preset] = await db
+      .insert(messagePresets)
+      .values({
+        name: p.name,
+        type: "initial_outreach",
+        channel: "sms",
+        enabled: true,
+        leadSection: NEW_AGENT_SECTION,
+        sameOffice: p.sameOffice,
+        // The text is about him, not a property — there's no listing to pitch.
+        pitchesListing: false,
+        secondMessage: NEW_AGENT_SECOND_MESSAGE,
+      })
+      .returning({ id: messagePresets.id });
+    await db.insert(messagePresetVariants).values({ presetId: preset.id, label: "A", body: p.body });
+  }
 }
 
 /**
@@ -337,6 +360,7 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       presetName: messagePresets.name,
       protected: messagePresets.protected,
       leadSection: messagePresets.leadSection,
+      sameOffice: messagePresets.sameOffice,
       secondMessage: messagePresets.secondMessage,
       variantId: messagePresetVariants.id,
       label: messagePresetVariants.label,
@@ -356,7 +380,14 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       )
     )
     .orderBy(messagePresets.createdAt);
-  const offered = rows.filter((r) => r.protected || presetSections(r.leadSection).includes(NEW_AGENT_SECTION));
+  // A client of his at the agent's brokerage, near where they live: then the
+  // office template is true, offered and recommended; otherwise it's hidden.
+  const officeClient = officeClientFor(await clientOffices(), agent.brokerage, [agent.homeCity]);
+  const offered = rows.filter(
+    (r) =>
+      r.protected ||
+      (presetSections(r.leadSection).includes(NEW_AGENT_SECTION) && (!r.sameOffice || officeClient != null))
+  );
 
   const sendCounts = await db
     .select({ variantId: messageSends.variantId, count: count() })
@@ -376,21 +407,28 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       .filter((r) => (countByVariant.get(r.variantId) ?? 0) === min)
       .sort((a, b) => a.label.localeCompare(b.label))[0];
     const second = picked.secondMessage?.trim();
+    const render = (body: string) =>
+      renderMessageBody(fillOffice(body, agent.brokerage), agent.name, null, agent.homeCity, officeClient?.name ?? null, context);
     options.push({
       presetId: picked.presetId,
       presetName: picked.presetName,
       variantId: picked.variantId,
       variantLabel: picked.label,
-      text: renderMessageBody(picked.body, agent.name, null, agent.homeCity, null, context),
-      recommended: false,
+      text: render(picked.body),
+      recommended: picked.sameOffice,
       blank: picked.protected,
-      secondMessage: second ? renderMessageBody(second, agent.name, null, agent.homeCity, null, context) : null,
+      secondMessage: second ? render(second) : null,
     });
   }
-  // Section templates first (the first one recommended), Blank last.
-  options.sort((a, b) => Number(a.blank ?? false) - Number(b.blank ?? false));
-  const first = options.find((o) => !o.blank);
-  if (first) first.recommended = true;
+  // Recommended first (the office template when it applies, else the
+  // generic one), then the rest, Blank last.
+  if (!options.some((o) => o.recommended)) {
+    const first = options.find((o) => !o.blank);
+    if (first) first.recommended = true;
+  }
+  options.sort(
+    (a, b) => Number(b.recommended) - Number(a.recommended) || Number(a.blank ?? false) - Number(b.blank ?? false)
+  );
   return options;
 }
 
