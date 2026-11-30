@@ -31,7 +31,7 @@ import { marketMessageContext } from "@/lib/areaPhrase";
 import { renderMessageBody } from "@/lib/messageTemplate";
 import { normalizeName } from "@/lib/normalize";
 import { presetSections } from "@/lib/presetSections";
-import { clientOffices, officeClientFor } from "@/lib/clientOffices";
+import { clientOffices, officeKey, type OfficeClient } from "@/lib/clientOffices";
 
 /** message_presets.lead_section value that targets this section. Never offered for a listing. */
 export const NEW_AGENT_SECTION = "new_agent";
@@ -64,6 +64,31 @@ const NEW_AGENT_PRESETS = [
       "My business does photo, drone, video, floor plans, and print media.",
   },
 ];
+
+/**
+ * A client of his at the same brokerage brand as the new agent, for the office
+ * template. Unlike a listing's same-office intro (officeClientFor: that exact
+ * office, nearby), the text only claims "I work with some {{office}} agents",
+ * which is true at the brand level: Troy at "Keller Williams" in Roseburg
+ * makes it true for a new agent at "Keller Williams Realty Portland Premiere"
+ * (Lukas, 2026-11-30). One office name has to be the other's leading words.
+ * `office` is the shorter of the two names — the one both are part of, so
+ * the text never names a specific office he hasn't worked with.
+ */
+function brandClientFor(
+  offices: Map<string, OfficeClient[]>,
+  brokerage: string | null
+): { client: OfficeClient; office: string } | null {
+  const mine = officeKey(brokerage);
+  if (!mine || !brokerage) return null;
+  for (const [key, clients] of offices) {
+    const client = clients[0];
+    if (!client) continue;
+    if (mine === key || mine.startsWith(`${key} `)) return { client, office: client.brokerage };
+    if (key.startsWith(`${mine} `)) return { client, office: brokerage };
+  }
+  return null;
+}
 
 /** {{office}}: the agent's brokerage without its legal suffix ("Keller Williams Realty Mid-Willamette"). */
 function fillOffice(body: string, brokerage: string | null): string {
@@ -380,9 +405,10 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       )
     )
     .orderBy(messagePresets.createdAt);
-  // A client of his at the agent's brokerage, near where they live: then the
-  // office template is true, offered and recommended; otherwise it's hidden.
-  const officeClient = officeClientFor(await clientOffices(), agent.brokerage, [agent.homeCity]);
+  // A client of his at the agent's brokerage brand: then the office template
+  // is true, offered and recommended; otherwise it's hidden.
+  const brand = brandClientFor(await clientOffices(), agent.brokerage);
+  const officeClient = brand?.client ?? null;
   const offered = rows.filter(
     (r) =>
       r.protected ||
@@ -408,7 +434,7 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       .sort((a, b) => a.label.localeCompare(b.label))[0];
     const second = picked.secondMessage?.trim();
     const render = (body: string) =>
-      renderMessageBody(fillOffice(body, agent.brokerage), agent.name, null, agent.homeCity, officeClient?.name ?? null, context);
+      renderMessageBody(fillOffice(body, brand?.office ?? agent.brokerage), agent.name, null, agent.homeCity, officeClient?.name ?? null, context);
     options.push({
       presetId: picked.presetId,
       presetName: picked.presetName,

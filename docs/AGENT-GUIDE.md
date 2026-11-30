@@ -477,9 +477,14 @@ told Lukas new agents are the best-value cold texts (roughly 2 in 10 book).
     samples and pricing?".
     - **"New agent: office client"** (`same_office`): "I work with some
       {{office}} agents…". `{{office}}` is the agent's brokerage without
-      its legal suffix. It's offered and recommended only when a client of
-      his is at that exact office near their town (`officeClientFor`, the
-      listing same-office rule; cloud brokerages never count).
+      its legal suffix. It's offered and recommended when a client of his is at
+      the same brokerage brand (`brandClientFor`: one office name is the
+      other's leading words). Troy Schuyler at "Keller Williams" makes it
+      true for a new agent at "Keller Williams Realty Portland Premiere".
+      `{{office}}` is then the shorter name ("Keller Williams"), so the text
+      never names an office he hasn't worked with. This is looser than a
+      listing's same-office intro (`officeClientFor`: exact office, nearby)
+      because the claim is only "some {{office}} agents".
     - **"New agent"**: "I run a real estate media business {{area}}…". This
       is the recommendation for everyone else.
   - **Exclusions:** these templates are never offered for a listing
