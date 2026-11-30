@@ -356,6 +356,18 @@ export const agents = pgTable("agents", {
   // your brokerage" work (see lib/clientOffices.ts).
   brokerage: text("brokerage"),
 
+  // What kind of line `phone` is, from Twilio Lookup's line type
+  // intelligence (lib/phoneLineType.ts): mobile, landline, fixedVoip,
+  // nonFixedVoip, tollFree, personal, … Anything but "mobile" is probably an
+  // office line or a switchboard, so the agent needs a real cell number
+  // (2026-11-30). Checked automatically for agents about to be cold-texted
+  // (/api/cron/phone-lines); `phone_line_checked_number` is the number that
+  // was checked, so a changed phone gets checked again. Null = not checked.
+  phoneLineType: text("phone_line_type"),
+  phoneCarrier: text("phone_carrier"),
+  phoneLineCheckedAt: timestamp("phone_line_checked_at", { withTimezone: true }),
+  phoneLineCheckedNumber: text("phone_line_checked_number"),
+
   // When they saved Lukas's contact card. Set automatically the first time
   // they tap "Save my contact" on their portfolio page (a save_contact
   // portfolio_event, in /api/portfolio/[slug]/track), or by hand from the

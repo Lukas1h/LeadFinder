@@ -406,6 +406,20 @@ markets, never instead of them.
 `relationship_status`, `notes`, `last_contacted_at`, plus homes.com stats
 (`homes_listings_per_year`, `homes_avg_sale_price`).
 
+**Phone line type** (since 2026-11-30, `src/lib/phoneLineType.ts`):
+`phone_line_type` is Twilio Lookup's line type for `phone` (`mobile`,
+`landline`, `fixedVoip`, `nonFixedVoip`, `tollFree`, …, or `invalid` /
+`unknown`), with `phone_carrier`, `phone_line_checked_at` and
+`phone_line_checked_number` (the number checked; a changed phone is checked
+again). Anything but `mobile` is probably an office line or switchboard, so
+the agent needs a real cell number. Not shown in the UI; query it:
+`select name, phone, phone_line_type from agents where phone_line_type is not null and phone_line_type <> 'mobile'`.
+The `phone-lines` cron (every 15 min, 50 a run, $0.008 each) checks cold,
+never-contacted agents with a listing found in the last 30 days, newest first;
+`scripts/check-phone-lines.mts` backfills (dry run unless `--write`; `--any`
+for every never-contacted cold agent). Needs `TWILIO_ACCOUNT_SID` and
+`TWILIO_AUTH_TOKEN`; without them the cron skips.
+
 `relationship_status` is one of `cold → warm → interested → worked_once →
 regular`, or `declined` / `ignored`. It is bumped automatically by replies and bookings.
 
