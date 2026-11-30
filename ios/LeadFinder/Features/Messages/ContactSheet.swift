@@ -415,10 +415,11 @@ struct ContactSheet: View {
         let second = option?.secondMessage?.nilIfBlank
         let recipient = phoneDigits
 
-        isRecording = true
-        sendError = nil
+        let listingId = listingId
+        let type = type
+        let appState = appState
+        let onChange = onChange
         Task {
-            defer { isRecording = false }
             // The first text is recorded while the second is being sent.
             let recording = Task {
                 try await APIClient.shared.confirmTextSent(
@@ -435,19 +436,22 @@ struct ContactSheet: View {
             if let second, let recipient {
                 _ = await MessageComposer.present(recipients: [recipient], body: second)
             }
+            // Close straight away and take the card off the board, so the next
+            // text can start; the send is recorded and the board reloaded in
+            // the background.
+            dismiss()
+            appState.hideLead(listingId: listingId)
             do {
                 _ = try await recording.value
                 MessageOptionsCache.shared.forget(listingId: listingId)
-                // Reloading takes this lead's card away, and this sheet and
-                // anything on top of it with it — which is why it waits for the
-                // second Messages sheet above.
-                await appState.leads.load(force: true)
-                NotificationCenter.default.post(name: .leadsDidChange, object: nil)
-                onChange?()
-                dismiss()
             } catch {
-                sendError = (error as? APIError)?.errorDescription ?? error.localizedDescription
+                let reason = (error as? APIError)?.errorDescription ?? error.localizedDescription
+                appState.leadsAlert = "The text went out, but it couldn't be recorded: \(reason)"
             }
+            // Recorded (or not): let the server's board decide from here.
+            appState.showLead(listingId: listingId)
+            await appState.leads.load(force: true)
+            onChange?()
         }
     }
 }

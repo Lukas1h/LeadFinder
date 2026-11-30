@@ -78,6 +78,14 @@ struct LeadsView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await appState.leads.load() } }
             }
+            .alert(
+                "Text not recorded",
+                isPresented: Binding(get: { appState.leadsAlert != nil }, set: { if !$0 { appState.leadsAlert = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(appState.leadsAlert ?? "")
+            }
             .onReceive(NotificationCenter.default.publisher(for: .leadsDidChange)) { _ in
                 Task { await appState.leads.load(force: true) }
             }

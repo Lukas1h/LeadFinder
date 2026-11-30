@@ -24,6 +24,11 @@ final class Resource<Value: Decodable & Sendable> {
     /// polling. AppState uses it to keep the market list current.
     var onValueLoaded: ((Value) -> Void)?
 
+    /// Applied to every value before it's published (cached or fetched), so the
+    /// owner can keep local, not-yet-confirmed changes on screen — AppState
+    /// uses it to keep just-texted leads hidden while their send is recorded.
+    var adjust: ((inout Value) -> Void)?
+
     init(client: APIClient = .shared, path: String, key: CacheKey) {
         self.client = client
         self.path = path
@@ -42,8 +47,11 @@ final class Resource<Value: Decodable & Sendable> {
         }
         hasLoaded = true
 
-        if let cached = try? await client.cached(path, key: key, as: Value.self) {
-            value = cached.value
+        // Only when nothing is in memory: what's in memory is never older than
+        // the disk copy, and republishing the disk copy mid-refresh would
+        // flash back cards that were just hidden.
+        if value == nil, let cached = try? await client.cached(path, key: key, as: Value.self) {
+            value = adjusted(cached.value)
             fetchedAt = cached.fetchedAt
             onValueLoaded?(cached.value)
         }
@@ -52,7 +60,7 @@ final class Resource<Value: Decodable & Sendable> {
         defer { isRefreshing = false }
         do {
             let fetched = try await client.refresh(path, key: key, as: Value.self)
-            value = fetched.value
+            value = adjusted(fetched.value)
             fetchedAt = fetched.fetchedAt
             error = nil
             onValueLoaded?(fetched.value)
@@ -66,6 +74,18 @@ final class Resource<Value: Decodable & Sendable> {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Re-applies `adjust` to what's on screen now, without the network.
+    func reapply() {
+        if let value { self.value = adjusted(value) }
+    }
+
+    private func adjusted(_ v: Value) -> Value {
+        guard let adjust else { return v }
+        var copy = v
+        adjust(&copy)
+        return copy
     }
 }
 
@@ -103,12 +123,39 @@ final class AppState {
         // Every market's response carries the whole market list, so the last
         // board to land keeps `leadMarkets` current as markets are added or
         // paused on the web.
+        resource.adjust = { [weak self] response in
+            guard let self, !self.hiddenLeadListings.isEmpty else { return }
+            let hidden = self.hiddenLeadListings
+            for i in response.sections.indices {
+                response.sections[i].groups.removeAll { group in
+                    hidden.contains(group.best.id) || group.listingIds.contains(where: hidden.contains)
+                }
+            }
+        }
         resource.onValueLoaded = { [weak self] response in
             guard let markets = response.markets, !markets.isEmpty else { return }
             self?.leadMarkets = markets
         }
         leadResources[marketKey] = resource
         return resource
+    }
+
+    /// Listings just texted from the phone whose send is still being recorded.
+    /// Their cards come off every board at once, and stay off through any
+    /// reload until the server has the send (`showLead` lets go).
+    private var hiddenLeadListings: Set<String> = []
+
+    /// Something that went wrong after a sheet had already closed (a text that
+    /// went out but couldn't be recorded), shown as an alert on the Leads tab.
+    var leadsAlert: String?
+
+    func hideLead(listingId: String) {
+        hiddenLeadListings.insert(listingId)
+        leadResources.values.forEach { $0.reapply() }
+    }
+
+    func showLead(listingId: String) {
+        hiddenLeadListings.remove(listingId)
     }
 
     /// Loads the markets not on screen (cached first, then the network), so a
