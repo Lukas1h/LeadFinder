@@ -26,7 +26,7 @@ export function AgentLeadCard({
   brokerName,
   contactLine,
   lead,
-  others,
+  others = [],
   badges,
   actions,
 }: {
@@ -35,20 +35,20 @@ export function AgentLeadCard({
   brokerName: string | null;
   /** "Texted Oct 5", "Emailed Sep 14, never texted", "Never contacted". */
   contactLine: string | null;
-  /** The best of their open listings — what a text would be about. */
-  lead: LeadListing;
+  /** The best of their open listings — what a text would be about. Absent for a new licensee with no listing. */
+  lead?: LeadListing | null;
   /** Their other open listings. */
-  others: LeadListing[];
+  others?: LeadListing[];
   badges?: ReactNode;
   actions: ReactNode;
 }) {
   const [modalOpen, setModalOpen] = useState(false);
-  // Computed on the server (leads-data.ts): the markets index isn't available here.
-  const driveTime = lead.driveTime;
-  const drives = lead.shooterDrives;
   const [showOthers, setShowOthers] = useState(false);
+  // Computed on the server (leads-data.ts): the markets index isn't available here.
+  const driveTime = lead?.driveTime;
+  const drives = lead?.shooterDrives;
   const name = agent?.name ?? agentName ?? "No agent listed";
-  const total = others.length + 1;
+  const total = lead ? others.length + 1 : 0;
 
   const nameEl = (
     <span className="text-base font-semibold text-foreground">{name}</span>
@@ -86,70 +86,79 @@ export function AgentLeadCard({
         )}
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-4">
-        <div className="shrink-0 w-full sm:w-40 sm:self-center">
-          <PhotoCarousel
-            photos={sampleCardPhotos(lead.photos ?? [])}
-            alt={lead.address ?? "Listing photo"}
-            onTap={() => setModalOpen(true)}
-            sizeClassName="w-full h-40 sm:h-32 sm:w-40"
-          />
-        </div>
+      {lead ? (
+        <>
+          <div className="flex flex-col sm:flex-row gap-4">
+            <div className="shrink-0 w-full sm:w-40 sm:self-center">
+              <PhotoCarousel
+                photos={sampleCardPhotos(lead.photos ?? [])}
+                alt={lead.address ?? "Listing photo"}
+                onTap={() => setModalOpen(true)}
+                sizeClassName="w-full h-40 sm:h-32 sm:w-40"
+              />
+            </div>
 
-        <div className="flex-1 min-w-0 flex flex-col justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setModalOpen(true)}
-                className="font-medium text-foreground hover:underline text-left"
-              >
-                {lead.address ?? "Unknown address"}
-              </button>
-              {badges}
-            </div>
-            <div className="text-sm text-muted-foreground mt-1 flex flex-wrap gap-x-3">
-              <span className="font-semibold text-foreground">{formatPrice(lead.price)}</span>
-              <span>{[lead.city, lead.state].filter(Boolean).join(", ")}</span>
-              {drives ? <ShooterDrives drives={drives} /> : driveTime && <span>{driveTime}</span>}
-              <span>
-                {lead.bedrooms ?? "—"} bd / {lead.bathrooms ?? "—"} ba
-              </span>
-              <span>Listed {formatDate(lead.listedAt)}</span>
-            </div>
-            {lead.notes && (
-              <div className="text-xs text-muted-foreground mt-1.5 flex items-start gap-1 line-clamp-1">
-                <StickyNote className="size-3.5 shrink-0 mt-0.5" />
-                {lead.notes}
+            <div className="flex-1 min-w-0 flex flex-col justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(true)}
+                    className="font-medium text-foreground hover:underline text-left"
+                  >
+                    {lead.address ?? "Unknown address"}
+                  </button>
+                  {badges}
+                </div>
+                <div className="text-sm text-muted-foreground mt-1 flex flex-wrap gap-x-3">
+                  <span className="font-semibold text-foreground">{formatPrice(lead.price)}</span>
+                  <span>{[lead.city, lead.state].filter(Boolean).join(", ")}</span>
+                  {drives ? <ShooterDrives drives={drives} /> : driveTime && <span>{driveTime}</span>}
+                  <span>
+                    {lead.bedrooms ?? "—"} bd / {lead.bathrooms ?? "—"} ba
+                  </span>
+                  <span>Listed {formatDate(lead.listedAt)}</span>
+                </div>
+                {lead.notes && (
+                  <div className="text-xs text-muted-foreground mt-1.5 flex items-start gap-1 line-clamp-1">
+                    <StickyNote className="size-3.5 shrink-0 mt-0.5" />
+                    {lead.notes}
+                  </div>
+                )}
               </div>
-            )}
+
+              {actions}
+            </div>
           </div>
 
-          {actions}
-        </div>
-      </div>
-
-      {others.length > 0 && (
-        <div className="border-t pt-2 -mb-1">
-          <button
-            type="button"
-            onClick={() => setShowOthers((v) => !v)}
-            className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-          >
-            <ChevronRight className={`size-4 transition-transform ${showOthers ? "rotate-90" : ""}`} />
-            {others.length} more listing{others.length === 1 ? "" : "s"}
-          </button>
-          {showOthers && (
-            <div className="flex flex-col -mx-2 mt-1">
-              {others.map((l) => (
-                <ListingRow key={l.id} listing={l} />
-              ))}
+          {others.length > 0 && (
+            <div className="border-t pt-2 -mb-1">
+              <button
+                type="button"
+                onClick={() => setShowOthers((v) => !v)}
+                className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+              >
+                <ChevronRight className={`size-4 transition-transform ${showOthers ? "rotate-90" : ""}`} />
+                {others.length} more listing{others.length === 1 ? "" : "s"}
+              </button>
+              {showOthers && (
+                <div className="flex flex-col -mx-2 mt-1">
+                  {others.map((l) => (
+                    <ListingRow key={l.id} listing={l} />
+                  ))}
+                </div>
+              )}
             </div>
           )}
-        </div>
-      )}
 
-      <ListingModal lead={lead} open={modalOpen} onOpenChange={setModalOpen} />
+          <ListingModal lead={lead} open={modalOpen} onOpenChange={setModalOpen} />
+        </>
+      ) : (
+        <>
+          {badges && <div className="flex items-center gap-2 flex-wrap">{badges}</div>}
+          {actions}
+        </>
+      )}
     </Card>
   );
 }

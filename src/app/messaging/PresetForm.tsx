@@ -46,6 +46,7 @@ function toNumberOrNull(value: string): number | null {
 
 const LEAD_SECTION_CHOICES: [string, string][] = [
   ["near", "Near your shoots"],
+  ["new_agent", "Newly licensed"],
   ["photo", "Photo opportunities"],
   ["video", "Video opportunities"],
   ["backup", "Backup opportunities"],

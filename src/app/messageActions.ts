@@ -29,6 +29,8 @@ import {
 } from "@/lib/messageTemplate";
 import { draftMessage } from "@/lib/draftMessage";
 import { isKnownAgent, listingAgeDays, listingMatchFacts, pickRecommendedPreset, type PresetCriteria } from "@/lib/presetCriteria";
+import { presetSections } from "@/lib/presetSections";
+import { NEW_AGENT_SECTION } from "@/lib/newAgents";
 import { isNearRecentShoot } from "@/lib/nearShoots";
 import { startPendingInteraction } from "@/app/agents/interactionActions";
 import { touchAgentContact } from "@/app/actions";
@@ -156,7 +158,7 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
   // aiGenerated presets are excluded here — they have no reusable variants
   // to rotate through (see ensureAiDraftPresets); the AI option is drafted
   // fresh below instead.
-  const rows = await db
+  const allRows = await db
     .select({
       presetId: messagePresets.id,
       presetName: messagePresets.name,
@@ -194,6 +196,10 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
       )
     )
     .orderBy(messagePresets.createdAt);
+  // The "Newly licensed" template belongs to the listing-less new-agent
+  // cards (newAgents.ts). It must never be offered for a listing: its copy is
+  // written for someone with no property to talk about.
+  const rows = allRows.filter((row) => !presetSections(row.leadSection).includes(NEW_AGENT_SECTION));
 
   const sendCounts = await db
     .select({ variantId: messageSends.variantId, count: count() })

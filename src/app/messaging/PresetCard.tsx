@@ -32,6 +32,8 @@ const SECTION_NAMES: Record<string, string> = {
   backup: "backup opportunities",
   texted: "texted before",
   unlikely: "unlikely matches",
+  near: "near your shoots",
+  new_agent: "newly licensed agents",
 };
 
 function formatCriteria(preset: MessagePreset): string | null {

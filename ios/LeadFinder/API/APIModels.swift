@@ -157,6 +157,23 @@ struct LeadsResponse: Codable, Sendable {
         }
     }
 
+    /// A brand-new licensee (CA DRE / OR OREA roster + skip trace), with no
+    /// listing: the card is about the person, so it carries the "Newly
+    /// licensed" template's text for the one-tap send. Optional on the
+    /// response so a board cached before the section existed still decodes.
+    struct NewAgentLead: Codable, Sendable, Identifiable, Hashable {
+        var agent: Agent
+        var licensedOn: String?
+        var place: String?
+        var market: String
+        var presetId: String?
+        var variantId: String?
+        var text1: String?
+        var text2: String?
+
+        var id: String { agent.id }
+    }
+
     struct Section: Codable, Sendable, Identifiable {
         var key: String
         var label: String
@@ -181,6 +198,9 @@ struct LeadsResponse: Codable, Sendable {
     var counts: Counts
     var sections: [Section]
     var markets: [Market]?
+    /// Brand-new licensees, shown in their own section above the board.
+    /// Nil from servers (and cached boards) older than the section.
+    var newAgents: [NewAgentLead]? = nil
 }
 
 // MARK: - GET /follow-up

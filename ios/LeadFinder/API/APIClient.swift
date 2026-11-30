@@ -159,6 +159,28 @@ actor APIClient {
         _ = try await send("POST", "api/app/v1/agents/\(agentId)/texts", body: Body(followUpFeed: followUpFeed), as: OK.self)
     }
 
+    /// Records the text behind a "Newly licensed" card: one send for the
+    /// template variant, with no listing. Called only when the Messages sheet
+    /// reports `.sent`.
+    func confirmNewAgentTextSent(agentId: String, variantId: String?) async throws {
+        struct Body: Encodable, Sendable { let newAgentVariantId: String? }
+        struct OK: Decodable, Sendable { let ok: Bool }
+        _ = try await send(
+            "POST",
+            "api/app/v1/agents/\(agentId)/texts",
+            body: Body(newAgentVariantId: variantId),
+            as: OK.self
+        )
+    }
+
+    /// Pass on a "Newly licensed" card: takes the agent off the section until
+    /// they're texted. Contacts nobody.
+    func passNewAgent(agentId: String) async throws {
+        struct Body: Encodable, Sendable {}
+        struct OK: Decodable, Sendable { let ok: Bool }
+        _ = try await send("POST", "api/app/v1/agents/\(agentId)/new-agent-pass", body: Body(), as: OK.self)
+    }
+
     /// "Not now" on a Follow up card: takes the agent off Follow up for 7, 14
     /// or 28 days, the web's snooze. Something new from them (a listing, a
     /// sale) still brings them back sooner. Contacts nobody.

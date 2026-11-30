@@ -23,6 +23,10 @@
     {
       "path": "/api/cron/phone-lines",
       "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron/new-licensees",
+      "schedule": "0 17 * * 1"
     }
   ]
 }

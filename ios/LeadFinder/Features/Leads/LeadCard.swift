@@ -58,7 +58,7 @@ struct LeadCard: View {
             Button {
                 showContact = true
             } label: {
-                actionIcon("square.and.pencil", tint: Theme.secondaryText, busy: false)
+                LeadActionIcon(symbol: "square.and.pencil", tint: Theme.secondaryText)
             }
             .buttonStyle(.plain)
             .disabled(working != nil)
@@ -68,13 +68,7 @@ struct LeadCard: View {
             Button {
                 Task { await textAgent() }
             } label: {
-                Label("Text \(firstName)", systemImage: "message")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .foregroundStyle(Theme.background)
-                    .opacity(working == .text ? 0.6 : 1)
+                LeadTextActionLabel(title: "Text \(firstName)", busy: working == .text)
             }
             .buttonStyle(.plain)
             .disabled(working != nil)
@@ -82,24 +76,11 @@ struct LeadCard: View {
             Button {
                 Task { await run(.pass) }
             } label: {
-                actionIcon("xmark", tint: Theme.tertiaryText, busy: working == .pass)
+                LeadActionIcon(symbol: "xmark", tint: Theme.tertiaryText, busy: working == .pass)
             }
             .buttonStyle(.plain)
             .disabled(working != nil)
         }
-    }
-
-    private func actionIcon(_ symbol: String, tint: Color, busy: Bool) -> some View {
-        Image(systemName: symbol)
-            .font(.callout)
-            .foregroundStyle(tint)
-            .frame(width: 38, height: 36)
-            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay {
-                if busy {
-                    ProgressView().controlSize(.mini)
-                }
-            }
     }
 
     private var firstName: String {
@@ -282,6 +263,44 @@ struct LeadCard: View {
         }
     }
 
+}
+
+/// The filled Text button on a lead card (LeadCard, NewAgentCard), so the two
+/// cards can't drift apart.
+struct LeadTextActionLabel: View {
+    let title: String
+    var systemImage = "message"
+    var busy = false
+
+    var body: some View {
+        Label(title, systemImage: systemImage)
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .foregroundStyle(Theme.background)
+            .opacity(busy ? 0.6 : 1)
+    }
+}
+
+/// The square icon button beside it: Call, Pass, Contact.
+struct LeadActionIcon: View {
+    let symbol: String
+    var tint: Color = Theme.tertiaryText
+    var busy = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.callout)
+            .foregroundStyle(tint)
+            .frame(width: 38, height: 36)
+            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay {
+                if busy {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+    }
 }
 
 /// Wraps badge chips to the next line instead of truncating, the way the web's

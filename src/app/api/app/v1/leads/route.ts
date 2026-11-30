@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { requireAppAuth } from "@/lib/appApiAuth";
 import { FAR_SECTION_LABEL, getLeadsBoard } from "@/app/leads-data";
 import { LEAD_SECTION_LABELS, LEAD_SECTION_ORDER } from "@/lib/leadSections";
-import { leadGroupJson } from "../serialize";
+import { agentJson, leadGroupJson } from "../serialize";
 import { milesLabel } from "@/lib/nearShoots";
 import { shortDate } from "@/app/follow-up/feeds/shared";
 import { getMarkets } from "@/lib/marketsData";
+import { getNewAgentLeads } from "@/lib/newAgents";
 import { UNASSIGNED, type Market } from "@/lib/markets";
 
 /**
@@ -22,7 +23,13 @@ export async function GET(req: Request) {
   const mk = await getMarkets();
   const market = mk.parse(new URL(req.url).searchParams.get("market"));
 
-  const board = await getLeadsBoard({ cardPhotosOnly: true, market });
+  // "Newly licensed" cards have no listing, so they're not part of the board;
+  // ask for them alongside it, narrowed to the same tab. Older app builds
+  // ignore the key.
+  const [board, newAgentLeads] = await Promise.all([
+    getLeadsBoard({ cardPhotosOnly: true, market }),
+    getNewAgentLeads(market),
+  ]);
 
   // One tab per live market, with "Other" appended only when some lead is out
   // of state and in none of them.
@@ -72,6 +79,19 @@ export async function GET(req: Request) {
 
   return NextResponse.json({
     market,
+    // Newly licensed agents: one card each, no listing (src/lib/newAgents.ts).
+    // The template's texts are rendered server-side for the agent's market,
+    // and presetId/variantId are what POST agents/:id/texts sends back.
+    newAgents: newAgentLeads.map((n) => ({
+      agent: agentJson(n.agent),
+      licensedOn: n.licensedOn,
+      place: n.place,
+      market: n.market,
+      presetId: n.presetId,
+      variantId: n.variantId,
+      text1: n.text1,
+      text2: n.text2,
+    })),
     // Always all three markets, so the app's tab bar can show what waits in
     // the others while the board itself is one market's.
     marketCounts: board.marketCounts,

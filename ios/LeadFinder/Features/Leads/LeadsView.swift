@@ -108,7 +108,12 @@ struct LeadsView: View {
     }
 
     private func leadsList(_ leads: LeadsResponse) -> some View {
-        ScrollView {
+        let newAgents = leads.newAgents ?? []
+        // The web puts "Newly licensed" right below "Agents you know"; with no
+        // such section it leads the board.
+        let hasKnown = leads.sections.contains { $0.key == "known" }
+
+        return ScrollView {
 
             LazyVStack(spacing: 14, pinnedViews: []) {
                 ErrorBanner(
@@ -118,6 +123,10 @@ struct LeadsView: View {
                 .padding(.horizontal, 16)
 
                 header(leads.counts)
+
+                if !newAgents.isEmpty && !hasKnown {
+                    newAgentsSection(newAgents)
+                }
 
                 // Every card is its own child of the LazyVStack. Wrapping a
                 // section's cards in a VStack made the whole section one lazy
@@ -134,9 +143,12 @@ struct LeadsView: View {
                                 .onAppear { prefetchPhotos(after: offset, in: groups) }
                         }
                     }
+                    if section.key == "known" && !newAgents.isEmpty {
+                        newAgentsSection(newAgents)
+                    }
                 }
 
-                if leads.sections.isEmpty {
+                if leads.sections.isEmpty && newAgents.isEmpty {
                     EmptyStateView(
                         icon: "sparkles",
                         title: "No open leads",
@@ -147,6 +159,19 @@ struct LeadsView: View {
             .padding(.vertical, 12)
         }
         .refreshable { await appState.leads.load(force: true) }
+    }
+
+    /// Brand-new licensees: agents with no listing of their own, one card each.
+    /// Collapsed under its own key, like any server section.
+    @ViewBuilder
+    private func newAgentsSection(_ newAgents: [LeadsResponse.NewAgentLead]) -> some View {
+        sectionHeader(label: "Newly licensed", count: newAgents.count, key: "new_agents")
+        if !collapsed.contains("new_agents") {
+            ForEach(newAgents) { lead in
+                NewAgentCard(lead: lead)
+                    .padding(.horizontal, 16)
+            }
+        }
     }
 
     /// The web's tabs over "Agents you know", in its order. Clients are people
@@ -307,17 +332,23 @@ struct LeadsView: View {
     }
 
     private func sectionHeader(_ section: LeadsResponse.Section) -> some View {
-        let isCollapsed = collapsed.contains(section.key)
+        sectionHeader(label: section.label, count: section.groups.count, key: section.key)
+    }
+
+    /// A collapsible section header. Shared so the new-agent section (which
+    /// isn't a server `Section`) looks and behaves exactly like the rest.
+    private func sectionHeader(label: String, count: Int, key: String) -> some View {
+        let isCollapsed = collapsed.contains(key)
         return Button {
             withAnimation(.snappy(duration: 0.22)) {
-                if isCollapsed { collapsed.remove(section.key) } else { collapsed.insert(section.key) }
+                if isCollapsed { collapsed.remove(key) } else { collapsed.insert(key) }
             }
         } label: {
             HStack(spacing: 6) {
-                Text(section.label)
+                Text(label)
                     .font(.headline)
                     .foregroundStyle(Theme.primaryText)
-                Text("\(section.groups.count)")
+                Text("\(count)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.tertiaryText)
                     .padding(.horizontal, 6)

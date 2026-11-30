@@ -368,6 +368,22 @@ export const agents = pgTable("agents", {
   phoneLineCheckedAt: timestamp("phone_line_checked_at", { withTimezone: true }),
   phoneLineCheckedNumber: text("phone_line_checked_number"),
 
+  // Newly licensed agents (2026-11-30): brand-new licensees pulled from the
+  // state rosters (California DRE, Oregon OREA), skip-traced for a cell with
+  // Tracerfy, and shown on the Leads page's "Newly licensed" section with no
+  // listing behind them (src/lib/newAgents.ts). licenseState is the issuing
+  // state ("CA" / "OR"), licensedOn the first-license date, licenseAddress
+  // the address of record the phone was traced from ("street, city, ST zip").
+  // newAgentAddedAt set = imported as a new-agent lead; newAgentPassedAt =
+  // Lukas passed on the card. Texting them takes them off the section (it
+  // only shows never-contacted cold agents).
+  licenseNumber: text("license_number"),
+  licenseState: text("license_state"),
+  licensedOn: date("licensed_on"),
+  licenseAddress: text("license_address"),
+  newAgentAddedAt: timestamp("new_agent_added_at", { withTimezone: true }),
+  newAgentPassedAt: timestamp("new_agent_passed_at", { withTimezone: true }),
+
   // When they saved Lukas's contact card. Set automatically the first time
   // they tap "Save my contact" on their portfolio page (a save_contact
   // portfolio_event, in /api/portfolio/[slug]/track), or by hand from the

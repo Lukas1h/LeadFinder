@@ -1,0 +1,300 @@
+// Newly licensed agents on the Leads page (2026-11-30).
+//
+// Brand-new licensees from the state rosters (California DRE, Oregon OREA),
+// skip-traced for a cell number with Tracerfy and imported as cold agents by
+// src/lib/newLicensees/ (agents.newAgentAddedAt set). They have no listing,
+// so they get their own "Newly licensed" section on the Leads page, one card
+// per agent, texted from the "Newly licensed" template (a message preset whose
+// lead_section is NEW_AGENT_SECTION; text 1 plus its second message).
+//
+// A card stays until he texts them (any outbound contact) or passes on it.
+// Once texted they're ordinary cold agents: any later listing of theirs goes
+// to "Texted before" like everyone else's (hard rule 5).
+//
+// Server-only (queries the DB).
+
+import { and, count, eq, isNotNull, isNull, notExists, sql } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  agentInteractions,
+  agents,
+  listings,
+  messagePresetVariants,
+  messagePresets,
+  messageSends,
+  type Agent,
+} from "@/db/schema";
+import { getMarkets } from "@/lib/marketsData";
+import { variantsForMarket, type Market, type MarketIndex } from "@/lib/markets";
+import { isNotCellLine } from "@/lib/leadSections";
+import { marketMessageContext } from "@/lib/areaPhrase";
+import { renderMessageBody } from "@/lib/messageTemplate";
+import { normalizeName } from "@/lib/normalize";
+
+/** message_presets.lead_section value that targets this section. Never offered for a listing. */
+export const NEW_AGENT_SECTION = "new_agent";
+export const NEW_AGENT_SECTION_LABEL = "Newly licensed";
+/** The template the section's cards send, created by ensureNewAgentPreset. */
+export const NEW_AGENT_PRESET_NAME = "Newly licensed";
+
+/** The seeded variant's body. {{area}} and friends are filled in per agent (messageTemplate.ts). */
+const NEW_AGENT_BODY =
+  "Hey {{firstName}}, I'm Lukas! Congrats on getting your real estate license! My business does real estate photography {{area}}, and I love working with agents who are just starting out. When you get your first listing, I'd love to help make it stand out.";
+/** The seeded second text — pasted right after the first. */
+const NEW_AGENT_SECOND_MESSAGE =
+  "No pressure at all, just save my number for when that first listing comes up. Happy to answer any questions as you're getting started too!";
+
+export interface NewAgentLead {
+  agent: Agent;
+  /** The tab the card lives under: mk.marketFor({ city: homeCity, state: licenseState }). */
+  market: Market;
+  /** First-license date, "YYYY-MM-DD". */
+  licensedOn: string | null;
+  /** "Roseville, CA" — homeCity and licenseState. */
+  place: string | null;
+  /** The template and variant the card's Text button sends; null when the preset has no enabled variant. */
+  presetId: string | null;
+  variantId: string | null;
+  /** Rendered first text and second text ({{firstName}}, {{area}}, prices… filled in for this agent's market). */
+  text1: string | null;
+  text2: string | null;
+}
+
+/**
+ * The card's conditions, as one WHERE: imported as a new-agent lead, not yet
+ * passed, still cold, has a phone, never contacted outbound (a text or call —
+ * the card is gone once he has), no outbound interaction on file, and no open
+ * listing of theirs (that would already show as a listing card on Leads).
+ * `phoneLineType` is checked in JS with isNotCellLine, the same rule the
+ * listing sections use.
+ */
+function cardConditions() {
+  return and(
+    isNotNull(agents.newAgentAddedAt),
+    isNull(agents.newAgentPassedAt),
+    eq(agents.relationshipStatus, "cold"),
+    isNotNull(agents.phone),
+    isNull(agents.lastContactedAt),
+    notExists(
+      db
+        .select({ one: sql`1` })
+        .from(agentInteractions)
+        .where(and(eq(agentInteractions.agentId, agents.id), eq(agentInteractions.direction, "outbound")))
+    ),
+    notExists(
+      db
+        .select({ one: sql`1` })
+        .from(listings)
+        .where(and(eq(listings.agentId, agents.id), eq(listings.status, "new")))
+    )
+  );
+}
+
+/** Every agent who could still have a card (all markets), or just one agent's row. */
+async function loadCardRows(agentId?: string): Promise<Agent[]> {
+  return db
+    .select()
+    .from(agents)
+    .where(and(cardConditions(), agentId ? eq(agents.id, agentId) : undefined));
+}
+
+interface NewAgentVariant {
+  id: string;
+  label: string;
+  body: string;
+  market: string | null;
+}
+
+interface NewAgentTemplate {
+  presetId: string;
+  secondMessage: string | null;
+  variants: NewAgentVariant[];
+  /** Sends per variant, for the least-used rotation (same as getMessageOptions). */
+  countByVariant: Map<string, number>;
+}
+
+/** The "Newly licensed" preset, its enabled variants and their send counts; null when it isn't on file. */
+async function loadTemplate(): Promise<NewAgentTemplate | null> {
+  const [preset] = await db
+    .select({ id: messagePresets.id, secondMessage: messagePresets.secondMessage })
+    .from(messagePresets)
+    .where(and(eq(messagePresets.name, NEW_AGENT_PRESET_NAME), eq(messagePresets.channel, "sms")))
+    .limit(1);
+  if (!preset) return null;
+
+  const [variants, sendCounts] = await Promise.all([
+    db
+      .select({
+        id: messagePresetVariants.id,
+        label: messagePresetVariants.label,
+        body: messagePresetVariants.body,
+        market: messagePresetVariants.market,
+      })
+      .from(messagePresetVariants)
+      .where(and(eq(messagePresetVariants.presetId, preset.id), eq(messagePresetVariants.enabled, true))),
+    db
+      .select({ variantId: messageSends.variantId, count: count() })
+      .from(messageSends)
+      .where(eq(messageSends.presetId, preset.id))
+      .groupBy(messageSends.variantId),
+  ]);
+
+  return {
+    presetId: preset.id,
+    secondMessage: preset.secondMessage,
+    variants,
+    countByVariant: new Map(sendCounts.map((r) => [r.variantId, r.count])),
+  };
+}
+
+/**
+ * The variant a card in `market` sends: the market's own enabled variants when
+ * it has any, else the regular ones, then the least-sent (tie broken by label)
+ * — the same rotation getMessageOptions uses so A/B stats stay honest.
+ */
+function pickVariant(template: NewAgentTemplate, market: Market): NewAgentVariant | null {
+  const group = variantsForMarket(template.variants, market);
+  if (group.length === 0) return null;
+  const minCount = Math.min(...group.map((v) => template.countByVariant.get(v.id) ?? 0));
+  return (
+    group
+      .filter((v) => (template.countByVariant.get(v.id) ?? 0) === minCount)
+      .sort((a, b) => a.label.localeCompare(b.label))[0] ?? null
+  );
+}
+
+/** Both texts, rendered for this agent's own market ({{area}}, prices, {{firstName}}). */
+function renderTexts(
+  template: NewAgentTemplate,
+  variant: NewAgentVariant,
+  agent: Agent,
+  market: Market,
+  mk: MarketIndex
+): { text1: string; text2: string | null } {
+  // Rosters often shout the town ("ROSEVILLE"); a text shouldn't. Mixed-case
+  // names (McKinleyville) are left alone, as in placeOf and normalizeName.
+  const homeCity = agent.homeCity?.trim();
+  const city = homeCity ? normalizeName(homeCity) : null;
+  const context = marketMessageContext(mk, { city, state: agent.licenseState }, market);
+  const text1 = renderMessageBody(variant.body, agent.name, null, city, null, context);
+  const second = template.secondMessage?.trim();
+  const text2 = second ? renderMessageBody(second, agent.name, null, city, null, context) : null;
+  return { text1, text2 };
+}
+
+/** "Roseville, CA" — the city title-cased, the issuing state as stored. */
+function placeOf(agent: Agent): string | null {
+  const city = agent.homeCity?.trim();
+  if (!city) return null;
+  const state = (agent.licenseState ?? "").trim().toUpperCase();
+  const name = normalizeName(city);
+  return state ? `${name}, ${state}` : name;
+}
+
+/** Cards for one market's tab (null = every market), newest license first. */
+export async function getNewAgentLeads(market: Market | null): Promise<NewAgentLead[]> {
+  const mk = await getMarkets();
+  // Idempotent: the seeded template has to exist before its variants can be read.
+  await ensureNewAgentPreset();
+  const [rows, template] = await Promise.all([loadCardRows(), loadTemplate()]);
+
+  const leads: NewAgentLead[] = [];
+  for (const agent of rows) {
+    if (isNotCellLine(agent.phoneLineType)) continue;
+    const agentMarket = mk.marketFor({ city: agent.homeCity, state: agent.licenseState });
+    if (market && agentMarket !== market) continue;
+
+    const variant = template ? pickVariant(template, agentMarket) : null;
+    const texts = variant && template ? renderTexts(template, variant, agent, agentMarket, mk) : null;
+    leads.push({
+      agent,
+      market: agentMarket,
+      licensedOn: agent.licensedOn,
+      place: placeOf(agent),
+      presetId: variant && template ? template.presetId : null,
+      variantId: variant?.id ?? null,
+      text1: texts?.text1 ?? null,
+      text2: texts?.text2 ?? null,
+    });
+  }
+
+  // Newest license first; an agent with no date on file sorts last.
+  leads.sort(
+    (a, b) => (b.licensedOn ?? "").localeCompare(a.licensedOn ?? "") || (a.agent.name ?? "").localeCompare(b.agent.name ?? "")
+  );
+  return leads;
+}
+
+/** Creates the "Newly licensed" template (preset + one variant + second message) if it doesn't exist. */
+export async function ensureNewAgentPreset(): Promise<void> {
+  // By name only: Lukas may have edited the copy, and this must never overwrite it.
+  const [existing] = await db
+    .select({ id: messagePresets.id })
+    .from(messagePresets)
+    .where(eq(messagePresets.name, NEW_AGENT_PRESET_NAME))
+    .limit(1);
+  if (existing) return;
+
+  const [preset] = await db
+    .insert(messagePresets)
+    .values({
+      name: NEW_AGENT_PRESET_NAME,
+      type: "initial_outreach",
+      channel: "sms",
+      enabled: true,
+      leadSection: NEW_AGENT_SECTION,
+      // The text is about him, not a property — there's no listing to pitch.
+      pitchesListing: false,
+      secondMessage: NEW_AGENT_SECOND_MESSAGE,
+    })
+    .returning({ id: messagePresets.id });
+  await db.insert(messagePresetVariants).values({
+    presetId: preset.id,
+    label: "A",
+    body: NEW_AGENT_BODY,
+  });
+}
+
+/**
+ * Records the send behind a card's Text tap: one message_sends row (agentId,
+ * no listing, the preset and this variant, type initial_outreach, body =
+ * both texts re-rendered on the server for this agent). Returns its id, or
+ * null when the agent no longer has a card or the variant isn't the preset's.
+ */
+export async function recordNewAgentSend(agentId: string, variantId: string): Promise<string | null> {
+  const mk = await getMarkets();
+  // Recomputed, not passed in: the card may have gone (another tab's tap, a
+  // pass, a reply) since the page rendered it.
+  const [agent] = await loadCardRows(agentId);
+  if (!agent || isNotCellLine(agent.phoneLineType)) return null;
+
+  const agentMarket = mk.marketFor({ city: agent.homeCity, state: agent.licenseState });
+  const template = await loadTemplate();
+  if (!template) return null;
+  // Only a variant this card could have offered: its own market's enabled ones.
+  const variant = variantsForMarket(template.variants, agentMarket).find((v) => v.id === variantId);
+  if (!variant) return null;
+
+  const { text1, text2 } = renderTexts(template, variant, agent, agentMarket, mk);
+  const [send] = await db
+    .insert(messageSends)
+    .values({
+      agentId,
+      listingId: null,
+      presetId: template.presetId,
+      variantId: variant.id,
+      type: "initial_outreach",
+      channel: "sms",
+      sentAt: new Date(),
+      // Both texts, the way one tap sends them (see coldFollowUp/record.ts).
+      body: text2 ? `${text1}\n\n${text2}` : text1,
+      recipientName: agent.name,
+    })
+    .returning({ id: messageSends.id });
+  return send?.id ?? null;
+}
+
+/** Takes the agent's card off the section (agents.newAgentPassedAt = now). */
+export async function passNewAgent(agentId: string): Promise<void> {
+  await db.update(agents).set({ newAgentPassedAt: new Date() }).where(eq(agents.id, agentId));
+}

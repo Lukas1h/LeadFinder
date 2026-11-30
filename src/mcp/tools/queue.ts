@@ -15,6 +15,8 @@ import {
 } from "@/db/schema";
 import { queueMessages, generatePendingDrafts } from "@/lib/queueMessages";
 import { nextSendTime } from "@/lib/queue";
+import { presetSections } from "@/lib/presetSections";
+import { NEW_AGENT_SECTION } from "@/lib/newAgents";
 import { text, errorText } from "./shared";
 
 // The message queue (see the queuedMessages table and the Queue page). These
@@ -34,7 +36,7 @@ export function registerQueueTools(server: McpServer): void {
       inputSchema: { channel: z.enum(MESSAGE_CHANNELS).optional() },
     },
     async ({ channel }) => {
-      const presets = await db
+      const allPresets = await db
         .select({
           presetId: messagePresets.id,
           name: messagePresets.name,
@@ -54,6 +56,10 @@ export function registerQueueTools(server: McpServer): void {
           )
         )
         .orderBy(asc(messagePresets.createdAt));
+      // The "Newly licensed" template is for the Leads page's listing-less
+      // new-agent cards (lib/newAgents.ts) and must never be queued for a
+      // listing. It still shows on the Messaging page, where Lukas edits it.
+      const presets = allPresets.filter((p) => !presetSections(p.leadSection).includes(NEW_AGENT_SECTION));
       const variants = presets.length
         ? await db
             .select({

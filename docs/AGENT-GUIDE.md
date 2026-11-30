@@ -432,6 +432,58 @@ never-contacted agents with a listing found in the last 30 days, newest first;
 for every never-contacted cold agent). Needs `TWILIO_API_KEY_SID` and
 `TWILIO_API_KEY_SECRET`; without them the cron skips.
 
+**Newly licensed agents** (since 2026-11-30). A lead source with no listing:
+brand-new licensees from the state rosters, skip-traced for a cell. An agent
+told Lukas new agents are the best-value cold texts (roughly 2 in 10 book).
+- **Import** (`src/lib/newLicensees/`, `importNewLicensees`): California DRE
+  `CurrList.zip` (Salesperson, `original_date_of_license`) and the Oregon OREA
+  "Recently Licensed Brokers" roster joined on license number to "Active
+  Individuals" for the home address (type B only). Washington publishes no
+  names (RCW 42.56.070). Only people whose town is in a live market
+  (`marketFor`, active or testing) are traced; licenses already on file are skipped.
+- **Tracerfy** (`TRACERFY_API_KEY`, normal trace, 1 credit ≈ $0.02 per hit,
+  misses free, one batch per run) finds the phone. **Send the first word of
+  the first name only**: DRE puts middle names in the first-name field, and
+  with them the hit rate was 0 of 49 (23 of 49 without).
+- **Twilio** checks the line type and caller name. Only `mobile` numbers are
+  kept, and a caller name sharing neither the first nor the last name (someone
+  else, a business) is dropped. A surname-only match is kept, since it's
+  usually a family plan.
+- Tests on 2026-11-30: Sacramento area 38% got a cell, Oregon 48%.
+  Portland gets about 28 new brokers a month, the Sacramento area 55–80.
+- **Inserted** as cold agents with `license_number`, `license_state`
+  (`CA`/`OR`), `licensed_on`, `license_address`, `home_city`,
+  `new_agent_added_at`, the phone-line columns, and a note naming the caller ID.
+- **Runs:**
+  - `scripts/import-new-licensees.mts [--days 14 | --since YYYY-MM-DD]
+    [--states CA,OR] [--trace | --write] [--max 150]`: the default lists
+    candidates for free, `--trace` spends credits without writing, and
+    `--write` inserts.
+  - The `new-licensees` cron (Mondays 17:00 UTC) writes the last 14 days,
+    capped at 150 traces.
+- **Leads page** (`src/lib/newAgents.ts`): a **Newly licensed** section under
+  Agents you know, on each market's tab (`marketFor({ city: home_city, state:
+  license_state })`). There's one card per agent: the agent header of a lead
+  card with no listing (`AgentLeadCard` without `lead`), with Text / Call /
+  Pass.
+  - **Who shows:** `new_agent_added_at` set, `new_agent_passed_at` null,
+    `cold`, never contacted (no `last_contacted_at`, no outbound
+    interaction), a cell line, and no open listing of theirs (that shows as a
+    normal listing card instead).
+  - **Text** sends the **Newly licensed** template: the preset with
+    `lead_section` `new_agent`, seeded by `ensureNewAgentPreset` and never
+    overwritten. It sends text 1, then `second_message`, with variants by
+    market as usual. `recordNewAgentSend` writes a `message_sends` row
+    (`initial_outreach`, no listing, both texts).
+  - **Exclusions:** the template is never offered for a listing
+    (`getMessageOptions`, `list_message_templates`).
+  - **After a text** they're ordinary cold agents; a later listing goes to
+    Texted before (hard rule 5).
+  - **Pass** sets `new_agent_passed_at`.
+  - **iPhone:** `GET /leads` returns them as the top-level `newAgents` array
+    (older builds ignore it). `POST /agents/:id/texts` takes
+    `newAgentVariantId`, and `POST /agents/:id/new-agent-pass` passes.
+
 `relationship_status` is one of `cold → warm → interested → worked_once →
 regular`, or `declined` / `ignored`. It is bumped automatically by replies and bookings.
 

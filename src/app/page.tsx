@@ -16,8 +16,10 @@ import { Badge } from "@/components/ui/badge";
 import { LeadsSkeleton } from "./loading";
 import Link from "next/link";
 import { KnownAgentLeads } from "./KnownAgentLeads";
+import { NewAgentActions } from "./NewAgentContactActions";
 import { FAR_SECTION_LABEL, getLeadsBoard, type LeadGroup } from "./leads-data";
 import { getMarkets } from "@/lib/marketsData";
+import { NEW_AGENT_SECTION_LABEL, getNewAgentLeads } from "@/lib/newAgents";
 import { UNASSIGNED } from "@/lib/markets";
 
 // Server Action timeouts are controlled by the maxDuration of the page
@@ -51,6 +53,17 @@ const SECTION_LIMIT = 60;
 /** The board's sections top to bottom: "far" is the Farther than 2 hours group (leads-data.ts). */
 const DISPLAY_ORDER: (LeadSection | "far")[] = ["photo", "video", "backup", "far", "texted", "unlikely"];
 
+/**
+ * "2026-11-24" → "Licensed Nov 24". Parsed as a local date at noon so the
+ * timezone can't shift it to the day before.
+ */
+function licensedLine(licensedOn: string | null): string | null {
+  if (!licensedOn) return null;
+  const [year, month, day] = licensedOn.split("-").map(Number);
+  if (!year || !month || !day) return null;
+  return `Licensed ${shortDate(new Date(year, month - 1, day, 12))}`;
+}
+
 type LeadsSearchParams = Promise<{ show?: string | string[]; market?: string | string[] }>;
 
 export default function LeadsPage({ searchParams }: { searchParams: LeadsSearchParams }) {
@@ -79,11 +92,15 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
 
   // Cards show a handful of each listing's photos; the listing dialog fetches
   // the whole gallery when it opens (see ListingModal).
-  const { known, sections, near, far, openLeadCount, queuedCount, agentCount, addressById, unscoredCount, marketCounts, newAgentCounts } =
-    await getLeadsBoard({
+  const [board, newAgents] = await Promise.all([
+    getLeadsBoard({
       cardPhotosOnly: true,
       market,
-    });
+    }),
+    getNewAgentLeads(market),
+  ]);
+  const { known, sections, near, far, openLeadCount, queuedCount, agentCount, addressById, unscoredCount, marketCounts, newAgentCounts } =
+    board;
 
   // One tab per live market, plus "Other" only when some lead is out of state
   // and in none of them (the count is what tells it apart from a quiet tab).
@@ -241,7 +258,7 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
         </div>
       )}
 
-      {openLeadCount === 0 ? (
+      {openLeadCount === 0 && newAgents.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-2 text-center py-16 text-muted-foreground">
           <PartyPopper className="size-8" />
           <p>You&rsquo;re all caught up — no new leads in this market.</p>
@@ -261,9 +278,44 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
               </details>
             </section>
           )}
-          {nearGroups.length > 0 && (
+          {newAgents.length > 0 && (
             <section>
               {known.length > 0 && <Separator className="mb-8" />}
+              <details className="group/details" open>
+                <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
+                  <span className="flex items-center gap-1">
+                    <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
+                    {NEW_AGENT_SECTION_LABEL} ({newAgents.length})
+                  </span>
+                </summary>
+                <div className="flex flex-col gap-4 mt-3">
+                  {newAgents.map((a) => (
+                    <AgentLeadCard
+                      key={a.agent.id}
+                      agent={a.agent}
+                      agentName={a.agent.name}
+                      brokerName={a.agent.brokerage}
+                      contactLine={[licensedLine(a.licensedOn), a.place].filter(Boolean).join(" · ") || null}
+                      badges={<Badge variant="outline">New license</Badge>}
+                      actions={
+                        <NewAgentActions
+                          agentId={a.agent.id}
+                          agentName={a.agent.name}
+                          phone={a.agent.phone}
+                          variantId={a.variantId}
+                          text1={a.text1}
+                          text2={a.text2}
+                        />
+                      }
+                    />
+                  ))}
+                </div>
+              </details>
+            </section>
+          )}
+          {nearGroups.length > 0 && (
+            <section>
+              {(known.length > 0 || newAgents.length > 0) && <Separator className="mb-8" />}
               <details className="group/details" open>
                 <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
                   <span className="flex items-center gap-1">
@@ -285,7 +337,9 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
             const hidden = items.length - visible.length;
             return (
               <section key={key}>
-                {(index > 0 || known.length > 0 || nearGroups.length > 0) && <Separator className="mb-8" />}
+                {(index > 0 || known.length > 0 || newAgents.length > 0 || nearGroups.length > 0) && (
+                  <Separator className="mb-8" />
+                )}
                 <details className="group/details" open={!isUnlikely || all}>
                   <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
                     <span className="flex items-center gap-1">
