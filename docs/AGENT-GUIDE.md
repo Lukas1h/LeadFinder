@@ -417,8 +417,8 @@ the agent needs a real cell number. Not shown in the UI; query it:
 The `phone-lines` cron (every 15 min, 50 a run, $0.008 each) checks cold,
 never-contacted agents with a listing found in the last 30 days, newest first;
 `scripts/check-phone-lines.mts` backfills (dry run unless `--write`; `--any`
-for every never-contacted cold agent). Needs `TWILIO_ACCOUNT_SID` and
-`TWILIO_AUTH_TOKEN`; without them the cron skips.
+for every never-contacted cold agent). Needs `TWILIO_API_KEY_SID` and
+`TWILIO_API_KEY_SECRET`; without them the cron skips.
 
 `relationship_status` is one of `cold → warm → interested → worked_once →
 regular`, or `declined` / `ignored`. It is bumped automatically by replies and bookings.

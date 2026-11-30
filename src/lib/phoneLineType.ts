@@ -21,7 +21,7 @@ import { agents, listings } from "@/db/schema";
 export const LINE_CHECK_LISTING_DAYS = 30;
 
 export function lineLookupConfigured(): boolean {
-  return !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN);
+  return !!(process.env.TWILIO_API_KEY_SID && process.env.TWILIO_API_KEY_SECRET);
 }
 
 export interface LineInfo {
@@ -42,7 +42,7 @@ export function toE164(phone: string): string | null {
 export async function lookupLineType(phone: string): Promise<LineInfo> {
   const e164 = toE164(phone);
   if (!e164) return { type: "invalid", carrier: null };
-  const auth = Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString("base64");
+  const auth = Buffer.from(`${process.env.TWILIO_API_KEY_SID}:${process.env.TWILIO_API_KEY_SECRET}`).toString("base64");
   const res = await fetch(
     `https://lookups.twilio.com/v2/PhoneNumbers/${encodeURIComponent(e164)}?Fields=line_type_intelligence`,
     { headers: { Authorization: `Basic ${auth}` }, signal: AbortSignal.timeout(15_000) }

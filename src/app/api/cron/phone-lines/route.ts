@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (!lineLookupConfigured()) {
-    return NextResponse.json({ skipped: "TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN not set" });
+    return NextResponse.json({ skipped: "TWILIO_API_KEY_SID / TWILIO_API_KEY_SECRET not set" });
   }
   const due = await dueForLineCheck(PER_RUN);
   const summary = await checkLines(due);

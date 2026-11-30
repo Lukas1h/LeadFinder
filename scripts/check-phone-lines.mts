@@ -23,7 +23,7 @@ if (!write) {
   process.exit(0);
 }
 if (!lineLookupConfigured()) {
-  console.error("TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN missing from .env.local");
+  console.error("TWILIO_API_KEY_SID / TWILIO_API_KEY_SECRET missing from .env.local");
   process.exit(1);
 }
 const summary = await checkLines(due, (line) => console.log(line));
