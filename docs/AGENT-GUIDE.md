@@ -539,6 +539,16 @@ Lisas), and one person can have a phone-only and an email-only record.
   $300 / $400. The market-tagged sheets are generated from `markets.prices`
   by `scripts/market-pricing-sheets.mts` (see Prices per market), which also
   puts them on every other template carrying the regular sheet.
+  Recommended texts (2026-11-30): Backup Option (`lead_section`
+  backup,video,photo, no other criteria) is the recommendation in the Photo,
+  Video and Backup sections; Luxury Video & Photo (was video, min price
+  750001), Bad Photos (photo, not coming soon), Coming Soon (photo, coming
+  soon) and AI Draft (photo, sitting) had their criteria cleared so they're
+  still offered but never win. The iPhone lead card's main button is "Text
+  {name}": it opens Messages with the recommended template (falling back to
+  the contact sheet when that's the AI draft, Blank or nothing); a small
+  pencil button on the left opens the full contact sheet
+  (`ios/LeadFinder/Features/Messages/LeadTexter.swift`).
   Portland variants (2026-11-12): Backup Option "Portland A–D" and Bad Photos
   "Portland A" ("I do real estate photography", no "some"; Bad Photos ends
   "I'd love to get it shot as soon as possible for you!"). Set on the variant

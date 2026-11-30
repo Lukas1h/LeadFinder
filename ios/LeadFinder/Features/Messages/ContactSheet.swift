@@ -328,10 +328,7 @@ struct ContactSheet: View {
     /// anyone he has texted before); never the AI placeholder, which would
     /// cost a draft just for opening the sheet.
     private static func defaultOption(in options: [MessageOption]) -> MessageOption? {
-        let presets = options.filter { !$0.aiDraft }
-        return presets.first { $0.recommended ?? false }
-            ?? presets.first { $0.blank ?? false }
-            ?? presets.first
+        LeadTexter.defaultOption(in: options)
     }
 
     private func select(_ option: MessageOption) {
@@ -412,46 +409,15 @@ struct ContactSheet: View {
             break
         }
 
-        let second = option?.secondMessage?.nilIfBlank
-        let recipient = phoneDigits
-
-        let listingId = listingId
-        let type = type
-        let appState = appState
-        let onChange = onChange
-        Task {
-            // The first text is recorded while the second is being sent.
-            let recording = Task {
-                try await APIClient.shared.confirmTextSent(
-                    listingId: listingId,
-                    type: type,
-                    presetId: option?.presetId ?? "",
-                    variantId: option?.variantId ?? "",
-                    text: body
-                )
-            }
-            // The preset's second message goes out the same way, in its own
-            // Messages sheet. Closing that sheet without sending is fine: the
-            // first text went, and that's the one on record.
-            if let second, let recipient {
-                _ = await MessageComposer.present(recipients: [recipient], body: second)
-            }
-            // Close straight away and take the card off the board, so the next
-            // text can start; the send is recorded and the board reloaded in
-            // the background.
-            dismiss()
-            appState.hideLead(listingId: listingId)
-            do {
-                _ = try await recording.value
-                MessageOptionsCache.shared.forget(listingId: listingId)
-            } catch {
-                let reason = (error as? APIError)?.errorDescription ?? error.localizedDescription
-                appState.leadsAlert = "The text went out, but it couldn't be recorded: \(reason)"
-            }
-            // Recorded (or not): let the server's board decide from here.
-            appState.showLead(listingId: listingId)
-            await appState.leads.load(force: true)
-            onChange?()
-        }
+        LeadTexter.finishSend(
+            appState: appState,
+            listingId: listingId,
+            type: type,
+            body: body,
+            option: option,
+            recipient: phoneDigits,
+            close: { dismiss() },
+            onChange: onChange
+        )
     }
 }

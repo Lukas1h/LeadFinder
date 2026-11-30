@@ -1,0 +1,75 @@
+import Foundation
+
+/// Texting a lead's agent, shared by the contact sheet and the card's
+/// one-tap Text button.
+///
+/// Nothing here sends on its own: every text goes through the system's
+/// Messages composer, and only a `.sent` from it records anything.
+@MainActor
+enum LeadTexter {
+    /// The option a send dialog opens on: the recommended template, else Blank,
+    /// else the first.
+    static func defaultOption(in options: [MessageOption]) -> MessageOption? {
+        let presets = options.filter { !$0.aiDraft }
+        return presets.first { $0.recommended ?? false }
+            ?? presets.first { $0.blank ?? false }
+            ?? presets.first
+    }
+
+    /// What the one-tap Text button sends: the recommended hand-written
+    /// template. Nil when the app recommends nothing it can send as is (the AI
+    /// draft, Blank, an empty template), so the caller opens the contact sheet.
+    static func autoOption(in options: [MessageOption]) -> MessageOption? {
+        guard let pick = options.first(where: { $0.recommended ?? false }),
+              !pick.aiDraft, !(pick.blank ?? false),
+              pick.text.nilIfBlank != nil
+        else { return nil }
+        return pick
+    }
+
+    /// After the first text went out: the preset's second text in its own
+    /// Messages sheet, then `close`, then the card comes off the board at once
+    /// while the send is recorded and the board reloaded in the background.
+    static func finishSend(
+        appState: AppState,
+        listingId: String,
+        type: String,
+        body: String,
+        option: MessageOption?,
+        recipient: String?,
+        close: @escaping @MainActor () -> Void = {},
+        onChange: (() -> Void)? = nil
+    ) {
+        let second = option?.secondMessage?.nilIfBlank
+        Task {
+            // The first text is recorded while the second is being sent.
+            let recording = Task {
+                try await APIClient.shared.confirmTextSent(
+                    listingId: listingId,
+                    type: type,
+                    presetId: option?.presetId ?? "",
+                    variantId: option?.variantId ?? "",
+                    text: body
+                )
+            }
+            // Closing the second sheet without sending is fine: the first text
+            // went, and that's the one on record.
+            if let second, let recipient {
+                _ = await MessageComposer.present(recipients: [recipient], body: second)
+            }
+            close()
+            appState.hideLead(listingId: listingId)
+            do {
+                _ = try await recording.value
+                MessageOptionsCache.shared.forget(listingId: listingId)
+            } catch {
+                let reason = (error as? APIError)?.errorDescription ?? error.localizedDescription
+                appState.leadsAlert = "The text went out, but it couldn't be recorded: \(reason)"
+            }
+            // Recorded (or not): let the server's board decide from here.
+            appState.showLead(listingId: listingId)
+            await appState.leads.load(force: true)
+            onChange?()
+        }
+    }
+}

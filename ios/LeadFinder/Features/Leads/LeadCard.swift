@@ -16,9 +16,10 @@ struct LeadCard: View {
     @State private var showOthers = false
     @State private var showContact = false
     @State private var openListing: Listing?
+    @Environment(AppState.self) private var appState
     @State private var working: Action?
 
-    private enum Action: String { case pass }
+    private enum Action: String { case pass, text }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -53,15 +54,27 @@ struct LeadCard: View {
     /// the agent's group, because that's what the card is about.
     private var actions: some View {
         HStack(spacing: 8) {
+            // The full contact sheet: pick a template, edit, AI draft, call.
             Button {
                 showContact = true
             } label: {
-                Label("Contact \(firstName)", systemImage: "message")
+                actionIcon("square.and.pencil", tint: Theme.secondaryText, busy: false)
+            }
+            .buttonStyle(.plain)
+            .disabled(working != nil)
+            .accessibilityLabel("Contact \(firstName)")
+
+            // One tap: Messages opens with the template the app picked.
+            Button {
+                Task { await textAgent() }
+            } label: {
+                Label("Text \(firstName)", systemImage: "message")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .foregroundStyle(Theme.background)
+                    .opacity(working == .text ? 0.6 : 1)
             }
             .buttonStyle(.plain)
             .disabled(working != nil)
@@ -69,21 +82,21 @@ struct LeadCard: View {
             Button {
                 Task { await run(.pass) }
             } label: {
-                actionIcon("xmark", tint: Theme.tertiaryText)
+                actionIcon("xmark", tint: Theme.tertiaryText, busy: working == .pass)
             }
             .buttonStyle(.plain)
             .disabled(working != nil)
         }
     }
 
-    private func actionIcon(_ symbol: String, tint: Color) -> some View {
+    private func actionIcon(_ symbol: String, tint: Color, busy: Bool) -> some View {
         Image(systemName: symbol)
             .font(.callout)
             .foregroundStyle(tint)
             .frame(width: 38, height: 36)
             .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay {
-                if working != nil {
+                if busy {
                     ProgressView().controlSize(.mini)
                 }
             }
@@ -92,6 +105,37 @@ struct LeadCard: View {
     private var firstName: String {
         let name = group.agentName ?? group.best.agentName ?? ""
         return name.split(separator: " ").first.map(String.init) ?? "agent"
+    }
+
+    /// Texts the template the app recommends for this lead, straight into
+    /// Messages. Anything it can't send as is (no phone, no recommendation, the
+    /// AI draft or Blank recommended, the options not loading) opens the
+    /// contact sheet instead.
+    private func textAgent() async {
+        let digits = (group.agentPhone ?? group.best.agentPhone ?? "").filter(\.isNumber)
+        guard !digits.isEmpty else { showContact = true; return }
+        working = .text
+        let options = try? await MessageOptionsCache.shared.options(listingId: group.best.id, type: "initial_outreach")
+        working = nil
+        guard let option = options.flatMap(LeadTexter.autoOption(in:)) else {
+            showContact = true
+            return
+        }
+        switch await MessageComposer.present(recipients: [digits], body: option.text) {
+        case .sent:
+            LeadTexter.finishSend(
+                appState: appState,
+                listingId: group.best.id,
+                type: "initial_outreach",
+                body: option.text,
+                option: option,
+                recipient: digits
+            )
+        case .cancelled:
+            break
+        case .unavailable:
+            showContact = true
+        }
     }
 
     private func run(_ action: Action) async {
@@ -104,6 +148,8 @@ struct LeadCard: View {
                 // The whole group, as the web's "Pass all N" does: the card is
                 // about this agent, not one of their listings.
                 try await APIClient.shared.setListingStatus(listingIds: group.listingIds, status: "passed")
+            case .text:
+                return
             }
             await refresh()
         } catch {
