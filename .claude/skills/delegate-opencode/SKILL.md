@@ -1,11 +1,11 @@
 ---
 name: delegate-opencode
-description: Hand bounded coding/research/scraping work to free OpenCode subagents (Space Bunny etc.) instead of doing it all yourself. Use whenever a task has parallelizable or mechanical parts — multi-file edits to a clear spec, writing a script, per-item lookups/scraping, running tests and summarizing, first drafts — so Claude usage is spent on planning and review, not grunt work.
+description: Hand bounded coding/research/scraping work to OpenCode Go subagents (DeepSeek V4.1 Flash, via Paseo) instead of doing it all yourself. Use whenever a task has parallelizable or mechanical parts — multi-file edits to a clear spec, writing a script, per-item lookups/scraping, running tests and summarizing, first drafts — so Claude usage is spent on planning and review, not grunt work.
 ---
 
-# Delegating to free OpenCode subagents
+# Delegating to OpenCode Go subagents (via Paseo)
 
-Lukas pays for Claude usage; OpenCode Zen's free models cost nothing. **You are the
+Lukas pays for Claude usage; his OpenCode Go plan is already paid for. **You are the
 orchestrator**: split the work, write precise task specs, launch cheap workers, then
 verify their output yourself. Default to delegating anything bounded and checkable.
 
@@ -21,9 +21,11 @@ pushes and deploys.
 
 ## How to launch
 
-**Model (Lukas, 2026-11-13):** `opencode/deepseek-v4.1-flash-free` via Paseo
-(`provider: "opencode/opencode/deepseek-v4.1-flash-free"`, thinking `high`); if it's out of
-usage, the Freebuff provider in Paseo. Not Big Pickle, not Space Bunny. **UI layout and
+**Model (Lukas, 2026-11-30):** DeepSeek V4.1 Flash 1017 on the paid **OpenCode Go**
+provider via Paseo — `provider: "opencode/opencode-go/deepseek-v4.1-flash"`, thinking
+`high` (or `max` for hard tasks). Not the `-free` model, not the `opencode/` Zen one, not
+Big Pickle, not Space Bunny. **Always launch through Paseo's `create_agent`** when Paseo
+tools exist; `scripts/delegate.sh` is only for cloud containers without them. **UI layout and
 styling never goes to a free model** — give it to an Opus 5.5 subagent on low effort (Agent
 tool, `model: "opus"`, `effort: "low"`); free models may only do UI wiring (props, data,
 actions). The table below is the older 2026-09 benchmark, kept for reference.
@@ -49,8 +51,8 @@ the table rather than waiting.
 
 **A. Paseo available** (tools named `mcp__paseo__*` exist — Lukas's machine / Paseo app):
 `mcp__paseo__create_agent` with
-`provider: "opencode/opencode/deepseek-v4.1-flash-free"`,
-`settings: { modeId: "build", thinkingOptionId: "high", features: { auto_accept: true } }` (DeepSeek flash has no `medium` variant — it errors at once).
+`provider: "opencode/opencode-go/deepseek-v4.1-flash"`,
+`settings: { modeId: "build", thinkingOptionId: "high", features: { auto_accept: true } }` (DeepSeek flash has only `low`/`high`/`max` — `medium` errors at once).
 You get a notification when it finishes — don't poll.
 
 **B. No Paseo** (Claude Code cloud/web, plain terminal): the CLI works anywhere and

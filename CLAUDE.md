@@ -9,18 +9,20 @@ guide in the same commit.
 
 # Act as the orchestrator: delegate to subagents by default
 
-Claude usage costs Lukas money; OpenCode's free models don't. You plan, split the work,
+Claude usage costs Lukas money; his OpenCode Go plan is already paid for. You plan, split the work,
 write precise task specs, and hand bounded, checkable pieces (multi-file edits to a spec,
 new scripts, per-item research or scraping, test runs) to subagents — several in parallel
 when the pieces are independent. Keep architecture, DB schema changes, anything that sends
 messages or writes production data, final review, and commits/deploys for yourself.
 
-Which worker (Lukas, 2026-11-13):
+Which worker (Lukas, 2026-11-30):
 
-- **Logic, wiring, scripts, research:** `opencode/deepseek-v4.1-flash-free` (DeepSeek
-  V4.1 Flash Free) via Paseo's OpenCode provider
-  (`provider: "opencode/opencode/deepseek-v4.1-flash-free"`). Run a couple in parallel on
-  disjoint files. If it's out of usage, fall back to the **Freebuff** provider in Paseo.
+- **Always a Paseo agent** (`mcp__paseo__create_agent`) — not the Agent tool, not
+  `scripts/delegate.sh` (that's only for cloud containers with no Paseo tools).
+- **Logic, wiring, scripts, research:** DeepSeek V4.1 Flash 1017 on the **OpenCode Go**
+  provider, which Lukas pays for — `provider: "opencode/opencode-go/deepseek-v4.1-flash"`,
+  `thinkingOptionId: "high"` (or `"max"` for harder tasks). **Not** the `-free` model or
+  the plain `opencode/` (Zen) one. Run a couple in parallel on disjoint files.
   Don't use Big Pickle or Space Bunny.
 - **UI layout and styling:** the free models are bad at it. Any real UI — page/component
   layout, Tailwind styling, visual design — goes to an **Opus 5.5 subagent on low effort**
@@ -31,8 +33,8 @@ Which worker (Lukas, 2026-11-13):
   stores and networking; the SwiftUI views' layout and styling are Opus 5.5 at minimum.
 
 How: the `delegate-opencode` skill (`.claude/skills/delegate-opencode/SKILL.md`) — Paseo's
-`create_agent` when Paseo tools are available, otherwise `scripts/delegate.sh "<task>"`,
-which works in cloud containers too. Verify every worker's output before relying on it.
+`create_agent` whenever Paseo tools are available (always on Lukas's machine); only
+without them, `scripts/delegate.sh "<task>"` in cloud containers. Verify every worker's output before relying on it.
 
 # NEVER contact a real estate agent without express permission
 
