@@ -34,7 +34,7 @@ struct NewAgentCard: View {
         TappableAgentRow(
             agent: lead.agent,
             name: lead.agent.displayName,
-            // "Licensed Nov 24 · Roseville, CA"
+            // "Licensed Nov 24 · Roseville, CA · Keller Williams…"
             subtitle: subtitle,
             hidesCold: true
         )
@@ -48,6 +48,10 @@ struct NewAgentCard: View {
         }
         if let place = lead.place?.nilIfBlank {
             parts.append(place)
+        }
+        // From the state roster: CA's employing broker, OR's supervising firm.
+        if let brokerage = lead.agent.brokerage?.nilIfBlank {
+            parts.append(brokerage)
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -64,6 +68,18 @@ struct NewAgentCard: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
+            // Same row as LeadCard: small icon, wide Text, Pass. A new agent has
+            // no listing for the contact sheet, so Call takes the pencil's slot.
+            Button {
+                guard let digits, let url = URL(string: "tel://\(digits)") else { return }
+                Platform.open(url)
+            } label: {
+                LeadActionIcon(symbol: "phone", tint: Theme.secondaryText)
+            }
+            .buttonStyle(.plain)
+            .disabled(working != nil || digits == nil)
+            .accessibilityLabel("Call \(lead.agent.displayName)")
+
             // One tap: Messages opens with the template's first text.
             Button {
                 textAgent()
@@ -72,16 +88,6 @@ struct NewAgentCard: View {
             }
             .buttonStyle(.plain)
             .disabled(working != nil || digits == nil)
-
-            Button {
-                guard let digits, let url = URL(string: "tel://\(digits)") else { return }
-                Platform.open(url)
-            } label: {
-                LeadActionIcon(symbol: "phone")
-            }
-            .buttonStyle(.plain)
-            .disabled(working != nil || digits == nil)
-            .accessibilityLabel("Call \(lead.agent.displayName)")
 
             Button {
                 Task { await pass() }

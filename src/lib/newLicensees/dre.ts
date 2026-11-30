@@ -29,6 +29,29 @@ export interface LicenseCandidate {
   /** The address's state, which for a few licensees isn't the issuing state. */
   stateCode: string;
   zip: string;
+  /**
+   * The brokerage they're licensed under, when the roster names one: CA's
+   * employing broker (related_*; a new "NBA" salesperson has none yet), OR's
+   * Supervising Organization. Null when not given.
+   */
+  brokerage: string | null;
+}
+
+/** A roster's ALL-CAPS brokerage, title-cased with its abbreviations kept: "Hunter Of Homes LLC". */
+export function brokerageCase(value: string): string {
+  return titleCase(value)
+    .replace(/\b(Llc|Pllc|Pc|Llp|Dba|Re|Kw|Exp|Dc|Lpt)\b/g, (m) => (m === "Exp" ? "eXp" : m.toUpperCase()))
+    .replace(/\bOf\b/g, "of")
+    .replace(/\bAnd\b/g, "and");
+}
+
+/** CA's employing broker: a corporation's name, or an individual broker's "First Last". */
+function employingBroker(row: Record<string, string>): string | null {
+  const last = cleanText(row.related_lastname_primary);
+  if (!last) return null;
+  const first = cleanText(row.related_firstname_secondary);
+  const name = first ? `${first} ${last}` : last;
+  return name === name.toUpperCase() ? brokerageCase(name) : name;
 }
 
 /** Trim DRE/OREA padding and stray NULs. */
@@ -126,6 +149,7 @@ export async function fetchCaLicensees(since: string, log: (line: string) => voi
       city,
       stateCode,
       zip: cleanText(row.zip_code).replace(/\s+/g, ""),
+      brokerage: employingBroker(row),
     });
   }
 

@@ -453,7 +453,7 @@ told Lukas new agents are the best-value cold texts (roughly 2 in 10 book).
   Portland gets about 28 new brokers a month, the Sacramento area 55–80.
 - **Inserted** as cold agents with `license_number`, `license_state`
   (`CA`/`OR`), `licensed_on`, `license_address`, `home_city`,
-  `new_agent_added_at`, the phone-line columns, and a note naming the caller ID.
+  `new_agent_added_at`, `brokerage` (CA employing broker / OR Supervising Organization; new CA "NBA" salespeople have none), the phone-line columns, and a note naming the caller ID.
 - **Runs:**
   - `scripts/import-new-licensees.mts [--days 14 | --since YYYY-MM-DD]
     [--states CA,OR] [--trace | --write] [--max 150]`: the default lists

@@ -346,6 +346,7 @@ export async function importNewLicensees(opts: ImportOptions): Promise<Summary> 
       name: `${c.firstName} ${c.lastName}`,
       phone: normalizePhone(digits),
       homeCity: c.city,
+      brokerage: c.brokerage,
       relationshipStatus: "cold" as const,
       licenseNumber: c.licenseNumber,
       licenseState: c.state,

@@ -15,7 +15,7 @@
 // A browser User-Agent is required (403 without one).
 
 import { parse } from "csv-parse/sync";
-import { cleanText, titleCase, usDateToIso, type LicenseCandidate } from "./dre";
+import { brokerageCase, cleanText, titleCase, usDateToIso, type LicenseCandidate } from "./dre";
 
 const BASE = "https://orea.elicense.micropact.com";
 const BROWSER_UA =
@@ -170,6 +170,7 @@ export async function fetchOrLicensees(since: string, log: (line: string) => voi
     firstName: string;
     lastName: string;
     licensedOn: string;
+    brokerage: string | null;
   }
   const prelim = new Map<string, Preliminary>();
   for (const row of recentRows.slice(1)) {
@@ -179,7 +180,8 @@ export async function fetchOrLicensees(since: string, log: (line: string) => voi
     const firstName = cell(row, recentIndex, "firstname").split(" ")[0];
     const lastName = cell(row, recentIndex, "lastname");
     if (!licenseNumber || !firstName || !lastName) continue;
-    prelim.set(licenseNumber, { firstName, lastName, licensedOn });
+    const org = cell(row, recentIndex, "supervisingorganization");
+    prelim.set(licenseNumber, { firstName, lastName, licensedOn, brokerage: org ? brokerageCase(org) : null });
   }
 
   // Active individuals: Last Name, First Name, … Street, Address Line 1,
@@ -221,6 +223,7 @@ export async function fetchOrLicensees(since: string, log: (line: string) => voi
       city,
       stateCode,
       zip: cell(row, activeIndex, "zip").replace(/\s+/g, ""),
+      brokerage: p.brokerage ?? (brokerageCase(cell(row, activeIndex, "businessname")) || null),
     });
   }
 
