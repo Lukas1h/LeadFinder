@@ -545,10 +545,16 @@ Lisas), and one person can have a phone-only and an email-only record.
   form's Market field. Central Coast variants (2026-11-16): the same wording
   as "Central Coast A–D" / "Central Coast A" on Backup Option, Bad Photos and
   Coming Soon; no Central Coast pricing variants or sheet, so its agents get
-  the regular $300 / $400 prices. Placeholders include `{{firstName}}`,
+  the regular $300 / $400 prices. Sacramento variants (2026-11-30): Backup
+  Option "Sacramento A–D" say "My business does some real estate photography
+  {{area}}" and "We do photo, drone, and video" (he doesn't shoot there
+  himself). Placeholders include `{{firstName}}`,
   `{{area}}`, `{{city}}`, `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
   `{{bundlePrice}}` (the send's market's prices), `{{recentWork}}`, `{{portfolioLink}}` (`src/lib/messageTemplate.ts`;
-  only in the "Portfolio link" template's second text). `{{area}}` uses the
+  only in the "Portfolio link" template's second text). `{{area}}` is the send's
+  shooter market's own `area_phrase` when it's in one (so a town only in the
+  market's radius, like Winters, still says "in the Sacramento area"; AI
+  drafts too, via `placeAreaPhrase`), else it uses the
   listing's city, else the agent's `home_city` in reply quick actions; with
   neither it's "around Oregon" ("{{area}} as well as most of the state"
   becomes "around most of Oregon").

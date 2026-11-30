@@ -1,6 +1,6 @@
 import type { AgentRelationshipStatus, PresetType, LeadStatus, Listing, Agent } from "@/db/schema";
 import { naturalStreetName } from "@/lib/sms";
-import { areaPhrase } from "@/lib/areaPhrase";
+import { placeAreaPhrase } from "@/lib/areaPhrase";
 import type { MarketIndex } from "@/lib/markets";
 import { leadSectionForListing, LEAD_SECTION_LABELS, LEAD_SECTION_BRIEFS, type LeadSection } from "@/lib/leadSections";
 import { fetchImagePart, callGemini } from "@/lib/gemini";
@@ -81,9 +81,18 @@ const RELATIONSHIP_GUIDANCE: Record<AgentRelationshipStatus, string> = {
 // agent is treated like a new contact if reconnecting.
 const SKIP_INTRO_STATUSES: AgentRelationshipStatus[] = ["warm", "interested", "worked_once", "regular"];
 
+/** {{area}} for the draft's listing: its market's wording (geocode included), else the town's. */
+function inputAreaPhrase(input: DraftMessageInput): string | null {
+  const l = input.listing;
+  return placeAreaPhrase(
+    { city: input.city, state: input.state, lat: l?.lat, lng: l?.lng, geocodeSource: l?.geocodeSource },
+    input.mk
+  );
+}
+
 /** Shared by the SMS and email prompts — how to say where he works, honestly. */
 function localityNudge(input: DraftMessageInput): string {
-  const phrase = areaPhrase(input.city, input.mk, input.state);
+  const phrase = inputAreaPhrase(input);
   const where = phrase
     ? `Say where he works with exactly this phrase: "I do some real estate photography ${phrase}." Don't swap in a different area or the town's own name.`
     : `The city is unknown, so just say "I do some real estate photography" with no area.`;
@@ -266,7 +275,7 @@ Do not automatically criticize the photography — if it's already good, acknowl
 Listing — street (use this for {{street}}): ${street}
 ${formatListingFacts(input)}
 
-Where he works (use this for {{area}}): ${areaPhrase(input.city, input.mk, input.state) ?? "unknown, leave it out"}
+Where he works (use this for {{area}}): ${inputAreaPhrase(input) ?? "unknown, leave it out"}
 
 Agent (use first name for {{firstName}}):
 - Name: ${input.agentName ?? "unknown"}

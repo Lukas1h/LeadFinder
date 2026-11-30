@@ -1,4 +1,4 @@
-import { stateName, UNASSIGNED, type Market, type MarketIndex, type MarketMessageContext } from "@/lib/markets";
+import { stateName, UNASSIGNED, type Market, type MarketIndex, type MarketMessageContext, type MarketPlace } from "@/lib/markets";
 
 // Shared by the AI drafts (draftMessage.ts) and the {{area}} template
 // placeholder (messageTemplate.ts), so a template and an AI draft always
@@ -66,6 +66,22 @@ export function areaPhrase(city: string | null | undefined, mk?: MarketIndex | n
 }
 
 /**
+ * {{area}} for a place: its shooter market's own wording when it's in one —
+ * by town or by geocode, so a town outside the market's list but inside its
+ * radius (Winters → Sacramento) still says "in the Sacramento area" — else
+ * areaPhrase. `market` overrides the place's own market, as in
+ * marketMessageContext.
+ */
+export function placeAreaPhrase(
+  place: MarketPlace,
+  mk?: MarketIndex | null,
+  market?: Market | null
+): string | null {
+  const own = mk ? mk.get(market ?? mk.marketFor(place))?.areaPhrase : null;
+  return own ?? areaPhrase(place.city, mk, place.state);
+}
+
+/**
  * The towns {{recentWork}} (lib/recentWork.ts) treats as "near" this city —
  * the same grouping {{area}} describes, lowercased for matching. A city with
  * no group of its own (most small towns) is just itself, so an exact-city
@@ -95,7 +111,7 @@ export function marketMessageContext(
   const m = mk.get(key);
   const state = m?.state ?? (place.state?.trim() || "OR");
   return {
-    areaPhrase: areaPhrase(place.city, mk, place.state),
+    areaPhrase: m?.areaPhrase ?? areaPhrase(place.city, mk, place.state),
     prices: mk.prices(key),
     stateName: stateName(state),
     coversState: key !== UNASSIGNED && state.toUpperCase() === "OR",
