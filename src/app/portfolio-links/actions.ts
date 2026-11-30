@@ -134,7 +134,15 @@ async function agentArea(agentId: string): Promise<string | null> {
 
 export async function getPortfolioPrefill(agentId: string): Promise<PortfolioPrefill | null> {
   const [agent] = await db
-    .select({ id: agents.id, name: agents.name, phone: agents.phone, email: agents.email, homeCity: agents.homeCity, brokerage: agents.brokerage })
+    .select({
+      id: agents.id,
+      name: agents.name,
+      phone: agents.phone,
+      email: agents.email,
+      homeCity: agents.homeCity,
+      brokerage: agents.brokerage,
+      licenseState: agents.licenseState,
+    })
     .from(agents)
     .where(eq(agents.id, agentId));
   if (!agent) return null;
@@ -144,9 +152,15 @@ export async function getPortfolioPrefill(agentId: string): Promise<PortfolioPre
   // area"), not their suburb ("Wilsonville"): the photographer covers the
   // whole market. The template is still matched on the city itself.
   const mk = await getMarkets();
-  const shooter = mk.shooterMarket(mk.marketFor({ city: city0 }));
+  // A newly licensed agent's state is known (agents.licenseState), and a town
+  // name alone can be in two markets: Woodland, CA (Sacramento) is also
+  // Woodland, WA (Portland), which once gave a Sacramento agent "the Portland
+  // area" and Portland listings. With a state, the market decides the area
+  // and its template (templateForLinkArea) rather than the bare town name.
+  const state = agent.licenseState?.trim() || null;
+  const shooter = mk.shooterMarket(mk.marketFor({ city: city0, state }));
   const area = shooter?.portfolioArea ?? city0;
-  const template = await templateForArea(city0);
+  const template = state && shooter ? await templateForLinkArea(area) : await templateForArea(city0);
   const jobs = await finishedJobs();
   const city = city0.toLowerCase();
   const region = agentPageRegion(city0);
