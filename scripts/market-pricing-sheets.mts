@@ -5,7 +5,7 @@
  * (PresetAttachment.market), so that market's agents get their own prices
  * and nobody gets two sheets (lib/attachments.ts attachmentsForMarket).
  * A market out of Oregon always gets its own sheet, without the "Featured in
- * the Eugene Tour of Homes" line. An Oregon market on the default prices gets no sheet of its own (any old one is
+ * the Eugene Tour of Homes" line and with its own phone number. An Oregon market on the default prices gets no sheet of its own (any old one is
  * removed) and falls back to the regular file. Local / regional are the
  * regular file and are never touched.
  *
@@ -30,6 +30,7 @@ const { loadMarketDefs } = await import("@/lib/marketsData");
 const { MarketIndex } = await import("@/lib/markets");
 const { DEFAULT_PORTFOLIO_PRICES } = await import("@/lib/portfolioPrices");
 const { PRICING_SHEET_FILENAME, pricingSheetHtml } = await import("@/lib/pricingSheet");
+const { LUKAS_PHONES, resolveLukasPhone } = await import("@/lib/lukasPhones");
 const puppeteer = (await import("puppeteer")).default;
 
 const write = process.argv.includes("--write");
@@ -52,8 +53,12 @@ for (const m of mk.shooterMarkets) {
     console.log(`${m.label}: default prices, regular sheet`);
     continue;
   }
+  // Oregon sheets keep the 541 number; out of state, the market's own
+  // (California → (916) 820-4640, Lukas 2026-11-30).
+  const e164 = featured ? null : resolveLukasPhone({ marketKey: m.key, marketState: m.state });
+  const phone = LUKAS_PHONES.find((p) => p.e164 === e164)?.label.split(" · ")[0];
   const page = await browser.newPage();
-  await page.setContent(pricingSheetHtml(prices, { featured }), { waitUntil: "load" });
+  await page.setContent(pricingSheetHtml(prices, { featured, phone }), { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
   const pdf = Buffer.from(await page.pdf({ format: "Letter", printBackground: true }));
   await page.close();

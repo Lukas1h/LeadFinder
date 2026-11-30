@@ -558,7 +558,10 @@ Lisas), and one person can have a phone-only and an email-only record.
   the regular $300 / $400 prices. Sacramento variants (2026-11-30): Backup
   Option "Sacramento A–D" say "My business does some real estate photography
   {{area}}" and "We do photo, drone, and video" (he doesn't shoot there
-  himself). Placeholders include `{{firstName}}`,
+  himself). "Response to Text Message" has a "Sacramento A" email variant:
+  variant C with `{{photoPrice}}` / `{{dronePrice}}` and the (916) 820-4640
+  signature. Out-of-state market pricing sheets print that market's number
+  (`resolveLukasPhone`; Oregon sheets keep 541). Placeholders include `{{firstName}}`,
   `{{area}}`, `{{city}}`, `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
   `{{bundlePrice}}` (the send's market's prices), `{{recentWork}}`, `{{portfolioLink}}` (`src/lib/messageTemplate.ts`;
   only in the "Portfolio link" template's second text). `{{area}}` is the send's

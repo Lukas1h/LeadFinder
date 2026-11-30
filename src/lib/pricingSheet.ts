@@ -10,9 +10,13 @@ const QR_URL =
 /**
  * Full HTML document for the sheet. Uses prices.photo, prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.fullPackage.
  * `featured` = the "Featured in the Eugene Tour of Homes" line: Oregon markets only, it means nothing
- * out of state (Lukas, 2026-11-26).
+ * out of state (Lukas, 2026-11-26). `phone` = the number in the footer, as printed
+ * ("(916) 820-4640"); out-of-state markets use theirs (lib/lukasPhones.ts).
  */
-export function pricingSheetHtml(prices: PortfolioPrices, { featured = true }: { featured?: boolean } = {}): string {
+export function pricingSheetHtml(
+  prices: PortfolioPrices,
+  { featured = true, phone = "(541) 430-3372" }: { featured?: boolean; phone?: string } = {}
+): string {
   const row = (label: string, price: string, sub = false) => `
     <div class="row${sub ? " sub" : ""}">
       <span class="label">${label}</span><span class="leader"></span><span class="price">${price}</span>
@@ -90,7 +94,7 @@ export function pricingSheetHtml(prices: PortfolioPrices, { featured = true }: {
     <div class="name">Lukas Hahn</div>
     <div class="co">Hahn Media</div>
     <div class="lines">
-      <div>(541) 430-3372</div>
+      <div>${phone}</div>
       <div>lukas@lukashahn.art</div>
       <div class="web">lukashahn.art/real-estate</div>
     </div>
