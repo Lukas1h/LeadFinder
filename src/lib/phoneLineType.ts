@@ -51,10 +51,13 @@ export async function lookupLineType(phone: string): Promise<LineInfo> {
   if (!res.ok) throw new LineLookupError(`Twilio ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const body = (await res.json()) as {
     valid?: boolean;
-    line_type_intelligence?: { type?: string | null; carrier_name?: string | null } | null;
+    line_type_intelligence?: { type?: string | null; carrier_name?: string | null; error_code?: number | null } | null;
   };
   if (body.valid === false) return { type: "invalid", carrier: null };
   const lti = body.line_type_intelligence;
+  // A 200 can still carry a failed lookup, e.g. 60627 "trial account lookup
+  // quota exceeded". Don't store that as "unknown": stop, and retry later.
+  if (lti?.error_code && !lti.type) throw new LineLookupError(`Twilio line type error ${lti.error_code}`);
   return { type: lti?.type || "unknown", carrier: lti?.carrier_name || null };
 }
 
