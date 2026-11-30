@@ -30,6 +30,7 @@ import { isNotCellLine } from "@/lib/leadSections";
 import { marketMessageContext } from "@/lib/areaPhrase";
 import { renderMessageBody } from "@/lib/messageTemplate";
 import { normalizeName } from "@/lib/normalize";
+import { presetSections } from "@/lib/presetSections";
 
 /** message_presets.lead_section value that targets this section. Never offered for a listing. */
 export const NEW_AGENT_SECTION = "new_agent";
@@ -297,4 +298,136 @@ export async function recordNewAgentSend(agentId: string, variantId: string): Pr
 /** Takes the agent's card off the section (agents.newAgentPassedAt = now). */
 export async function passNewAgent(agentId: string): Promise<void> {
   await db.update(agents).set({ newAgentPassedAt: new Date() }).where(eq(agents.id, agentId));
+}
+
+/**
+ * One template choice for a listing-less agent lead, the same shape as the
+ * listing send dialog's options (messageActions.ts PresetOption) so the web
+ * dialog and the iPhone contact sheet show them the same way.
+ */
+export interface AgentLeadOption {
+  presetId: string;
+  presetName: string;
+  variantId: string;
+  variantLabel: string;
+  text: string;
+  recommended: boolean;
+  blank?: boolean;
+  secondMessage?: string | null;
+}
+
+/**
+ * The contact sheet's templates for a card in this section: every enabled
+ * text template aimed at it (lead_section includes NEW_AGENT_SECTION), each
+ * on its least-sent variant for the agent's market, rendered for them; then
+ * Blank. The first section template is the recommendation. Empty when the
+ * agent no longer has a card.
+ */
+export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOption[]> {
+  const mk = await getMarkets();
+  await ensureNewAgentPreset();
+  const [agent] = await loadCardRows(agentId);
+  if (!agent) return [];
+  const market = mk.marketFor({ city: agent.homeCity, state: agent.licenseState });
+  const context = marketMessageContext(mk, { city: agent.homeCity, state: agent.licenseState }, market);
+
+  const rows = await db
+    .select({
+      presetId: messagePresets.id,
+      presetName: messagePresets.name,
+      protected: messagePresets.protected,
+      leadSection: messagePresets.leadSection,
+      secondMessage: messagePresets.secondMessage,
+      variantId: messagePresetVariants.id,
+      label: messagePresetVariants.label,
+      body: messagePresetVariants.body,
+      market: messagePresetVariants.market,
+    })
+    .from(messagePresetVariants)
+    .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
+    .where(
+      and(
+        eq(messagePresets.type, "initial_outreach"),
+        eq(messagePresets.channel, "sms"),
+        eq(messagePresets.enabled, true),
+        eq(messagePresets.aiGenerated, false),
+        eq(messagePresets.quickActionOnly, false),
+        eq(messagePresetVariants.enabled, true)
+      )
+    )
+    .orderBy(messagePresets.createdAt);
+  const offered = rows.filter((r) => r.protected || presetSections(r.leadSection).includes(NEW_AGENT_SECTION));
+
+  const sendCounts = await db
+    .select({ variantId: messageSends.variantId, count: count() })
+    .from(messageSends)
+    .groupBy(messageSends.variantId);
+  const countByVariant = new Map(sendCounts.map((r) => [r.variantId, r.count]));
+
+  const byPreset = new Map<string, typeof offered>();
+  for (const r of offered) byPreset.set(r.presetId, [...(byPreset.get(r.presetId) ?? []), r]);
+
+  const options: AgentLeadOption[] = [];
+  for (const group of byPreset.values()) {
+    const forMarket = variantsForMarket(group, market);
+    if (forMarket.length === 0) continue;
+    const min = Math.min(...forMarket.map((r) => countByVariant.get(r.variantId) ?? 0));
+    const picked = forMarket
+      .filter((r) => (countByVariant.get(r.variantId) ?? 0) === min)
+      .sort((a, b) => a.label.localeCompare(b.label))[0];
+    const second = picked.secondMessage?.trim();
+    options.push({
+      presetId: picked.presetId,
+      presetName: picked.presetName,
+      variantId: picked.variantId,
+      variantLabel: picked.label,
+      text: renderMessageBody(picked.body, agent.name, null, agent.homeCity, null, context),
+      recommended: false,
+      blank: picked.protected,
+      secondMessage: second ? renderMessageBody(second, agent.name, null, agent.homeCity, null, context) : null,
+    });
+  }
+  // Section templates first (the first one recommended), Blank last.
+  options.sort((a, b) => Number(a.blank ?? false) - Number(b.blank ?? false));
+  const first = options.find((o) => !o.blank);
+  if (first) first.recommended = true;
+  return options;
+}
+
+/**
+ * Records a text sent from the contact sheet to a listing-less agent lead:
+ * one message_sends row with the words actually sent (edited or not), for the
+ * template picked. Only a template the sheet offers (a section template or
+ * Blank) is accepted; returns null for anything else or a card that's gone.
+ */
+export async function recordAgentLeadSend(
+  agentId: string,
+  presetId: string,
+  variantId: string,
+  body: string
+): Promise<string | null> {
+  const [agent] = await loadCardRows(agentId);
+  if (!agent) return null;
+  const [row] = await db
+    .select({ leadSection: messagePresets.leadSection, protected: messagePresets.protected })
+    .from(messagePresetVariants)
+    .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
+    .where(and(eq(messagePresetVariants.id, variantId), eq(messagePresets.id, presetId)));
+  if (!row || !(row.protected || presetSections(row.leadSection).includes(NEW_AGENT_SECTION))) return null;
+
+  const [send] = await db
+    .insert(messageSends)
+    .values({
+      agentId,
+      listingId: null,
+      presetId,
+      variantId,
+      type: "initial_outreach",
+      channel: "sms",
+      sentAt: new Date(),
+      body,
+      recipientName: agent.name,
+    })
+    .returning({ id: messageSends.id });
+  return send?.id ?? null;
 }

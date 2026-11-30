@@ -8,6 +8,7 @@ import type { PresetType } from "@/db/schema";
 import { getMessageOptions, sendMessage, draftAiPresetOption, type PresetOption } from "@/app/messageActions";
 import { getComposeEmailOptions, sendListingEmail, draftAiEmailPresetOption } from "@/app/composeEmailActions";
 import { startPendingCallForListing } from "@/app/agents/interactionActions";
+import { getAgentLeadMessageOptions, sendAgentLeadMessage, startAgentLeadCall } from "@/app/newAgentActions";
 import { AI_DRAFT_VARIANT_SENTINEL } from "@/lib/messageTemplate";
 import { smsUrl, telUrl, firstName } from "@/lib/sms";
 import { copyInTap } from "@/lib/clipboard";
@@ -37,7 +38,8 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
  * lose anything typed.
  */
 export function SendContactDialog({
-  listingId,
+  listingId = "",
+  agentLeadId,
   type,
   agentPhone,
   altPhone,
@@ -47,7 +49,15 @@ export function SendContactDialog({
   city,
   trigger,
 }: {
-  listingId: string;
+  /** The listing the text is about. Leave out for a listing-less agent lead (agentLeadId). */
+  listingId?: string;
+  /**
+   * A lead that is an agent, not a listing (the Leads page's "Newly
+   * licensed" cards, src/lib/newAgents.ts): the dialog offers that section's
+   * templates plus Blank, and records the send and call on the agent. No
+   * Email tab — these agents come with a phone only.
+   */
+  agentLeadId?: string;
   type: PresetType;
   agentPhone: string | null;
   /**
@@ -130,7 +140,7 @@ export function SendContactDialog({
     setEmailLoaded(false);
     setIsDraftingEmailAi(false);
     setEmailAiInstruction("");
-    getMessageOptions(listingId, type).then(({ presets }) => {
+    (agentLeadId ? getAgentLeadMessageOptions(agentLeadId) : getMessageOptions(listingId, type)).then(({ presets }) => {
       setSmsPresets(presets);
       // The recommended template first — they're written for the listing's
       // section now (Coming Soon, Bad Photos, Backup…). Blank only when
@@ -212,7 +222,10 @@ export function SendContactDialog({
     copyInTap(selectedSms.secondMessage);
     window.location.href = smsUrl(phone, editedText);
     setIsSendingSms(true);
-    sendMessage(listingId, type, selectedSms.presetId, selectedSms.variantId, editedText).then(() => {
+    (agentLeadId
+      ? sendAgentLeadMessage(agentLeadId, selectedSms.presetId, selectedSms.variantId, editedText)
+      : sendMessage(listingId, type, selectedSms.presetId, selectedSms.variantId, editedText)
+    ).then(() => {
       setIsSendingSms(false);
     });
     // No toast here — this only opened the Messages composer. Coming back to
@@ -225,7 +238,7 @@ export function SendContactDialog({
   // the app can't see whether they picked up. Park an unresolved interaction so
   // the call isn't lost, and let the return prompt fill in the outcome.
   const handleCall = () => {
-    startPendingCallForListing(listingId).catch(() => {});
+    (agentLeadId ? startAgentLeadCall(agentLeadId) : startPendingCallForListing(listingId)).catch(() => {});
     setOpen(false);
   };
 
@@ -294,16 +307,19 @@ export function SendContactDialog({
         </DialogHeader>
 
         <Tabs value={mode} onValueChange={handleModeChange}>
-          <TabsList className="w-full">
-            <TabsTrigger value="text" className="gap-1.5">
-              <MessageCircle className="size-3.5" />
-              Text
-            </TabsTrigger>
-            <TabsTrigger value="email" className="gap-1.5">
-              <Mail className="size-3.5" />
-              Email
-            </TabsTrigger>
-          </TabsList>
+          {/* An agent lead is text only (no email on file), so no tab bar. */}
+          {!agentLeadId && (
+            <TabsList className="w-full">
+              <TabsTrigger value="text" className="gap-1.5">
+                <MessageCircle className="size-3.5" />
+                Text
+              </TabsTrigger>
+              <TabsTrigger value="email" className="gap-1.5">
+                <Mail className="size-3.5" />
+                Email
+              </TabsTrigger>
+            </TabsList>
+          )}
 
           <TabsContent value="text">
             {smsLoading ? (

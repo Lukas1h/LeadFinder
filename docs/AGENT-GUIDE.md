@@ -479,6 +479,14 @@ told Lukas new agents are the best-value cold texts (roughly 2 in 10 book).
     (`getMessageOptions`, `list_message_templates`).
   - **After a text** they're ordinary cold agents; a later listing goes to
     Texted before (hard rule 5).
+  - **Contact** works like a listing lead's: the web `SendContactDialog`
+    (`agentLeadId`, via `LeadActions`) and the iPhone `ContactSheet`
+    (`LeadTarget.agent`) offer the section's templates (the first
+    recommended), then Blank (`getAgentLeadOptions`; `GET
+    /agents/:id/message-options`). The send is recorded with the words
+    actually sent (`recordAgentLeadSend`; `POST /agents/:id/texts` with
+    `presetId`/`variantId`/`text`). There's no Email tab, AI draft or Save.
+    Any later agent-only lead source reuses the same targets.
   - **Pass** sets `new_agent_passed_at`.
   - **iPhone:** `GET /leads` returns them as the top-level `newAgents` array
     (older builds ignore it). `POST /agents/:id/texts` takes

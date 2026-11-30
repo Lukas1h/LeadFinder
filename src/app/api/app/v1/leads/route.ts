@@ -91,6 +91,13 @@ export async function GET(req: Request) {
       variantId: n.variantId,
       text1: n.text1,
       text2: n.text2,
+      // Generic for any listing-less lead source: the card draws these the
+      // way a listing card draws its badges and facts line.
+      badges: [{ kind: "newLicense", label: "New license" }],
+      facts: [
+        n.licensedOn ? `Licensed ${shortDate(new Date(`${n.licensedOn}T12:00:00`))}` : null,
+        n.place,
+      ].filter((f): f is string => !!f),
     })),
     // Always all three markets, so the app's tab bar can show what waits in
     // the others while the board itself is one market's.

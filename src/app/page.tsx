@@ -16,7 +16,6 @@ import { Badge } from "@/components/ui/badge";
 import { LeadsSkeleton } from "./loading";
 import Link from "next/link";
 import { KnownAgentLeads } from "./KnownAgentLeads";
-import { NewAgentActions } from "./NewAgentContactActions";
 import { FAR_SECTION_LABEL, getLeadsBoard, type LeadGroup } from "./leads-data";
 import { getMarkets } from "@/lib/marketsData";
 import { NEW_AGENT_SECTION_LABEL, getNewAgentLeads } from "@/lib/newAgents";
@@ -295,16 +294,16 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
                       agent={a.agent}
                       agentName={a.agent.name}
                       brokerName={a.agent.brokerage}
-                      contactLine={[licensedLine(a.licensedOn), a.place].filter(Boolean).join(" · ") || null}
+                      contactLine={null}
                       badges={<Badge variant="outline">New license</Badge>}
+                      facts={[licensedLine(a.licensedOn), a.place].filter((f): f is string => !!f)}
                       actions={
-                        <NewAgentActions
-                          agentId={a.agent.id}
+                        <LeadActions
+                          listingId=""
+                          agentLeadId={a.agent.id}
                           agentName={a.agent.name}
-                          phone={a.agent.phone}
-                          variantId={a.variantId}
-                          text1={a.text1}
-                          text2={a.text2}
+                          agentPhone={a.agent.phone}
+                          agentEmail={a.agent.email}
                         />
                       }
                     />

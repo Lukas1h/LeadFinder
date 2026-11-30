@@ -28,6 +28,7 @@ export function AgentLeadCard({
   lead,
   others = [],
   badges,
+  facts = [],
   actions,
 }: {
   agent: Agent | null;
@@ -40,6 +41,11 @@ export function AgentLeadCard({
   /** Their other open listings. */
   others?: LeadListing[];
   badges?: ReactNode;
+  /**
+   * A listing-less lead's facts line ("Licensed Nov 24", "Roseville, CA"),
+   * shown with its badges where a listing card shows the listing's.
+   */
+  facts?: string[];
   actions: ReactNode;
 }) {
   const [modalOpen, setModalOpen] = useState(false);
@@ -155,7 +161,14 @@ export function AgentLeadCard({
         </>
       ) : (
         <>
-          {badges && <div className="flex items-center gap-2 flex-wrap">{badges}</div>}
+          {(badges || facts.length > 0) && (
+            <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-sm text-muted-foreground">
+              {badges}
+              {facts.map((f) => (
+                <span key={f}>{f}</span>
+              ))}
+            </div>
+          )}
           {actions}
         </>
       )}

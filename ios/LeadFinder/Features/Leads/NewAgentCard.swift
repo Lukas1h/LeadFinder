@@ -1,31 +1,41 @@
 import SwiftUI
 
-/// One brand-new licensee on the Leads page ("Newly licensed"): the same agent
-/// header as `LeadCard` without the listing behind it, plus Text / Call / Pass.
-///
-/// These agents have no listing — the state roster (CA DRE, OR OREA) gave
-/// their license and a skip trace gave a cell — so the card is about the
-/// person, and Text sends the "Newly licensed" template's first text, then its
-/// second.
+/// A lead that is an agent with no listing behind them (the "Newly licensed"
+/// section; any later agent-only lead source can use it too). It's `LeadCard`
+/// without the listing: the same header (brokerage on the subtitle, as a
+/// listing card shows it), the badges and a facts line where the listing's
+/// would be, and the same action row: pencil for the full contact sheet,
+/// one-tap "Text {name}" with the recommended template, and Pass.
 struct NewAgentCard: View {
     let lead: LeadsResponse.NewAgentLead
 
     @Environment(AppState.self) private var appState
+    @State private var showContact = false
     @State private var working: Action?
 
     private enum Action: String { case pass, text }
 
+    private var target: LeadTarget { .agent(lead.agent.id) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-
-            FlowRow(spacing: 5) {
-                BadgeChip(text: "New license", tint: Theme.accent)
-            }
-
+            details
             actions
         }
         .card(padding: 14)
+        // So tapping Text or the pencil opens on the message, not a spinner.
+        .onAppear { MessageOptionsCache.shared.prefetch(target: target, type: "initial_outreach") }
+        .sheet(isPresented: $showContact) {
+            ContactSheet(
+                target: target,
+                type: "initial_outreach",
+                agentName: lead.agent.name,
+                agentPhone: lead.agent.phone,
+                agentSubtitle: lead.agent.brokerage?.nilIfBlank,
+                agent: lead.agent
+            )
+        }
     }
 
     // MARK: - Agent
@@ -34,60 +44,56 @@ struct NewAgentCard: View {
         TappableAgentRow(
             agent: lead.agent,
             name: lead.agent.displayName,
-            // "Licensed Nov 24 · Roseville, CA · Keller Williams…"
-            subtitle: subtitle,
+            subtitle: lead.agent.brokerage?.nilIfBlank,
+            brokerage: lead.agent.brokerage,
             hidesCold: true
         )
         .padding(.vertical, -6)
     }
 
-    private var subtitle: String? {
-        var parts: [String] = []
-        if let licensed = DateFormatting.parseDay(lead.licensedOn) {
-            parts.append("Licensed \(DateFormatting.monthDay.string(from: licensed))")
+    /// Where a listing card has its badges and facts.
+    @ViewBuilder
+    private var details: some View {
+        let badges = lead.badges ?? []
+        let facts = lead.facts ?? []
+        if !badges.isEmpty || !facts.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if !badges.isEmpty {
+                    FlowRow(spacing: 5) {
+                        ForEach(badges, id: \.kind) { badge in
+                            BadgeChip(text: badge.label, tint: Theme.accent)
+                        }
+                    }
+                }
+                if !facts.isEmpty {
+                    Text(facts.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
         }
-        if let place = lead.place?.nilIfBlank {
-            parts.append(place)
-        }
-        // From the state roster: CA's employing broker, OR's supervising firm.
-        if let brokerage = lead.agent.brokerage?.nilIfBlank {
-            parts.append(brokerage)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private var digits: String? {
-        lead.agent.phone?.filter(\.isNumber).nilIfBlank
-    }
-
-    private var firstName: String {
-        lead.agent.name?.split(separator: " ").first.map(String.init) ?? "agent"
-    }
-
-    // MARK: - Actions
+    // MARK: - Actions (LeadCard's row)
 
     private var actions: some View {
         HStack(spacing: 8) {
-            // Same row as LeadCard: small icon, wide Text, Pass. A new agent has
-            // no listing for the contact sheet, so Call takes the pencil's slot.
             Button {
-                guard let digits, let url = URL(string: "tel://\(digits)") else { return }
-                Platform.open(url)
+                showContact = true
             } label: {
-                LeadActionIcon(symbol: "phone", tint: Theme.secondaryText)
+                LeadActionIcon(symbol: "square.and.pencil", tint: Theme.secondaryText)
             }
             .buttonStyle(.plain)
-            .disabled(working != nil || digits == nil)
-            .accessibilityLabel("Call \(lead.agent.displayName)")
+            .disabled(working != nil)
+            .accessibilityLabel("Contact \(firstName)")
 
-            // One tap: Messages opens with the template's first text.
             Button {
-                textAgent()
+                Task { await textAgent() }
             } label: {
                 LeadTextActionLabel(title: "Text \(firstName)", busy: working == .text)
             }
             .buttonStyle(.plain)
-            .disabled(working != nil || digits == nil)
+            .disabled(working != nil)
 
             Button {
                 Task { await pass() }
@@ -100,51 +106,47 @@ struct NewAgentCard: View {
         }
     }
 
-    /// The template's first text, then its second once the first is sent, then
-    /// the send is recorded — the same hand-off as FollowUpView's `text`, and
-    /// only a text the composer reports as sent is recorded.
-    private func textAgent() {
-        guard let digits else { return }
+    private var firstName: String {
+        lead.agent.name?.split(separator: " ").first.map(String.init) ?? "agent"
+    }
+
+    /// Same as LeadCard: the recommended template straight into Messages,
+    /// else the contact sheet.
+    private func textAgent() async {
+        let digits = (lead.agent.phone ?? "").filter(\.isNumber)
+        guard !digits.isEmpty else { showContact = true; return }
         working = .text
-        MessageComposer.present(recipients: [digits], body: lead.text1 ?? "") { outcome in
-            switch outcome {
-            case .unavailable:
-                working = nil
-                appState.leadsAlert = "This device can't send texts right now."
-            case .cancelled:
-                working = nil
-            case .sent:
-                Task {
-                    // Before the reload below, which takes this card away.
-                    if let second = lead.text2?.nilIfBlank {
-                        _ = await MessageComposer.present(recipients: [digits], body: second)
-                    }
-                    do {
-                        try await APIClient.shared.confirmNewAgentTextSent(
-                            agentId: lead.agent.id,
-                            variantId: lead.variantId
-                        )
-                    } catch {
-                        appState.leadsAlert = "The text went out, but recording it failed: "
-                            + ((error as? APIError)?.errorDescription ?? error.localizedDescription)
-                    }
-                    working = nil
-                    await appState.leads.load(force: true)
-                }
-            }
+        let options = try? await MessageOptionsCache.shared.options(target: target, type: "initial_outreach")
+        working = nil
+        guard let option = options.flatMap(LeadTexter.autoOption(in:)) else {
+            showContact = true
+            return
+        }
+        switch await MessageComposer.present(recipients: [digits], body: option.text) {
+        case .sent:
+            LeadTexter.finishSend(
+                appState: appState,
+                target: target,
+                type: "initial_outreach",
+                body: option.text,
+                option: option,
+                recipient: digits
+            )
+        case .cancelled:
+            break
+        case .unavailable:
+            showContact = true
         }
     }
 
     private func pass() async {
         working = .pass
         defer { working = nil }
-
         do {
             try await APIClient.shared.passNewAgent(agentId: lead.agent.id)
             await appState.leads.load(force: true)
         } catch {
-            // Leave the card in place: a failed action shouldn't look like it
-            // worked. The error surfaces on the next pull-to-refresh.
+            // Leave the card in place; a failed pass shouldn't look like it worked.
         }
     }
 }

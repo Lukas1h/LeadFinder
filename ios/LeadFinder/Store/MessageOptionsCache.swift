@@ -19,23 +19,23 @@ final class MessageOptionsCache {
     private var inFlight: [String: Task<[MessageOption], Error>] = [:]
     private let maxAge: TimeInterval = 10 * 60
 
-    private func key(_ listingId: String, _ type: String) -> String { "\(listingId)|\(type)" }
+    private func key(_ target: LeadTarget, _ type: String) -> String { "\(target.cacheKey)|\(type)" }
 
     /// What's already here, for the sheet's first frame.
-    func cached(listingId: String, type: String) -> [MessageOption]? {
-        guard let entry = entries[key(listingId, type)],
+    func cached(target: LeadTarget, type: String) -> [MessageOption]? {
+        guard let entry = entries[key(target, type)],
               Date().timeIntervalSince(entry.fetchedAt) < maxAge
         else { return nil }
         return entry.options
     }
 
-    func options(listingId: String, type: String) async throws -> [MessageOption] {
-        if let hit = cached(listingId: listingId, type: type) { return hit }
-        let key = key(listingId, type)
+    func options(target: LeadTarget, type: String) async throws -> [MessageOption] {
+        if let hit = cached(target: target, type: type) { return hit }
+        let key = key(target, type)
         if let task = inFlight[key] { return try await task.value }
 
         let task = Task {
-            try await APIClient.shared.messageOptions(listingId: listingId, type: type).presets
+            try await APIClient.shared.messageOptions(target: target, type: type).presets
         }
         inFlight[key] = task
         defer { inFlight[key] = nil }
@@ -44,13 +44,21 @@ final class MessageOptionsCache {
         return options
     }
 
-    func prefetch(listingId: String, type: String) {
-        guard cached(listingId: listingId, type: type) == nil else { return }
-        Task(priority: .utility) { _ = try? await options(listingId: listingId, type: type) }
+    func prefetch(target: LeadTarget, type: String) {
+        guard cached(target: target, type: type) == nil else { return }
+        Task(priority: .utility) { _ = try? await options(target: target, type: type) }
     }
 
     /// After a text goes out the recommendation changes, so don't reuse it.
-    func forget(listingId: String) {
-        entries = entries.filter { !$0.key.hasPrefix("\(listingId)|") }
+    func forget(target: LeadTarget) {
+        entries = entries.filter { !$0.key.hasPrefix("\(target.cacheKey)|") }
     }
+
+    // Listing shorthands, for the many listing-only callers.
+    func cached(listingId: String, type: String) -> [MessageOption]? { cached(target: .listing(listingId), type: type) }
+    func options(listingId: String, type: String) async throws -> [MessageOption] {
+        try await options(target: .listing(listingId), type: type)
+    }
+    func prefetch(listingId: String, type: String) { prefetch(target: .listing(listingId), type: type) }
+    func forget(listingId: String) { forget(target: .listing(listingId)) }
 }

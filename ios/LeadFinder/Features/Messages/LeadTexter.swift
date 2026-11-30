@@ -40,12 +40,35 @@ enum LeadTexter {
         close: @escaping @MainActor () -> Void = {},
         onChange: (() -> Void)? = nil
     ) {
+        finishSend(
+            appState: appState,
+            target: .listing(listingId),
+            type: type,
+            body: body,
+            option: option,
+            recipient: recipient,
+            close: close,
+            onChange: onChange
+        )
+    }
+
+    /// The same, for any lead: a listing, or an agent with no listing.
+    static func finishSend(
+        appState: AppState,
+        target: LeadTarget,
+        type: String,
+        body: String,
+        option: MessageOption?,
+        recipient: String?,
+        close: @escaping @MainActor () -> Void = {},
+        onChange: (() -> Void)? = nil
+    ) {
         let second = option?.secondMessage?.nilIfBlank
         Task {
             // The first text is recorded while the second is being sent.
             let recording = Task {
                 try await APIClient.shared.confirmTextSent(
-                    listingId: listingId,
+                    target: target,
                     type: type,
                     presetId: option?.presetId ?? "",
                     variantId: option?.variantId ?? "",
@@ -58,16 +81,16 @@ enum LeadTexter {
                 _ = await MessageComposer.present(recipients: [recipient], body: second)
             }
             close()
-            appState.hideLead(listingId: listingId)
+            if let listingId = target.listingId { appState.hideLead(listingId: listingId) }
             do {
                 _ = try await recording.value
-                MessageOptionsCache.shared.forget(listingId: listingId)
+                MessageOptionsCache.shared.forget(target: target)
             } catch {
                 let reason = (error as? APIError)?.errorDescription ?? error.localizedDescription
                 appState.leadsAlert = "The text went out, but it couldn't be recorded: \(reason)"
             }
             // Recorded (or not): let the server's board decide from here.
-            appState.showLead(listingId: listingId)
+            if let listingId = target.listingId { appState.showLead(listingId: listingId) }
             await appState.leads.load(force: true)
             onChange?()
         }

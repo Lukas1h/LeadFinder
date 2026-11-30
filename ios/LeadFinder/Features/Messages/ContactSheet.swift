@@ -13,7 +13,8 @@ import SwiftUI
 /// Nothing is sent from here. "Send text" opens the native Messages sheet with
 /// the message ready, and the text is only recorded when that sheet says it went.
 struct ContactSheet: View {
-    let listingId: String
+    /// The listing the text is about, or the agent for an agent-only lead.
+    let target: LeadTarget
     let type: String
     let agentName: String?
     let agentPhone: String?
@@ -55,7 +56,27 @@ struct ContactSheet: View {
         agent: Agent? = nil,
         onChange: (() -> Void)? = nil
     ) {
-        self.listingId = listingId
+        self.init(
+            target: .listing(listingId),
+            type: type,
+            agentName: agentName,
+            agentPhone: agentPhone,
+            agentSubtitle: agentSubtitle,
+            agent: agent,
+            onChange: onChange
+        )
+    }
+
+    init(
+        target: LeadTarget,
+        type: String,
+        agentName: String?,
+        agentPhone: String?,
+        agentSubtitle: String? = nil,
+        agent: Agent? = nil,
+        onChange: (() -> Void)? = nil
+    ) {
+        self.target = target
         self.type = type
         self.agentName = agentName
         self.agentPhone = agentPhone
@@ -63,7 +84,7 @@ struct ContactSheet: View {
         self.agent = agent
         self.onChange = onChange
 
-        let cached = MessageOptionsCache.shared.cached(listingId: listingId, type: type) ?? []
+        let cached = MessageOptionsCache.shared.cached(target: target, type: type) ?? []
         let pick = Self.defaultOption(in: cached)
         _options = State(initialValue: cached)
         _selectedKey = State(initialValue: pick?.key)
@@ -347,7 +368,7 @@ struct ContactSheet: View {
     private func load() async {
         loadError = nil
         do {
-            let fresh = try await MessageOptionsCache.shared.options(listingId: listingId, type: type)
+            let fresh = try await MessageOptionsCache.shared.options(target: target, type: type)
             let hadOptions = !options.isEmpty
             options = fresh
             // Don't overwrite what's on screen if it was already filled from cache.
@@ -361,7 +382,8 @@ struct ContactSheet: View {
     }
 
     private func draft() async {
-        guard !isDrafting else { return }
+        // AI drafts are written about a listing; agent-only leads aren't offered one.
+        guard !isDrafting, let listingId = target.listingId else { return }
         isDrafting = true
         aiError = nil
         defer { isDrafting = false }
@@ -411,7 +433,7 @@ struct ContactSheet: View {
 
         LeadTexter.finishSend(
             appState: appState,
-            listingId: listingId,
+            target: target,
             type: type,
             body: body,
             option: option,

@@ -1,22 +1,37 @@
 "use server";
 
-// Server actions behind the Leads page's "Newly licensed" cards (src/lib/newAgents.ts).
+// Server actions behind the Leads page's listing-less agent cards ("Newly
+// licensed", src/lib/newAgents.ts): the same contact dialog as a listing
+// lead, pointed at the agent instead.
 
 import { revalidatePath } from "next/cache";
 import { startPendingInteraction } from "@/app/agents/interactionActions";
-import { passNewAgent, recordNewAgentSend } from "@/lib/newAgents";
+import { getAgentLeadOptions, passNewAgent, recordAgentLeadSend, type AgentLeadOption } from "@/lib/newAgents";
+
+/** The dialog's templates for this agent (section templates, then Blank). */
+export async function getAgentLeadMessageOptions(agentId: string): Promise<{ presets: AgentLeadOption[] }> {
+  return { presets: await getAgentLeadOptions(agentId) };
+}
 
 /**
- * A card's Text tap: records the send (recordNewAgentSend) and parks the
- * outbound text as a pending interaction linked to it (startPendingInteraction
- * with messageSendId), exactly like any other Text hand-off. Then revalidates "/".
+ * The dialog's Send: records the send with the words actually sent, and parks
+ * the outbound text as a pending interaction linked to it, like any other
+ * Messages hand-off. Then revalidates "/".
  */
-export async function startNewAgentText(agentId: string, variantId: string | null): Promise<void> {
-  // null is fine (no card any more, or the template has no variant): the
-  // interaction alone still says he texted, same as the cold-card path.
-  const messageSendId = variantId ? await recordNewAgentSend(agentId, variantId) : null;
+export async function sendAgentLeadMessage(
+  agentId: string,
+  presetId: string,
+  variantId: string,
+  text: string
+): Promise<void> {
+  const messageSendId = await recordAgentLeadSend(agentId, presetId, variantId, text);
   await startPendingInteraction({ agentId, channel: "text", messageSendId });
   revalidatePath("/");
+}
+
+/** The dialog's Call: a pending call on the agent. */
+export async function startAgentLeadCall(agentId: string): Promise<void> {
+  await startPendingInteraction({ agentId, channel: "call" });
 }
 
 /** A card's Pass: passNewAgent, then revalidates "/". */

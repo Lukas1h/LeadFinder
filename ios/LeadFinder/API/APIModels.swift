@@ -170,6 +170,9 @@ struct LeadsResponse: Codable, Sendable {
         var variantId: String?
         var text1: String?
         var text2: String?
+        /// Chips and facts line, ready to draw ("New license"; "Licensed Nov 24", "Roseville, CA").
+        var badges: [LeadBadge]?
+        var facts: [String]?
 
         var id: String { agent.id }
     }

@@ -113,6 +113,39 @@ actor APIClient {
         )
     }
 
+    /// The contact sheet's templates for a lead: a listing's, or an agent-only
+    /// lead's (GET /agents/:id/message-options: that section's templates, then Blank).
+    func messageOptions(target: LeadTarget, type: String) async throws -> MessageOptionsResponse {
+        switch target {
+        case .listing(let id):
+            return try await messageOptions(listingId: id, type: type)
+        case .agent(let id):
+            return try await read("api/app/v1/agents/\(id)/message-options")
+        }
+    }
+
+    /// Records that a lead's text went out, with the template and the words
+    /// sent. Called **only** when the Messages sheet reports `.sent`.
+    func confirmTextSent(target: LeadTarget, type: String, presetId: String, variantId: String, text: String) async throws {
+        switch target {
+        case .listing(let id):
+            try await confirmTextSent(listingId: id, type: type, presetId: presetId, variantId: variantId, text: text)
+        case .agent(let id):
+            struct Body: Encodable, Sendable {
+                let presetId: String
+                let variantId: String
+                let text: String
+            }
+            struct OK: Decodable, Sendable { let ok: Bool }
+            _ = try await send(
+                "POST",
+                "api/app/v1/agents/\(id)/texts",
+                body: Body(presetId: presetId, variantId: variantId, text: text),
+                as: OK.self
+            )
+        }
+    }
+
     /// Asks Gemini for a one-off message for this listing.
     /// The server answers `{ option }`, the drafted AI preset.
     func aiDraft(listingId: String, type: String, instruction: String?) async throws -> MessageOption {
