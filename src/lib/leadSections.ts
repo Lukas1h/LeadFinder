@@ -86,6 +86,8 @@ export interface LeadSectionInput {
   resurfacedAt?: Date | null;
   /** When Lukas last texted or called the attached agent, if ever (see lastTextByAgent). */
   lastContactedAt?: Date | null;
+  /** The attached agent's agents.phone_line_type (lib/phoneLineType.ts), when checked. */
+  phoneLineType?: string | null;
 }
 
 function daysSince(date: Date | null | undefined): number | null {
@@ -167,6 +169,20 @@ export function hasAssignedMediaInMarket(
   );
 }
 
+/**
+ * Twilio line types that aren't a person's cell (Lukas, 2026-11-30): in
+ * Sacramento every reply came from a "mobile" number and none from these
+ * (toll-free switchboards, Salesforce / RingCentral / Twilio texting lines).
+ * "unknown" isn't here: several of those took iMessage, so they're phones.
+ */
+const NOT_CELL_LINE_TYPES = new Set([
+  "landline", "fixedVoip", "nonFixedVoip", "tollFree", "invalid", "premium", "sharedCost", "uan", "voicemail", "pager",
+]);
+
+export function isNotCellLine(type: string | null | undefined): boolean {
+  return !!type && NOT_CELL_LINE_TYPES.has(type);
+}
+
 /** Texted or called inside the last LEAD_RECENT_CONTACT_DAYS. */
 export function isRecentlyTexted(lastTextedAt: Date | null | undefined): boolean {
   const age = daysSince(lastTextedAt);
@@ -182,6 +198,10 @@ export function isLeadUnlikely(listing: LeadSectionInput): boolean {
   if (isBuilderListing(listing.brokerName)) return true;
   if (hasInHouseMedia(listing.brokerName)) return true;
   if (hasAssignedMediaInMarket(listing, listing.market)) return true;
+  // The number on file isn't a cell (a switchboard, a brokerage texting line):
+  // a cold text there reaches nobody. Cold agents only — someone he knows is
+  // reached some other way.
+  if ((listing.relationshipStatus ?? "cold") === "cold" && isNotCellLine(listing.phoneLineType)) return true;
   // "ignored" is a dead end for outreach exactly like "declined" (they never
   // answered either text), but it is not a no: a reply still warms them up.
   return listing.relationshipStatus === "declined" || listing.relationshipStatus === "ignored";
@@ -277,6 +297,7 @@ export async function refreshLeadSections(ids: string[], mk?: MarketIndex): Prom
       priceCutAt: listings.priceCutAt,
       resurfacedAt: listings.resurfacedAt,
       relationshipStatus: agents.relationshipStatus,
+      phoneLineType: agents.phoneLineType,
     })
     .from(listings)
     .leftJoin(agents, eq(listings.agentId, agents.id))

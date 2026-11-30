@@ -6,7 +6,7 @@
 // (2026-11-30). Only stored, never shown in the UI; query it:
 //
 //   select name, phone, phone_line_type from agents
-//   where phone_line_type is not null and phone_line_type <> 'mobile';
+//   where phone_line_type not in ('mobile', 'unknown');
 //
 // Checked for agents about to be cold-texted (dueForLineCheck) by
 // /api/cron/phone-lines; scripts/check-phone-lines.mts backfills older ones.

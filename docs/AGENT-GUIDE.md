@@ -143,7 +143,9 @@ floor, no agent, a builder, Redfin (books its own media; not even synced), a
 declined or ignored agent, and Berkshire Hathaway HomeServices NW Real Estate listings in
 the Portland market (`hasAssignedMediaInMarket`: that office assigns its agents
 a photographer, learned from Tim Sellers 2026-11-12; its Eugene/Florence
-listings and the Netarts office are unaffected).
+listings and the Netarts office are unaffected), and a cold agent whose
+number isn't a cell (`isNotCellLine`: `phone_line_type` landline, fixedVoip,
+nonFixedVoip, tollFree, invalid…; not `mobile` or `unknown`, since 2026-11-30).
 
 Map positions: `listings` and `bookings` both have `lat`, `lng`,
 `geocoded_at`, `geocode_source` (`census`, `osm`, or `osm_street` = matched
@@ -411,9 +413,13 @@ markets, never instead of them.
 `landline`, `fixedVoip`, `nonFixedVoip`, `tollFree`, …, or `invalid` /
 `unknown`), with `phone_carrier`, `phone_line_checked_at` and
 `phone_line_checked_number` (the number checked; a changed phone is checked
-again). Anything but `mobile` is probably an office line or switchboard, so
-the agent needs a real cell number. Not shown in the UI; query it:
-`select name, phone, phone_line_type from agents where phone_line_type is not null and phone_line_type <> 'mobile'`.
+again). Anything but `mobile` or `unknown` (Twilio couldn't tell; several
+took iMessage, so they're phones) is an office line, switchboard or business
+texting line (Salesforce, RingCentral, Twilio…): in Sacramento every reply
+came from a `mobile` number. Those cold agents' listings go to Unlikely
+(`isNotCellLine`), and the agent needs a real cell number. Not shown in the
+UI otherwise; query it:
+`select name, phone, phone_line_type, phone_carrier from agents where phone_line_type not in ('mobile', 'unknown')`.
 The `phone-lines` cron (every 15 min, 50 a run, $0.008 each) checks cold,
 never-contacted agents with a listing found in the last 30 days, newest first;
 `scripts/check-phone-lines.mts` backfills (dry run unless `--write`; `--any`
