@@ -10,7 +10,7 @@ import {
   type MessageResult,
   type PresetType,
 } from "@/db/schema";
-import { desc, eq, isNotNull, sql } from "drizzle-orm";
+import { desc, eq, ilike, isNotNull, or, sql, type SQL } from "drizzle-orm";
 
 export interface AgentBucketStats {
   sent: number;
@@ -268,7 +268,7 @@ export interface RecentSend {
  * the listing address, since here (unlike an agent's own detail dialog)
  * which property a send was about isn't otherwise obvious.
  */
-export async function getRecentMessageSends(limit = 100): Promise<RecentSend[]> {
+export async function getRecentMessageSends(limit = 100, search?: string): Promise<RecentSend[]> {
   return db
     .select({
       id: messageSends.id,
@@ -290,6 +290,27 @@ export async function getRecentMessageSends(limit = 100): Promise<RecentSend[]> 
     .innerJoin(messagePresets, eq(messageSends.presetId, messagePresets.id))
     .leftJoin(agents, eq(messageSends.agentId, agents.id))
     .leftJoin(listings, eq(messageSends.listingId, listings.id))
+    .where(search ? sendSearch(search) : undefined)
     .orderBy(desc(messageSends.sentAt))
     .limit(limit);
+}
+
+/**
+ * Sends to someone matching `query`, over all time (the phone's history
+ * search, 2026-12-01: replies come in weeks later). Matches the agent's name,
+ * the name the text greeted, the listing's agent name, or the phone number by
+ * its digits, so "541 555" finds "(541) 555-0100".
+ */
+function sendSearch(query: string): SQL | undefined {
+  const q = query.trim();
+  const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const digits = q.replace(/\D/g, "");
+  return or(
+    ilike(agents.name, like),
+    ilike(messageSends.recipientName, like),
+    ilike(listings.agentName, like),
+    ...(digits.length >= 3
+      ? [sql`regexp_replace(coalesce(${agents.phone}, ''), '\\D', '', 'g') like ${`%${digits}%`}`]
+      : [])
+  );
 }
