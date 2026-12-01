@@ -688,8 +688,8 @@ Lisas), and one person can have a phone-only and an email-only record.
   {{firstName}}, I'm Lukas!" (A/B): about 28% vs 23% pooled. "you probably
   have" vs "I'm sure you have" made no difference. Same day: "Portland E" added to test
   against Portland A, a single text that asks for samples itself. "Sacramento
-  E" is the same text and is Sacramento's only enabled Backup Option variant
-  (A–D disabled). Rotation (since 2026-12-01): the next variant is the least-sent
+  E" (the same text) ran alone in Sacramento for an afternoon, then was
+  disabled the same day: Sacramento is back on D with its second text. Rotation (since 2026-12-01): the next variant is the least-sent
   one counting only sends since the newest enabled variant of the same
   template + market was added (`rotationSendCounts`, `src/lib/variantRotation.ts`),
   so a new variant alternates with the old ones instead of catching up on
