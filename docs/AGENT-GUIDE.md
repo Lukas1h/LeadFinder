@@ -922,7 +922,10 @@ shoots), Saved your contact, quiet 3 weeks (`feeds/savedContact.ts`:
 text, call or reply either way in 21 days; not declined or snoozed; since
 2026-12-01 the text is the "Free flyers with booking" template's, same as
 that feed, except for agents already offered flyers or at a big brand, who
-get the plain check-in), Shot one near you (`feeds/nearShoot.ts`: warm and interested
+get the plain check-in), Free flyers for portfolio link not opened
+(`feeds/flyersUnopened.ts`, key `flyers_unopened`, 2026-12-01: Link not
+opened's agents with the "Free flyers with booking" text instead of the
+nudge, minus agents already offered flyers or at a big brand), Shot one near you (`feeds/nearShoot.ts`: warm and interested
 agents with a for-sale listing near a home he shot in the last 30 days, no
 contact in 10 days, not offered in 45; he texts a photo from that shoot),
 Free drone with booking

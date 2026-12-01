@@ -14,6 +14,7 @@ import { getOpenedBouncedGroup } from "./bounced";
 import { getSavedContactGroup } from "./savedContact";
 import { getDroneBookingGroup } from "./droneBooking";
 import { getFlyersBookingGroup } from "./flyersBooking";
+import { getFlyersUnopenedGroup } from "./flyersUnopened";
 import { getPhotoOfferRepliesGroup } from "./photoOfferReplies";
 import { getNearShootGroup } from "./nearShoot";
 import { COLD_FEED_BLURBS, COLD_FEED_TITLES, getColdFollowUpGroups } from "./coldFollowUps";
@@ -53,6 +54,7 @@ export interface OfferFeeds {
   nearShoot: FeedGroup;
   droneBooking: FeedGroup;
   flyersBooking: FeedGroup;
+  flyersUnopened: FeedGroup;
   graphics: FeedGroup[];
   drone: FeedGroup[];
   /** One group list per cold feed key (per pitch); buildFeeds appends each as its own "Cold" tab. */
@@ -67,7 +69,7 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
   // established before any of these parallel branches touch the clock, or
   // whichever gets there first (not necessarily this one) fails the build.
   await connection();
-  const [touchUps, backOnMarket, staging, unopened, openedNoReply, openedBounced, savedContact, photoOfferReplies, nearShoot, droneBooking, flyersBooking, graphics, drone, cold, stats, history] = await Promise.all([
+  const [touchUps, backOnMarket, staging, unopened, openedNoReply, openedBounced, savedContact, photoOfferReplies, nearShoot, droneBooking, flyersBooking, flyersUnopened, graphics, drone, cold, stats, history] = await Promise.all([
     live("relaunch") ? getPhotoTouchUpGroups() : [],
     live("relaunch") ? getBackOnMarketGroup() : noGroup(),
     live("staging") ? getStagingGroup() : noGroup(),
@@ -79,6 +81,7 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
     getNearShootGroup(),
     getDroneBookingGroup(),
     getFlyersBookingGroup(),
+    getFlyersUnopenedGroup(),
     getGraphicsGroups(),
     live("drone") ? getDroneOffers() : [],
     getColdFollowUpGroups(),
@@ -101,6 +104,7 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
     nearShoot,
     droneBooking,
     flyersBooking,
+    flyersUnopened,
     graphics,
     drone: drone.map((g) => ({
       title: g.title,
@@ -244,6 +248,13 @@ export function buildFeeds(board: Pick<FollowUpBoard, "today" | "later">, offers
       blurb:
         "Warm and interested agents you’ve texted before and haven’t been in touch with for 3+ weeks. 100 free custom flyers with any shoot booked until February. Agents at the big brokerages (RE/MAX, Keller Williams, Compass, …) are left out: their office already prints for them. Biggest agents first.",
       groups: [offers.flyersBooking],
+    },
+    {
+      key: "flyers_unopened",
+      title: "Free flyers for portfolio link not opened",
+      blurb:
+        "The same agents as Link not opened (got their portfolio link 3–21 days ago and never opened it), offered 100 free custom flyers with any shoot booked until February instead of a nudge. Agents already offered the flyers, or at the big brokerages, are left out.",
+      groups: [offers.flyersUnopened],
     },
     {
       key: "twilight_gift",

@@ -20,6 +20,7 @@ export type FollowUpFeedKey =
   | "saved_contact"
   | "drone_booking"
   | "flyers_booking"
+  | "flyers_unopened"
   | "congrats"
   | "twilight_gift"
   | "staging"
