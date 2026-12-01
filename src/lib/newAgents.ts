@@ -13,6 +13,7 @@
 //
 // Server-only (queries the DB).
 
+import { rotationSendCounts } from "@/lib/variantRotation";
 import { and, count, eq, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -174,7 +175,7 @@ async function loadTemplate(): Promise<NewAgentTemplate | null> {
     .limit(1);
   if (!preset) return null;
 
-  const [variants, sendCounts] = await Promise.all([
+  const [variants, countByVariant] = await Promise.all([
     db
       .select({
         id: messagePresetVariants.id,
@@ -184,18 +185,14 @@ async function loadTemplate(): Promise<NewAgentTemplate | null> {
       })
       .from(messagePresetVariants)
       .where(and(eq(messagePresetVariants.presetId, preset.id), eq(messagePresetVariants.enabled, true))),
-    db
-      .select({ variantId: messageSends.variantId, count: count() })
-      .from(messageSends)
-      .where(eq(messageSends.presetId, preset.id))
-      .groupBy(messageSends.variantId),
+    rotationSendCounts(),
   ]);
 
   return {
     presetId: preset.id,
     secondMessage: preset.secondMessage,
     variants,
-    countByVariant: new Map(sendCounts.map((r) => [r.variantId, r.count])),
+    countByVariant,
   };
 }
 
@@ -415,11 +412,7 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       (presetSections(r.leadSection).includes(NEW_AGENT_SECTION) && (!r.sameOffice || officeClient != null))
   );
 
-  const sendCounts = await db
-    .select({ variantId: messageSends.variantId, count: count() })
-    .from(messageSends)
-    .groupBy(messageSends.variantId);
-  const countByVariant = new Map(sendCounts.map((r) => [r.variantId, r.count]));
+  const countByVariant = await rotationSendCounts();
 
   const byPreset = new Map<string, typeof offered>();
   for (const r of offered) byPreset.set(r.presetId, [...(byPreset.get(r.presetId) ?? []), r]);

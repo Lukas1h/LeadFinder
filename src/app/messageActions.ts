@@ -1,5 +1,6 @@
 "use server";
 
+import { rotationSendCounts } from "@/lib/variantRotation";
 import { variantsForMarket, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { marketMessageContext } from "@/lib/areaPhrase";
@@ -137,7 +138,7 @@ export interface MessageOptions {
 
 /**
  * Loads every enabled preset for `type`, each paired with whichever of its
- * enabled variants is next in rotation (fewest sends so far, tie broken by
+ * enabled variants is next in rotation (fewest sends since the newest one was added — see rotationSendCounts — tie broken by
  * label so the rotation is a deterministic A/B/A/B… sequence rather than a
  * random pick) — the sender only chooses a preset, never a variant, so
  * split-test stats stay honest. Exactly one preset (the most specific one
@@ -202,11 +203,7 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
   // written for someone with no property to talk about.
   const rows = allRows.filter((row) => !presetSections(row.leadSection).includes(NEW_AGENT_SECTION));
 
-  const sendCounts = await db
-    .select({ variantId: messageSends.variantId, count: count() })
-    .from(messageSends)
-    .groupBy(messageSends.variantId);
-  const countByVariant = new Map(sendCounts.map((r) => [r.variantId, r.count]));
+  const countByVariant = await rotationSendCounts();
 
   const rowsByPreset = new Map<string, typeof rows>();
   for (const row of rows) {

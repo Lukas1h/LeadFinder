@@ -6,6 +6,7 @@
 // a reply, then opening the agent, adding their email and picking the
 // follow-up template by hand.
 
+import { rotationSendCounts } from "@/lib/variantRotation";
 import { db } from "@/db";
 import {
   agentInteractions,
@@ -108,12 +109,7 @@ async function nextVariants(presetIds: string[], market: Market | null = null) {
     .where(and(inArray(messagePresetVariants.presetId, presetIds), eq(messagePresetVariants.enabled, true)));
   const variants = presetIds.flatMap((id) => variantsForMarket(rows.filter((v) => v.presetId === id), market));
   if (variants.length === 0) return new Map();
-  const counts = await db
-    .select({ variantId: messageSends.variantId, n: count() })
-    .from(messageSends)
-    .where(inArray(messageSends.variantId, variants.map((v) => v.id)))
-    .groupBy(messageSends.variantId);
-  const sent = new Map(counts.map((c) => [c.variantId, c.n]));
+  const sent = await rotationSendCounts();
   const next = new Map<string, (typeof variants)[number]>();
   for (const v of variants) {
     const best = next.get(v.presetId);

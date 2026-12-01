@@ -670,7 +670,11 @@ Lisas), and one person can have a phone-only and an email-only record.
   have" vs "I'm sure you have" made no difference. Same day: "Portland E" added to test
   against Portland A, a single text that asks for samples itself. "Sacramento
   E" is the same text and is Sacramento's only enabled Backup Option variant
-  (A–D disabled). A variant's
+  (A–D disabled). Rotation (since 2026-12-01): the next variant is the least-sent
+  one counting only sends since the newest enabled variant of the same
+  template + market was added (`rotationSendCounts`, `src/lib/variantRotation.ts`),
+  so a new variant alternates with the old ones instead of catching up on
+  their history. Stats still count every send. A variant's
   `skip_second_message` leaves off the template's `second_message` for that
   variant (send dialog, iPhone app and queue); "No second text" on the variant form. Out-of-state market pricing sheets print that market's number
   (`resolveLukasPhone`; Oregon sheets keep 541). Placeholders include `{{firstName}}`,

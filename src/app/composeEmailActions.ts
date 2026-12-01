@@ -1,5 +1,6 @@
 "use server";
 
+import { rotationSendCounts } from "@/lib/variantRotation";
 import { attachmentsForMarket } from "@/lib/attachments";
 import { variantsForMarket, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
@@ -168,11 +169,7 @@ export async function getComposeEmailOptions(listingContext?: {
 
   if (rows.length === 0) return { presets: [] };
 
-  const sendCounts = await db
-    .select({ variantId: messageSends.variantId, count: count() })
-    .from(messageSends)
-    .groupBy(messageSends.variantId);
-  const countByVariant = new Map(sendCounts.map((r) => [r.variantId, r.count]));
+  const countByVariant = await rotationSendCounts();
 
   const rowsByPreset = new Map<string, typeof rows>();
   for (const row of rows) {
