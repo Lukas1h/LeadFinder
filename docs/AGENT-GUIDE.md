@@ -678,7 +678,7 @@ Lisas), and one person can have a phone-only and an email-only record.
   `skip_second_message` leaves off the template's `second_message` for that
   variant (send dialog, iPhone app and queue); "No second text" on the variant form. Out-of-state market pricing sheets print that market's number
   (`resolveLukasPhone`; Oregon sheets keep 541). Placeholders include `{{firstName}}`,
-  `{{area}}`, `{{city}}`, `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
+  `{{streetLower}}` (the street all lowercase), `{{area}}`, `{{city}}`, `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
   `{{bundlePrice}}` (the send's market's prices), `{{recentWork}}`, `{{portfolioLink}}` (`src/lib/messageTemplate.ts`;
   only in the "Portfolio link" template's second text). `{{area}}` is the send's
   shooter market's own `area_phrase` when it's in one (so a town only in the

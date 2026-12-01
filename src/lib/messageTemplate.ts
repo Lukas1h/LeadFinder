@@ -20,7 +20,8 @@ export const RECENT_WORK_MARKER = "{{recentWork}}";
 export const PORTFOLIO_LINK_MARKER = "{{portfolioLink}}";
 
 /**
- * Renders a preset variant body, substituting {{firstName}}, {{street}},
+ * Renders a preset variant body, substituting {{firstName}}, {{street}}
+ * ({{streetLower}} for the same, all lowercase),
  * {{city}} and {{area}} — the per-city "where I work" phrase the AI drafts
  * use too ("in the Portland area", "here in Roseburg", "here around the
  * coast"; see areaPhrase). With no city it's "around Oregon" — and the
@@ -56,6 +57,8 @@ export function renderMessageBody(
   return body
     .replaceAll("{{firstName}}", name ?? "there")
     .replaceAll("{{street}}", street)
+    // All lowercase ("ne alberta st"), like it was typed on a phone (2026-12-01).
+    .replaceAll("{{streetLower}}", street.toLowerCase())
     .replaceAll("{{city}}", cityName)
     .replaceAll("{{area}} as well as most of the state", wholeState)
     .replaceAll("{{area}}", area ?? `around ${state}`)
