@@ -662,7 +662,12 @@ Lisas), and one person can have a phone-only and an email-only record.
   {{area}}" and "We do photo, drone, and video" (he doesn't shoot there
   himself). "Response to Text Message" has a "Sacramento A" email variant:
   variant C with `{{photoPrice}}` / `{{dronePrice}}` and the (916) 820-4640
-  signature. Out-of-state market pricing sheets print that market's number
+  signature. Backup Option A/B test closed (2026-12-01): only one variant per
+  market is still enabled — regular D, Portland A, Sacramento D, Central
+  Coast D. The others are disabled but kept for their stats. Across markets the
+  "Hey {{firstName}}! I'm Lukas," opener (C/D) got more replies than "Hey
+  {{firstName}}, I'm Lukas!" (A/B): about 28% vs 23% pooled. "you probably
+  have" vs "I'm sure you have" made no difference. Out-of-state market pricing sheets print that market's number
   (`resolveLukasPhone`; Oregon sheets keep 541). Placeholders include `{{firstName}}`,
   `{{area}}`, `{{city}}`, `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
   `{{bundlePrice}}` (the send's market's prices), `{{recentWork}}`, `{{portfolioLink}}` (`src/lib/messageTemplate.ts`;
