@@ -80,9 +80,9 @@ struct MessagesView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
+                        history(messages.sends, height: proxy.size.height * 0.75)
                         if let goal = messages.goal { GoalCard(goal: goal) }
                         if messages.stats.sms.sent > 0 { OutreachStatsCard(stats: messages.stats) }
-                        history(messages.sends, height: proxy.size.height * 0.75)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
