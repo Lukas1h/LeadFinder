@@ -1,6 +1,12 @@
 import { db } from "@/db";
-import { agents } from "@/db/schema";
-import { and, isNotNull, lte } from "drizzle-orm";
+import { agents, messagePresets, messagePresetVariants } from "@/db/schema";
+import { and, eq, isNotNull, lte } from "drizzle-orm";
+import { marketMessageContext } from "@/lib/areaPhrase";
+import { renderMessageBody } from "@/lib/messageTemplate";
+import { getMarkets } from "@/lib/marketsData";
+import { brokerageByAgent } from "@/lib/agentBrokerage";
+import { isBigBrokerage } from "@/lib/bigBrokerages";
+import { FLYERS_FALLBACK, FLYERS_OFFERED_RE, FLYERS_PRESET_NAME } from "./flyersBooking";
 import { byPriority, loadContactHistory, shortDate, volumeLine } from "./shared";
 import type { FeedGroup, FeedItem } from "./types";
 
@@ -14,6 +20,11 @@ import type { FeedGroup, FeedItem } from "./types";
  *
  * Gone once either side gets in touch again (a text from here is that), and
  * never for declined or snoozed agents. One card per agent.
+ *
+ * The text is the "Free flyers with booking" offer, second text included,
+ * same template as that feed (Lukas, 2026-12-01). Agents who already had the
+ * offer, or work at a big brand that does their print (lib/bigBrokerages.ts),
+ * get the plain check-in instead.
  */
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -28,7 +39,19 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
     .where(and(isNotNull(agents.savedContactAt), lte(agents.savedContactAt, new Date(now - MIN_DAYS * DAY))));
   if (people.length === 0) return group;
 
-  const history = await loadContactHistory(people);
+  const [history, mk, brokerages, [template]] = await Promise.all([
+    loadContactHistory(people),
+    getMarkets(),
+    brokerageByAgent(),
+    db
+      .select({ body: messagePresetVariants.body, secondMessage: messagePresets.secondMessage })
+      .from(messagePresetVariants)
+      .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
+      .where(and(eq(messagePresets.name, FLYERS_PRESET_NAME), eq(messagePresetVariants.enabled, true)))
+      .orderBy(messagePresetVariants.label)
+      .limit(1),
+  ]);
+  const offeredFlyers = history.offered(FLYERS_OFFERED_RE);
 
   const items: FeedItem[] = [];
   for (const agent of people) {
@@ -47,6 +70,10 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
     const quietDays = Math.floor((now - quietSince) / DAY);
 
     const firstName = agent.name?.trim().split(/\s+/)[0];
+    const brokerage = agent.brokerage?.trim() || brokerages.get(agent.id);
+    const flyers = !offeredFlyers.has(agent.id) && !isBigBrokerage(brokerage);
+    // No listing here, so the agent's own town places the text, as in the flyers feed.
+    const place = { city: agent.homeCity ?? null };
     const lastIn = history.lastIn.get(agent.id) ?? 0;
     items.push({
       agent,
@@ -54,7 +81,10 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
       label: [`Saved your contact ${shortDate(new Date(at))} · quiet ${quietDays} days`, volumeLine(agent)]
         .filter(Boolean)
         .join(" · "),
-      suggestion: `Hey${firstName ? ` ${firstName}` : ""}, it's Lukas, the photographer. Hope your fall's going well! Anything coming up I can help with?`,
+      suggestion: flyers
+        ? renderMessageBody(template?.body ?? FLYERS_FALLBACK, agent.name, null, place.city, null, marketMessageContext(mk, place))
+        : `Hey${firstName ? ` ${firstName}` : ""}, it's Lukas, the photographer. Hope your fall's going well! Anything coming up I can help with?`,
+      secondText: flyers ? (template?.secondMessage ?? null) : null,
       listing: null,
       editorHref: null,
     });

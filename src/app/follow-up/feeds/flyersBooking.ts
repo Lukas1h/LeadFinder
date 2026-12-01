@@ -34,11 +34,12 @@ import type { FeedGroup, FeedItem } from "./types";
 export const FEED_KEY = "flyers_booking";
 const DAY = 24 * 60 * 60 * 1000;
 const MIN_GAP_DAYS = 21;
-const PRESET_NAME = "Free flyers with booking";
-const FALLBACK =
+export const FLYERS_PRESET_NAME = "Free flyers with booking";
+const PRESET_NAME = FLYERS_PRESET_NAME;
+export const FLYERS_FALLBACK =
   "Hi {{firstName}}! I'm including 100 custom printed flyers free with any property booked until February, double-sided and glossy, ready for your open houses. Thought I’d let you know.";
 // Every wording so far: "flyers free with any shoot/property", "free custom/printed flyers with any shoot/property".
-const OFFERED_RE = /flyers (free )?with any (shoot|property)|free (custom |printed )*flyers with any/i;
+export const FLYERS_OFFERED_RE = /flyers (free )?with any (shoot|property)|free (custom |printed )*flyers with any/i;
 
 export async function getFlyersBookingGroup(): Promise<FeedGroup> {
   const group: FeedGroup = { title: "Haven’t talked in 3+ weeks", items: [], heldBack: 0 };
@@ -79,9 +80,9 @@ export async function getFlyersBookingGroup(): Promise<FeedGroup> {
   ]);
   const texted = new Set<string>(texts.filter((t) => t.outcome !== "not_sent").map((t) => t.agentId));
   for (const s of smsSends) if (s.agentId) texted.add(s.agentId);
-  const offered = history.offered(OFFERED_RE);
+  const offered = history.offered(FLYERS_OFFERED_RE);
   for (const t of texts) if (t.feed === FEED_KEY) offered.add(t.agentId);
-  const body = template?.body ?? FALLBACK;
+  const body = template?.body ?? FLYERS_FALLBACK;
 
   const items: FeedItem[] = [];
   for (const agent of known) {

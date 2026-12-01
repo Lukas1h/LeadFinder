@@ -909,7 +909,10 @@ is `bounced`, so a lighter "did the link come through?" nudge with a couple of
 shoots), Saved your contact, quiet 3 weeks (`feeds/savedContact.ts`:
 `agents.saved_contact_at` (saved from their portfolio page or marked by hand)
 21+ days ago and no
-text, call or reply either way in 21 days; not declined or snoozed), Shot one near you (`feeds/nearShoot.ts`: warm and interested
+text, call or reply either way in 21 days; not declined or snoozed; since
+2026-12-01 the text is the "Free flyers with booking" template's, same as
+that feed, except for agents already offered flyers or at a big brand, who
+get the plain check-in), Shot one near you (`feeds/nearShoot.ts`: warm and interested
 agents with a for-sale listing near a home he shot in the last 30 days, no
 contact in 10 days, not offered in 45; he texts a photo from that shoot),
 Free drone with booking
