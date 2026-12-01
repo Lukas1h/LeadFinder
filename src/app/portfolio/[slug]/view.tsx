@@ -581,11 +581,17 @@ function PhotoPackage({ prices }: { prices: PortfolioPrices }) {
 /**
  * New-style pages: the portfolio photos under the full-width video — a grid
  * of eight (two columns on a phone, four on desktop, so rows are always full),
- * the lead photo (pf-01) full width, a second grid of eight, and one
- * full-width photo to close. Never a big photo straight under the video and
+ * the flyers mockup full width, a second grid of eight, and the lead photo
+ * (pf-01) full width to close. Never a big photo straight under the video and
  * never two big ones stacked, so the list's last two photos are left out. Uses
  * AGENT_PAGE_PHOTOS in its own order; the per-link lead photo doesn't apply.
  */
+/** The first full-width image: two of Lukas's flyers on a table (print media; 2026-11-30). pf-05 (p[9]) is left out. */
+const FLYERS_MOCKUP: AgentPagePhoto = {
+  key: "flyers-mockup",
+  src: "/agent-page/flyers-mockup.jpg",
+  alt: "Two custom real estate listing flyers printed by Hahn Media on a wood table",
+};
 function FullGallery() {
   const p = AGENT_PAGE_PHOTOS;
   const wide = (photo: AgentPagePhoto) => (
@@ -603,9 +609,9 @@ function FullGallery() {
   return (
     <div data-section="photos">
       {grid(p.slice(1, 9))}
-      {wide(p[0])}
+      {wide(FLYERS_MOCKUP)}
       {grid(p.slice(10, 18))}
-      {wide(p[9])}
+      {wide(p[0])}
     </div>
   );
 }

@@ -1078,7 +1078,7 @@ next listing comes up (usually 1–4 weeks after first contact).
   when `showOffer`. No "Let's work on your next listing" heading or Book a
   shoot card.
 - Portfolio photos on every agent page: `public/agent-page/pf-01…pf-20.jpg`
-  (new style, `FullGallery`: video → 8-photo grid → pf-01 full width → 8-photo grid → the 10th photo full width (`AGENT_PAGE_PHOTOS` order), the last two unused; the original shows 6),
+  (new style, `FullGallery`: video → 8-photo grid → the flyers mockup full width (`public/agent-page/flyers-mockup.jpg`, made by `exports/flyer-mockup/mockup.py`, Lukas 2026-11-30) → 8-photo grid → pf-01 full width (`AGENT_PAGE_PHOTOS` order; the 10th photo and the last two unused); the main site's gallery matches; the original shows 6),
   Lukas's 2026-11-12 set in the main website's order. Card carousels preload
   every photo after the first loads, so the arrows flip instantly.
 - Portland shooter samples (2026-11-20): every Portland-market page
