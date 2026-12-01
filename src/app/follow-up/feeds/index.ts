@@ -13,12 +13,29 @@ import { getOpenedNoReplyGroup } from "./opened";
 import { getOpenedBouncedGroup } from "./bounced";
 import { getSavedContactGroup } from "./savedContact";
 import { getDroneBookingGroup } from "./droneBooking";
+import { getFlyersBookingGroup } from "./flyersBooking";
 import { getPhotoOfferRepliesGroup } from "./photoOfferReplies";
 import { getNearShootGroup } from "./nearShoot";
 import { COLD_FEED_BLURBS, COLD_FEED_TITLES, getColdFollowUpGroups } from "./coldFollowUps";
 import { COLD_FEED_KEYS, type ColdFeedKey } from "@/lib/coldFollowUp/pool";
 import { feedAllows, loadFeedHistory, type FeedHistory } from "./history";
-import type { FeedGroup, FeedItem, FollowUpFeed } from "./types";
+import type { FeedGroup, FeedItem, FollowUpFeed, FollowUpFeedKey } from "./types";
+
+/**
+ * Archived tabs (Lukas, 2026-11-30): left in buildFeeds and their modules, but
+ * not shown, and the offer data only they use isn't fetched. Take a key out of
+ * this set to bring its tab back.
+ */
+export const ARCHIVED_FEEDS: ReadonlySet<FollowUpFeedKey> = new Set<FollowUpFeedKey>([
+  "new_listings",
+  "relaunch",
+  "twilight_gift",
+  "staging",
+  "drone",
+  "check_ins",
+]);
+const live = (key: FollowUpFeedKey) => !ARCHIVED_FEEDS.has(key);
+const noGroup = (): FeedGroup => ({ title: "", items: [], heldBack: 0 });
 
 export type { FeedGroup, FeedItem, FollowUpFeed, FollowUpFeedKey } from "./types";
 
@@ -35,6 +52,7 @@ export interface OfferFeeds {
   photoOfferReplies: FeedGroup;
   nearShoot: FeedGroup;
   droneBooking: FeedGroup;
+  flyersBooking: FeedGroup;
   graphics: FeedGroup[];
   drone: FeedGroup[];
   /** One group list per cold feed key (per pitch); buildFeeds appends each as its own "Cold" tab. */
@@ -49,10 +67,10 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
   // established before any of these parallel branches touch the clock, or
   // whichever gets there first (not necessarily this one) fails the build.
   await connection();
-  const [touchUps, backOnMarket, staging, unopened, openedNoReply, openedBounced, savedContact, photoOfferReplies, nearShoot, droneBooking, graphics, drone, cold, stats, history] = await Promise.all([
-    getPhotoTouchUpGroups(),
-    getBackOnMarketGroup(),
-    getStagingGroup(),
+  const [touchUps, backOnMarket, staging, unopened, openedNoReply, openedBounced, savedContact, photoOfferReplies, nearShoot, droneBooking, flyersBooking, graphics, drone, cold, stats, history] = await Promise.all([
+    live("relaunch") ? getPhotoTouchUpGroups() : [],
+    live("relaunch") ? getBackOnMarketGroup() : noGroup(),
+    live("staging") ? getStagingGroup() : noGroup(),
     getUnopenedLinkGroup(),
     getOpenedNoReplyGroup(),
     getOpenedBouncedGroup(),
@@ -60,15 +78,16 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
     getPhotoOfferRepliesGroup(),
     getNearShootGroup(),
     getDroneBookingGroup(),
+    getFlyersBookingGroup(),
     getGraphicsGroups(),
-    getDroneOffers(),
+    live("drone") ? getDroneOffers() : [],
     getColdFollowUpGroups(),
     getFeedStats(),
     loadFeedHistory(),
   ]);
   // A twilight gift is for an agent with nothing better on offer: not someone already in Relaunch.
   const relaunching = new Set([...touchUps, backOnMarket].flatMap((g) => g.items.map((e) => e.agent.id)));
-  const twilight = await getTwilightGiftGroup(relaunching);
+  const twilight = live("twilight_gift") ? await getTwilightGiftGroup(relaunching) : noGroup();
   return {
     touchUps,
     backOnMarket,
@@ -81,6 +100,7 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
     photoOfferReplies,
     nearShoot,
     droneBooking,
+    flyersBooking,
     graphics,
     drone: drone.map((g) => ({
       title: g.title,
@@ -110,7 +130,15 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
  */
 export function buildFeeds(board: Pick<FollowUpBoard, "today" | "later">, offers: OfferFeeds): FollowUpFeed[] {
   const due = [...board.today, ...board.later];
-  const shown = new Set(due.flatMap((e) => (e.listing ? [e.listing.id] : [])));
+  // Listings a shown board tab already carries; an archived tab's don't count.
+  const boardFeed = (r: FollowUpReason): FollowUpFeedKey | null =>
+    r === "weak_photos" || r === "just_listed" ? "new_listings" : r === "price_cut" ? "relaunch" : r === "quiet" ? "check_ins" : null;
+  const shown = new Set(
+    due.flatMap((e) => {
+      const key = boardFeed(e.reason);
+      return e.listing && (!key || live(key)) ? [e.listing.id] : [];
+    })
+  );
   const group = (title: string, match: (e: FollowUpItem) => boolean): FeedGroup => ({
     title,
     heldBack: 0,
@@ -211,6 +239,13 @@ export function buildFeeds(board: Pick<FollowUpBoard, "today" | "later">, offers
       groups: [offers.droneBooking],
     },
     {
+      key: "flyers_booking",
+      title: "Free flyers with booking",
+      blurb:
+        "Warm and interested agents you’ve texted before and haven’t been in touch with for 3+ weeks. 100 free custom flyers with any shoot booked until February. Agents at the big brokerages (RE/MAX, Keller Williams, Compass, …) are left out: their office already prints for them. Biggest agents first.",
+      groups: [offers.flyersBooking],
+    },
+    {
       key: "twilight_gift",
       title: "Twilight gift",
       blurb:
@@ -261,6 +296,7 @@ export function buildFeeds(board: Pick<FollowUpBoard, "today" | "later">, offers
     ),
   ];
   return feeds
+    .filter((f) => live(f.key))
     .map((f) => {
       const s = offers.stats.get(f.key);
       return {

@@ -903,9 +903,21 @@ Free drone with booking
 3+ weeks, not offered yet, most deals/yr then highest avg price first; text
 from the "Free drone with booking" SMS template, whose second message rides
 along as the card's `secondText`: copied on the web Text tap, a second Messages
-sheet on iOS), Congrats, Twilight gift, Virtual
+sheet on iOS), Free flyers with booking (`feeds/flyersBooking.ts`, key
+`flyers_booking`: the same rules and order as Free drone with booking, text
+from the "Free flyers with booking" SMS template — 100 free custom flyers with
+any shoot booked until February — and agents at a big brokerage left out:
+RE/MAX, Keller Williams, Coldwell Banker, Berkshire Hathaway, Windermere,
+Century 21, Better Homes and Gardens, ERA, Compass, Redfin, Sotheby's, John L.
+Scott (`src/lib/bigBrokerages.ts`; brokerage is the agent row's typed
+`brokerage`, else their latest listing's `broker_name`; unknown stays in)),
+Congrats, Twilight gift, Virtual
 staging, Graphics, Drone shots (`src/app/follow-up/droneOffers.ts`: free drone
-shots near upcoming jobs), and Check-ins. Every tab follows three rules, applied once in `buildFeeds` from
+shots near upcoming jobs), and Check-ins. **Archived tabs:** `ARCHIVED_FEEDS`
+in `feeds/index.ts` hides a tab (web and iPhone) and skips fetching the offer
+data only it uses, but keeps its code; since 2026-11-30 that's New listings,
+Relaunch, Twilight gift, Virtual staging, Drone shots and Check-ins. Take a key
+out of the set to bring a tab back. Every tab follows three rules, applied once in `buildFeeds` from
 `feeds/history.ts`: (1) **Pass**: the X on a card (web and iPhone, `POST
 follow-up/pass` with `agentId`, `feed`, optional `listingId`) writes
 `follow_up_passes` and takes the card off that feed only. With a listing it
