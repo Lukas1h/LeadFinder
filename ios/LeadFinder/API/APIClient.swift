@@ -110,6 +110,16 @@ actor APIClient {
         try await read("api/app/v1/messages/\(id)")
     }
 
+    /// Who a number belongs to and which market they're in, for the composer's
+    /// "not this phone's market" check (GET /agents/by-phone). Formatting is
+    /// the server's problem: it matches on the last ten digits.
+    func marketForPhone(_ phone: String) async throws -> PhoneMarketResponse {
+        try await read(
+            "api/app/v1/agents/by-phone",
+            query: [URLQueryItem(name: "phone", value: phone)]
+        )
+    }
+
     // MARK: - Writes
 
     // MARK: - Contacting a lead

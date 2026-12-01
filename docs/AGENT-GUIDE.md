@@ -104,7 +104,7 @@ before calling it. The main ones:
 | Area | Routes |
 |---|---|
 | Leads & listings | `GET leads`, `GET listings/[id]`, `listings/status`, `listings/[id]/texts`, `listings/[id]/message-options`, `listings/[id]/ai-draft` |
-| Agents | `GET agents`, `GET agents/[id]`, `agents/[id]/interactions`, `agents/[id]/texts`, `agents/[id]/snooze`, `caller-id` |
+| Agents | `GET agents`, `GET agents/[id]`, `agents/[id]/interactions`, `agents/[id]/texts`, `agents/[id]/snooze`, `agents/by-phone?phone=` (the agent and market for a number, `lib/agentMarket.ts`; unknown number → market by area code, else null), `caller-id` |
 | Messages | `GET messages`, `messages/search?q=` (history by name or phone digits, all time), `messages/[id]`, `messages/[id]/reply`, `messages/[id]/samples`, `messages/[id]/quick-actions/[presetId]`, `presets`, `presets/[id]/variants` |
 | Bookings | `GET bookings` (buckets), `bookings/[id]`, `bookings/[id]/shot`, `bookings/[id]/complete`, `bookings/[id]/reopen`, `bookings/[id]/invoice`, `bookings/[id]/invoice-sent`, `bookings/[id]/airspace`, `bookings/gallery-visits` |
 | Schedule | `GET schedule`, `reminders`, `reminders/[id]`, `reminders/[id]/done`, `schedule/follow-ups/[listingId]/dismiss` and `/restore` |
@@ -419,6 +419,15 @@ to Killed (its history stays). The iPhone app reads the tabs from the
 leads API's `markets` (key, label, count, `newAgents`; per-market caches
 are made on demand), so new markets show without an app update. Each tab
 shows a small "+N" when brand-new agents came in today (`newAgentCounts`).
+**Texting line (per iPhone, since 2026-12-01).** Lukas texts from two
+phones: an iPhone 12 for Sacramento and an iPhone 16e (dual eSIM, 541 + 971)
+for every other market. Each phone's Home → phone button sets its number(s)
+and markets (`ios/LeadFinder/Store/TextingLine.swift`, UserDefaults on the
+device, never synced). With markets picked, Leads only shows those tabs, and
+every text (`MessageComposer.present`, which all sends go through) first
+asks `agents/by-phone`; an agent in another market gets a "Not this phone's
+market" alert with Cancel / Text anyway (asked once per number per launch;
+a lookup that fails or takes over 3 s doesn't block the text).
 Shooter-market jobs pay Lukas less, so their outreach is on top of the home
 markets, never instead of them.
 

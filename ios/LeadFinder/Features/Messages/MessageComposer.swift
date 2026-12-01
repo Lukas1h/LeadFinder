@@ -1,5 +1,9 @@
 import Foundation
 
+#if os(iOS)
+import UIKit
+#endif
+
 /// The shared shape of "put this text in front of the user so they can send it".
 ///
 /// Both platforms fill in the recipient and the message and then hand over to
@@ -9,6 +13,11 @@ import Foundation
 ///
 /// iOS uses `MFMessageComposeViewController` (see `MessageComposer+iOS.swift`);
 /// the Mac uses the Messages share sheet (see `MessageComposer+macOS.swift`).
+///
+/// On a phone that texts only some markets (`TextingLine`), the iOS path asks
+/// the server who the number is first and warns when they're in another
+/// market. That check lives here rather than at each call site because this is
+/// the one door every text goes through.
 @MainActor
 enum MessageComposer {
     enum Outcome {
@@ -40,7 +49,7 @@ enum MessageComposer {
         onFinish: @escaping (Outcome) -> Void
     ) {
         #if os(iOS)
-        MessageComposerIOS.present(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+        checkMarket(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
         #else
         MessageComposerMac.present(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
         #endif
@@ -68,4 +77,155 @@ enum MessageComposer {
         return MessageComposerMac.isAvailable
         #endif
     }
+
+    #if os(iOS)
+    // MARK: - This phone's markets
+
+    /// Numbers this phone has already been told are in another market, by their
+    /// last ten digits. "Text anyway" puts one here, so a preset's second text
+    /// to the same agent doesn't ask again.
+    private static var confirmedRecipients: Set<String> = []
+
+    /// How long to wait for the server before treating the market as unknown.
+    /// The composer has to open promptly; a check that doesn't answer is a
+    /// check this phone can live without.
+    private static let marketLookupSeconds = 3
+
+    /// Opens the composer — or, on a restricted phone, first asks the server
+    /// which market the first recipient is in and warns when it isn't one of
+    /// this phone's. Unknown, unrestricted, already-confirmed and
+    /// no-top-view-controller all just open it, as before.
+    private static func checkMarket(
+        recipients: [String],
+        body: String,
+        attachments: [Attachment],
+        onFinish: @escaping (Outcome) -> Void
+    ) {
+        guard TextingLine.isRestricted, let recipient = recipients.first else {
+            open(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+            return
+        }
+        let key = digits(recipient)
+        guard !confirmedRecipients.contains(key) else {
+            open(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+            return
+        }
+
+        // The check is async; `onFinish` can't cross actors, so it rides along
+        // in a box. Everything below stays on the main actor.
+        let callback = Callback(onFinish)
+        Task { @MainActor in
+            let found = await market(for: recipient)
+            // No answer, no market, or one of this phone's own: nothing to say.
+            guard let market = found?.market, !TextingLine.allows(market) else {
+                open(recipients: recipients, body: body, attachments: attachments, onFinish: callback.body)
+                return
+            }
+            guard let top = topViewController() else {
+                open(recipients: recipients, body: body, attachments: attachments, onFinish: callback.body)
+                return
+            }
+
+            let name = found?.name?.nilIfBlank
+            let theirMarket = found?.marketLabel ?? label(market)
+            let allowed = TextingLine.markets.sorted().map(label).joined(separator: ", ")
+            let numbers = TextingLine.numbers
+            let alert = UIAlertController(
+                title: "Not this phone's market",
+                message: "\(name ?? "This agent") is in \(theirMarket). This phone texts \(allowed)"
+                    + (numbers.isEmpty ? "" : " from \(numbers)") + ".",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+                afterAlertDismissed { callback.body(.cancelled) }
+            })
+            alert.addAction(UIAlertAction(title: "Text anyway", style: .destructive) { _ in
+                confirmedRecipients.insert(key)
+                afterAlertDismissed {
+                    open(recipients: recipients, body: body, attachments: attachments, onFinish: callback.body)
+                }
+            })
+            top.present(alert, animated: true)
+        }
+    }
+
+    /// The market the server has for `phone`, raced against a short timeout.
+    /// Nil means unknown (no answer, a failed request, or no agent and no
+    /// market's area code), which lets the text through.
+    private static func market(for phone: String) async -> PhoneMarketResponse? {
+        await withTaskGroup(of: PhoneMarketResponse?.self) { group in
+            group.addTask {
+                try? await APIClient.shared.marketForPhone(phone)
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(marketLookupSeconds))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// The composer itself. `MessageComposerIOS` resolves the view controller
+    /// to present from when it runs.
+    private static func open(
+        recipients: [String],
+        body: String,
+        attachments: [Attachment],
+        onFinish: @escaping (Outcome) -> Void
+    ) {
+        MessageComposerIOS.present(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+    }
+
+    /// Runs `work` once the alert has animated away. Presenting from an alert
+    /// action starts while the alert is still on screen, and UIKit drops a
+    /// presentation that begins mid-dismissal — the same trap
+    /// `MessageComposerIOS` documents for a preset's second message.
+    private static func afterAlertDismissed(_ work: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            MainActor.assumeIsolated { work() }
+        }
+    }
+
+    /// "Sacramento", "Coast": the market's name as the warning says it. The
+    /// phone only knows the keys (TextingLine); these are the same labels the
+    /// Leads tabs use ("Coast" for central_coast).
+    private static func label(_ key: String) -> String {
+        switch key {
+        case "sacramento": return "Sacramento"
+        case "local": return "Local"
+        case "regional": return "Regional"
+        case "portland": return "Portland"
+        case "central_coast": return "Coast"
+        default: return key
+        }
+    }
+
+    /// A number as a key: digits only, a leading country code dropped, so the
+    /// same agent typed two ways is one entry.
+    private static func digits(_ phone: String) -> String {
+        let all = phone.filter(\.isNumber)
+        return all.count == 11 && all.hasPrefix("1") ? String(all.dropFirst()) : all
+    }
+
+    /// The controller to put the warning on: what's on screen, presented from.
+    /// Same as `MessageComposerIOS`'s, which presents the composer this way
+    /// (a sheet wrapper came up blank).
+    private static func topViewController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        var top = scene?.keyWindow?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+
+    /// `onFinish` in a Sendable box for the `Task` above. Every hop is on the
+    /// main actor, so the closure never actually crosses one.
+    private struct Callback: @unchecked Sendable {
+        let body: (Outcome) -> Void
+        init(_ body: @escaping (Outcome) -> Void) { self.body = body }
+    }
+    #endif
 }

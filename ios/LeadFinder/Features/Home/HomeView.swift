@@ -27,6 +27,8 @@ struct HomeView: View {
     @State private var path = NavigationPath()
     /// Which market the funnel's Cold / Follow up rows show: "all" or a market key.
     @State private var funnelMarket = "all"
+    @State private var showTextingLine = false
+    @AppStorage(TextingLine.marketsKey) private var textingMarkets = ""
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -47,6 +49,17 @@ struct HomeView: View {
             .navigationDestination(for: FinancesRoute.self) { route in FinancesView(tab: route.tab) }
             .navigationDestination(for: PortfolioLinksRoute.self) { _ in PortfolioLinksView() }
             .navigationDestination(for: FlambientRoute.self) { _ in FlambientView() }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showTextingLine = true } label: {
+                        Image(systemName: "iphone.gen3")
+                    }
+                    .accessibilityLabel(textingMarkets.isEmpty
+                        ? "Texting line"
+                        : "Texting line: \(TextingLine.parse(textingMarkets).sorted().joined(separator: ", "))")
+                }
+            }
+            .sheet(isPresented: $showTextingLine) { TextingLineSettingsView() }
             .sheet(item: $openBooking) { booking in
                 BookingDetailView(booking: booking)
                     .presentationDetents([.large])

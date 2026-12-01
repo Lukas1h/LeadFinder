@@ -649,6 +649,20 @@ struct AgentsResponse: Codable, Sendable {
 
     var agents: [Row]
 }
+
+// MARK: - GET /agents/by-phone
+//
+// Who a number belongs to and which market they're in, asked before the
+// composer opens (TextingLine.swift). Everything is optional: a number with no
+// agent row and no market area code answers nulls, which reads as "unknown".
+
+struct PhoneMarketResponse: Codable, Sendable {
+    var agentId: String?
+    var name: String?
+    var market: String?
+    var marketLabel: String?
+}
+
 // MARK: - GET /listings/:id
 
 struct ListingDetailResponse: Codable, Sendable {

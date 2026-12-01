@@ -16,6 +16,10 @@ struct LeadsView: View {
     @State private var openLead: LeadsResponse.Group?
     @State private var contactKey: String?
 
+    /// The markets this phone texts (TextingLine.swift), read raw so changing
+    /// them in Settings re-renders the tabs here. Empty = every market.
+    @AppStorage(TextingLine.marketsKey) private var textingMarkets = ""
+
     var body: some View {
         NavigationStack {
             Group {
@@ -38,7 +42,8 @@ struct LeadsView: View {
             .navigationTitle("Leads")
             // Inline, not large: the large title collapsing over the pinned
             // market picker made the top of the list jump (Lukas, 2026-11-19).
-            .navigationBarTitleDisplayMode(.inline)
+            // `titleDisplay` is the platform's version (a Mac has no such mode).
+            .titleDisplay(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink {
@@ -252,6 +257,8 @@ struct LeadsView: View {
         .sensoryFeedback(.selection, trigger: appState.leadsMarket)
         .onAppear(perform: dropPausedMarket)
         .onChange(of: appState.leadMarkets.map(\.key)) { dropPausedMarket() }
+        // Picking this phone's markets in Settings can drop the tab that's open.
+        .onChange(of: textingMarkets) { dropPausedMarket() }
     }
 
     private var marketBinding: Binding<String> {
@@ -267,12 +274,16 @@ struct LeadsView: View {
         Task { await appState.leads.load() }
     }
 
-    /// A paused market drops out of the server's list: fall back to Local.
+    /// A market that isn't a tab any more — paused server-side, or one this
+    /// phone doesn't text (TextingLine) — falls back to the first tab it has.
+    /// Before the server's list has landed there's nothing to judge against.
     private func dropPausedMarket() {
-        guard !appState.leadMarkets.isEmpty,
-              !appState.leadMarkets.contains(where: { $0.key == appState.leadsMarket })
+        guard !appState.leadMarkets.isEmpty else { return }
+        let list = marketList
+        guard let first = list.first?.key,
+              !list.contains(where: { $0.key == appState.leadsMarket })
         else { return }
-        selectMarket("local")
+        selectMarket(first)
     }
 
     private func marketChip(_ market: LeadsResponse.Market) -> some View {
@@ -301,15 +312,25 @@ struct LeadsView: View {
     /// The server's markets (labels and counts are the same on every
     /// market's response, so use whichever is loaded), else the known four
     /// until the first board lands.
+    ///
+    /// On a phone with its markets picked (TextingLine), only those are tabs —
+    /// the Sacramento phone has no business on the Portland board. A pick that
+    /// matches nothing the server sent (a new market, a stale key) is ignored
+    /// rather than leaving the screen with no tabs at all.
     private var marketList: [LeadsResponse.Market] {
-        appState.leadMarkets.isEmpty
+        let all = appState.leadMarkets.isEmpty
             ? [
                 .init(key: "local", label: "Local", count: 0),
                 .init(key: "regional", label: "Regional", count: 0),
                 .init(key: "portland", label: "Portland", count: 0),
                 .init(key: "central_coast", label: "Coast", count: 0),
+                .init(key: "sacramento", label: "Sacramento", count: 0),
             ]
             : appState.leadMarkets
+        let picked = TextingLine.parse(textingMarkets)
+        guard !picked.isEmpty else { return all }
+        let own = all.filter { picked.contains($0.key) }
+        return own.isEmpty ? all : own
     }
 
     private func header(_ counts: LeadsResponse.Counts) -> some View {
@@ -410,17 +431,27 @@ extension Notification.Name {
 
 /// Pins content below the navigation bar. On iOS 26+ a `safeAreaBar`, which
 /// joins the nav bar's Liquid Glass scroll-edge effect; earlier, a safe-area
-/// inset on the system bar material.
+/// inset on the system bar material. The Mac has no safe-area bar, so it takes
+/// the inset at every version.
 private struct TopBar<Bar: View>: ViewModifier {
     @ViewBuilder var bar: () -> Bar
 
     func body(content: Content) -> some View {
+        #if os(iOS)
         if #available(iOS 26.0, *) {
             content.safeAreaBar(edge: .top, spacing: 0) { bar() }
         } else {
-            content.safeAreaInset(edge: .top, spacing: 0) {
-                bar().frame(maxWidth: .infinity).background(.bar)
-            }
+            inset(content)
+        }
+        #else
+        inset(content)
+        #endif
+    }
+
+    @ViewBuilder
+    private func inset(_ content: Content) -> some View {
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            bar().frame(maxWidth: .infinity).background(.bar)
         }
     }
 }

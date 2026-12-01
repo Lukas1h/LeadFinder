@@ -132,9 +132,11 @@ struct MessagesView: View {
             TextField("Search name or number", text: $searchText)
                 .font(.subheadline)
                 .foregroundStyle(Theme.primaryText)
-                .textInputAutocapitalization(.never)
+                .autocapitalization(.never)
                 .autocorrectionDisabled()
+                #if os(iOS)
                 .submitLabel(.search)
+                #endif
             if searching {
                 ProgressView().controlSize(.small)
             }

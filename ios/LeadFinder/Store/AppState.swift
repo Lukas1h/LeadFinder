@@ -164,7 +164,9 @@ final class AppState {
         // The server's list once any board has loaded one; before that, the two
         // markets every server has had.
         let keys = leadMarkets.isEmpty ? ["local", "regional"] : leadMarkets.map(\.key)
-        for key in keys where key != leadsMarket {
+        // Only this phone's markets (TextingLine): a Sacramento phone has no
+        // use for, and no tab showing, the others' boards.
+        for key in keys where key != leadsMarket && TextingLine.allows(key) {
             await leadsResource(for: key).load()
         }
     }
