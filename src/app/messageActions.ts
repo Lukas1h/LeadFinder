@@ -181,6 +181,7 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
       label: messagePresetVariants.label,
       body: messagePresetVariants.body,
       market: messagePresetVariants.market,
+      skipSecondMessage: messagePresetVariants.skipSecondMessage,
     })
     .from(messagePresetVariants)
     .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
@@ -291,7 +292,7 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
       ),
       recommended: picked.presetId === recommendedPresetId || (blankForTexted && picked.protected),
       blank: picked.protected,
-      secondMessage: picked.secondMessage,
+      secondMessage: picked.skipSecondMessage ? null : picked.secondMessage,
     };
   });
 

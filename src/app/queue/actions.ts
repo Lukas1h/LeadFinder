@@ -73,6 +73,7 @@ export async function getQueue(agentId?: string): Promise<QueueItem[]> {
       presetName: messagePresets.name,
       presetAi: messagePresets.aiGenerated,
       secondMessage: messagePresets.secondMessage,
+      skipSecondMessage: messagePresetVariants.skipSecondMessage,
       listing: listings,
       agentName: agents.name,
       agentPhone: agents.phone,
@@ -84,6 +85,7 @@ export async function getQueue(agentId?: string): Promise<QueueItem[]> {
     .innerJoin(agents, eq(queuedMessages.agentId, agents.id))
     .leftJoin(listings, eq(queuedMessages.listingId, listings.id))
     .leftJoin(messagePresets, eq(queuedMessages.presetId, messagePresets.id))
+    .leftJoin(messagePresetVariants, eq(queuedMessages.variantId, messagePresetVariants.id))
     .where(agentId ? eq(queuedMessages.agentId, agentId) : undefined);
 
   const recentCutoff = Date.now() - 2 * 24 * 60 * 60 * 1000;
@@ -125,7 +127,7 @@ export async function getQueue(agentId?: string): Promise<QueueItem[]> {
         sentAt: q.sentAt,
         createdAt: q.createdAt,
         presetName: r.presetName,
-        secondMessage: r.secondMessage,
+        secondMessage: r.skipSecondMessage ? null : r.secondMessage,
         aiDraft: r.presetAi === true || q.draftStatus != null,
         listing: r.listing ? withDriveLines(r.listing, mk) : null,
         agentId: q.agentId,

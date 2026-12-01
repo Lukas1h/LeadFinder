@@ -41,6 +41,7 @@ export function VariantForm({
   const [subject, setSubject] = useState(variant?.subject ?? "");
   const [body, setBody] = useState(variant?.body ?? "");
   const [market, setMarket] = useState<string>(variant?.market ?? "");
+  const [skipSecondMessage, setSkipSecondMessage] = useState(variant?.skipSecondMessage ?? false);
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = !!variant;
@@ -52,8 +53,8 @@ export function VariantForm({
     setIsSubmitting(true);
 
     const result = isEditing
-      ? await updateVariant(variant.id, { label, body, subject: isEmail ? subject : undefined, market: market || null })
-      : await createVariant(presetId, { label, body, subject: isEmail ? subject : undefined, market: market || null });
+      ? await updateVariant(variant.id, { label, body, subject: isEmail ? subject : undefined, market: market || null, skipSecondMessage })
+      : await createVariant(presetId, { label, body, subject: isEmail ? subject : undefined, market: market || null, skipSecondMessage });
 
     setIsSubmitting(false);
 
@@ -121,6 +122,23 @@ export function VariantForm({
                   A listing in a market with its own variants gets only those; everywhere else gets the regular ones.
                 </p>
               </div>
+            )}
+
+            {!isEmail && (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-4 mt-0.5 accent-primary"
+                  checked={skipSecondMessage}
+                  onChange={(e) => setSkipSecondMessage(e.target.checked)}
+                />
+                <span>
+                  No second text
+                  <span className="block text-xs text-muted-foreground">
+                    Don&rsquo;t follow this variant with the template&rsquo;s second text (when this message already asks it).
+                  </span>
+                </span>
+              </label>
             )}
 
             {isEmail && (

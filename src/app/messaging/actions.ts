@@ -130,7 +130,7 @@ export async function deletePreset(id: string) {
 
 export async function createVariant(
   presetId: string,
-  input: { label: string; body: string; subject?: string; market?: string | null }
+  input: { label: string; body: string; subject?: string; market?: string | null; skipSecondMessage?: boolean }
 ) {
   const label = input.label.trim();
   const body = input.body.trim();
@@ -144,14 +144,21 @@ export async function createVariant(
     .where(eq(messagePresets.id, presetId));
   if (preset?.channel === "email" && !subject) return { error: "Subject is required for email" };
 
-  await db.insert(messagePresetVariants).values({ presetId, label, body, subject, market: (await getMarkets()).parse(input.market) });
+  await db.insert(messagePresetVariants).values({
+    presetId,
+    label,
+    body,
+    subject,
+    market: (await getMarkets()).parse(input.market),
+    skipSecondMessage: input.skipSecondMessage ?? false,
+  });
   revalidatePath("/messaging");
   return { error: null };
 }
 
 export async function updateVariant(
   id: string,
-  input: { label: string; body: string; subject?: string; market?: string | null }
+  input: { label: string; body: string; subject?: string; market?: string | null; skipSecondMessage?: boolean }
 ) {
   const label = input.label.trim();
   const body = input.body.trim();
@@ -177,7 +184,14 @@ export async function updateVariant(
 
   await db
     .update(messagePresetVariants)
-    .set({ label, body, subject, ...(market !== undefined ? { market } : {}) })
+    .set({
+      label,
+      body,
+      subject,
+      ...(market !== undefined ? { market } : {}),
+      // Left out (the phone's editor) keeps it as it is.
+      ...(input.skipSecondMessage !== undefined ? { skipSecondMessage: input.skipSecondMessage } : {}),
+    })
     .where(eq(messagePresetVariants.id, id));
   revalidatePath("/messaging");
   return { error: null };

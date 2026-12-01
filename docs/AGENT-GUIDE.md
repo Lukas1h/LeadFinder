@@ -667,7 +667,10 @@ Lisas), and one person can have a phone-only and an email-only record.
   Coast D. The others are disabled but kept for their stats. Across markets the
   "Hey {{firstName}}! I'm Lukas," opener (C/D) got more replies than "Hey
   {{firstName}}, I'm Lukas!" (A/B): about 28% vs 23% pooled. "you probably
-  have" vs "I'm sure you have" made no difference. Out-of-state market pricing sheets print that market's number
+  have" vs "I'm sure you have" made no difference. Same day: "Portland E" added to test
+  against Portland A, a single text that asks for samples itself. A variant's
+  `skip_second_message` leaves off the template's `second_message` for that
+  variant (send dialog, iPhone app and queue); "No second text" on the variant form. Out-of-state market pricing sheets print that market's number
   (`resolveLukasPhone`; Oregon sheets keep 541). Placeholders include `{{firstName}}`,
   `{{area}}`, `{{city}}`, `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
   `{{bundlePrice}}` (the send's market's prices), `{{recentWork}}`, `{{portfolioLink}}` (`src/lib/messageTemplate.ts`;

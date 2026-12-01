@@ -1253,6 +1253,10 @@ export const messagePresetVariants = pgTable("message_preset_variants", {
   // other listing rotates through the regular ones. Lets Portland say "I do
   // real estate photography in the Portland area" while stats stay per template.
   market: text("market"),
+  // Texts only: leave off the template's secondMessage ("Would it be okay if
+  // I sent over a few samples…") for this variant, because its own body
+  // already asks. Lets one variant test a single-text opener (2026-12-01).
+  skipSecondMessage: boolean("skip_second_message").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   // Email only, and the one case where an email isn't plain text: see
   // VariantInlinePhotos and lib/emailPhotos.ts. Null for every other variant.
