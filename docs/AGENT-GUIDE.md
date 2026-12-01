@@ -230,9 +230,19 @@ counties; Clatsop County and Florence stay regional), and `sacramento`
 (Testing since 2026-11-26: the first out-of-state test, 30 miles around
 Sacramento CA, $299 photos / $399 video, shooters Kali and Rob (contracts signed
 2026-11-29), outreach from 2026-11-30, goal ~50 cold
-texts a week at a 10% reply rate; its Zillow alerts are option "upper end":
-Sacramento County $700k+ and Placer County $550k+, because Compass misses
-about half of California listings and each miss costs a Zillapi credit). Salem and the rest of
+texts a week at a 10% reply rate; its Zillow alerts started as "upper end"
+(Sacramento County $700k+, Placer County $550k+, because Compass misses
+about half of California listings and each miss costs a Zillapi credit) and
+were widened to **$400k+ in both counties** on 2026-12-01, when the upper end
+alone ran the tab dry in a day: five more Sacramento County bands (400–475k,
+475–550k, 550–600k, 600–650k, 650–700k) and Placer 400–550k. Its Zillapi
+source's coming-soon-only pull finds **nothing** in California (0 coming-soon
+listings in the first week), so after the start-up window it costs nothing
+and adds nothing; a one-off backfill on 2026-12-01 (last 14 days, $400–700k,
+four calls of 50, since `/v1/listings` returns at most 50 a call) added 128
+listings for 238 credits. A cold agent there whose number isn't a cell can be
+skip-traced: their DRE address of record (`CurrList.zip`, any licence type)
+→ Tracerfy → Twilio, as for new licensees (6 of 11 got a verified cell)). Salem and the rest of
 Marion County are regional. Status: `testing` / `active` = a Leads tab, a
 texting quota and a funnel row; `paused` / `killed` = listings still land
 there (they don't fall into regional) but no tab or quota, and their
