@@ -152,9 +152,9 @@ export async function AgentPageView({
             <h2 className={`${serif} text-center text-[clamp(30px,4vw,40px)] font-bold tracking-[-0.02em]`}>Pricing</h2>
             <PhotoPackage prices={prices} />
             <div className="mt-6 border-t border-[#181A1C]/15">
+              <FlyerRow price={formatPrice(prices.flyers)} />
               <PriceRow name="Walkthrough Video" price={formatPrice(prices.video)} />
               <PriceRow name="Photo + Video + Drone" price={formatPrice(prices.bundle)} />
-              <FlyerRow price={formatPrice(prices.flyers)} />
             </div>
           </div>
         </section>
