@@ -10,6 +10,8 @@ export interface PortfolioPrices {
   twilight: number;
   video: number;
   bundle: number;
+  /** Custom flyers (print media), shown as "starting at". */
+  flyers: number;
   /** Pricing sheet only (lib/pricingSheet.ts): the social media edit add-on and "The Full Package". */
   socialEdit: number;
   fullPackage: number;
@@ -23,6 +25,7 @@ export const DEFAULT_PORTFOLIO_PRICES: PortfolioPrices = {
   twilight: 50,
   video: 400,
   bundle: 650,
+  flyers: 100,
   socialEdit: 100,
   fullPackage: 700,
 };
@@ -36,6 +39,7 @@ export const PORTFOLIO_PRICE_ITEMS: { key: keyof PortfolioPrices; label: string;
   { key: "twilight", label: "Twilight", addOn: true },
   { key: "video", label: "Video" },
   { key: "bundle", label: "Photo+Video+Drone" },
+  { key: "flyers", label: "Custom flyers (from)" },
 ];
 
 /** Keeps only valid, non-negative whole-dollar overrides. */

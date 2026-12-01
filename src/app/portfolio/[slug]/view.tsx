@@ -154,6 +154,7 @@ export async function AgentPageView({
             <div className="mt-6 border-t border-[#181A1C]/15">
               <PriceRow name="Walkthrough Video" price={formatPrice(prices.video)} />
               <PriceRow name="Photo + Video + Drone" price={formatPrice(prices.bundle)} />
+              <FlyerRow price={formatPrice(prices.flyers)} />
             </div>
           </div>
         </section>
@@ -422,6 +423,23 @@ function PriceRow({ name, price }: { name: string; price: string }) {
     <div className="flex items-baseline justify-between gap-6 border-b border-[#181A1C]/15 px-1 py-6">
       <p className="text-lg">{name}</p>
       <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[26px] font-bold">{price}</p>
+    </div>
+  );
+}
+
+/** How many flyers the starting price covers; null hides the "for N flyers" line. */
+const FLYER_QTY: number | null = null;
+
+/** Print media: a PriceRow with a small "starting at" / "for N flyers" around the price. */
+function FlyerRow({ price }: { price: string }) {
+  return (
+    <div className="flex items-center justify-between gap-6 border-b border-[#181A1C]/15 px-1 py-6">
+      <p className="text-lg">Custom Flyers</p>
+      <div className="text-right leading-none">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#181A1C]/55">Starting at</p>
+        <p className="mt-1 font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[26px] font-bold">{price}</p>
+        {FLYER_QTY != null && <p className="mt-1 text-xs text-[#181A1C]/60">for {FLYER_QTY} flyers</p>}
+      </div>
     </div>
   );
 }

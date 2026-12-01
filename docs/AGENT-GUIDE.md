@@ -334,7 +334,9 @@ coast").
 
 **Prices per market.** `markets.prices` (keys of `PortfolioPrices` in
 `src/lib/portfolioPrices.ts`: photo, drone, floorPlans, staging, twilight,
-video, bundle, plus the pricing-sheet-only socialEdit and fullPackage; a
+video, bundle, flyers — print media, shown as "Custom Flyers, starting at
+$100" on agent and area pages, same in every market (Lukas, 2026-11-30) —
+plus the pricing-sheet-only socialEdit and fullPackage; a
 missing key = the default $300 / $400 / …) is the one source of truth:
 - agent pages resolve link-locked `content.prices` → the market's prices →
   the area template's `content.prices` → defaults (the market of the page's
