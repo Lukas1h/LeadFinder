@@ -1307,3 +1307,8 @@ struct GalleryVisitsResponse: Codable, Sendable {
 
     var visits: [Visit]
 }
+
+/// GET /messages/search.
+struct MessageSearchResponse: Codable, Sendable {
+    var sends: [MessagesResponse.Send]
+}

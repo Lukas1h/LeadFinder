@@ -15,6 +15,11 @@ struct MessagesView: View {
     /// actions.
     @State private var quickActionsOnOpen = false
     @State private var showTemplates = false
+    /// The history search. Results come from the server once it answers;
+    /// until then the loaded sends are filtered locally.
+    @State private var searchText = ""
+    @State private var searchResults: [MessagesResponse.Send]?
+    @State private var searching = false
 
     var body: some View {
         NavigationStack {
@@ -54,6 +59,7 @@ struct MessagesView: View {
     }
 
     private func content(_ messages: MessagesResponse) -> some View {
+        GeometryReader { proxy in
         VStack(alignment: .leading, spacing: 0) {
             ErrorBanner(
                 message: appState.messages.error,
@@ -76,7 +82,7 @@ struct MessagesView: View {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         if let goal = messages.goal { GoalCard(goal: goal) }
                         if messages.stats.sms.sent > 0 { OutreachStatsCard(stats: messages.stats) }
-                        history(messages.sends)
+                        history(messages.sends, height: proxy.size.height * 0.75)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
@@ -84,6 +90,7 @@ struct MessagesView: View {
                 }
                 .refreshable { await appState.messages.load(force: true) }
             }
+        }
         }
     }
 
@@ -97,8 +104,58 @@ struct MessagesView: View {
 
     // MARK: - History
 
-    private func history(_ sends: [MessagesResponse.Send]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSearching: Bool { trimmedQuery.count >= 2 }
+
+    /// Instant matches among the loaded sends: name/recipient text, or phone
+    /// digits when the query has at least three.
+    private func localMatches(_ sends: [MessagesResponse.Send]) -> [MessagesResponse.Send] {
+        let query = trimmedQuery
+        let digits = query.filter(\.isNumber)
+        return sends.filter { send in
+            if send.recipient.localizedCaseInsensitiveContains(query) { return true }
+            if send.agentName?.localizedCaseInsensitiveContains(query) == true { return true }
+            if digits.count >= 3, let phone = send.agentPhone,
+               phone.filter(\.isNumber).contains(digits) { return true }
+            return false
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(Theme.tertiaryText)
+            TextField("Search name or number", text: $searchText)
+                .font(.subheadline)
+                .foregroundStyle(Theme.primaryText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+            if searching {
+                ProgressView().controlSize(.small)
+            }
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Theme.tertiaryText)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func history(_ sends: [MessagesResponse.Send], height: CGFloat) -> some View {
+        let shown = isSearching ? (searchResults ?? localMatches(sends)) : sends
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.caption)
@@ -106,45 +163,67 @@ struct MessagesView: View {
                 Text("Message history")
                     .font(.headline)
                     .foregroundStyle(Theme.primaryText)
-                Text("· last \(sends.count)")
+                Text(isSearching ? "· \(shown.count) found" : "· last \(sends.count)")
                     .font(.caption)
                     .foregroundStyle(Theme.tertiaryText)
                 Spacer(minLength: 0)
             }
 
-            if sends.isEmpty {
-                Text("No messages yet.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.tertiaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
-            } else {
-                ForEach(sends) { send in
-                    Button {
-                        quickActionsOnOpen = false
-                        openSend = send
-                    } label: {
-                        MessageHistoryRow(send: send)
-                    }
-                    .buttonStyle(.plain)
-                    // A long press goes straight to the template's quick
-                    // actions. Which ones it has comes with the message, so
-                    // they're offered once it has loaded; an email still asks
-                    // before anything is sent.
-                    .contextMenu {
-                        if send.channel != "email", send.result == nil || send.result == "pending" {
+            searchField
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if shown.isEmpty {
+                        Text(isSearching ? "No messages for \u{201C}\(trimmedQuery)\u{201D}." : "No messages yet.")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.tertiaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 8)
+                    } else {
+                        ForEach(shown) { send in
                             Button {
-                                quickActionsOnOpen = true
+                                quickActionsOnOpen = false
                                 openSend = send
                             } label: {
-                                Label("Quick actions…", systemImage: "bolt")
+                                MessageHistoryRow(send: send)
+                            }
+                            .buttonStyle(.plain)
+                            // A long press goes straight to the template's quick
+                            // actions. Which ones it has comes with the message, so
+                            // they're offered once it has loaded; an email still asks
+                            // before anything is sent.
+                            .contextMenu {
+                                if send.channel != "email", send.result == nil || send.result == "pending" {
+                                    Button {
+                                        quickActionsOnOpen = true
+                                        openSend = send
+                                    } label: {
+                                        Label("Quick actions…", systemImage: "bolt")
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+            .frame(height: max(height, 200))
         }
         .card(padding: 14)
+        // Server search over all history, debounced; replaces the local
+        // matches when it answers, keeps them on error.
+        .task(id: searchText) {
+            searchResults = nil
+            searching = false
+            let query = trimmedQuery
+            guard query.count >= 2 else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            searching = true
+            defer { searching = false }
+            if let results = try? await APIClient.shared.searchMessages(query), !Task.isCancelled {
+                searchResults = results
+            }
+        }
     }
 
     private var loadFailure: some View {

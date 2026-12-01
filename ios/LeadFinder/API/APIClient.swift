@@ -95,6 +95,16 @@ actor APIClient {
         try await read("api/app/v1/agents/\(id)")
     }
 
+    /// The message history filtered to people matching `query` by name or
+    /// phone digits, over all time (GET /messages/search). At most 100, newest first.
+    func searchMessages(_ query: String) async throws -> [MessagesResponse.Send] {
+        let response: MessageSearchResponse = try await read(
+            "api/app/v1/messages/search",
+            query: [URLQueryItem(name: "q", value: query)]
+        )
+        return response.sends
+    }
+
     /// One message in full: the text as it reads for this agent and listing.
     func messageDetail(_ id: String) async throws -> MessageDetailResponse {
         try await read("api/app/v1/messages/\(id)")
