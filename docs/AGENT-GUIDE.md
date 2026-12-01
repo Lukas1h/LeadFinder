@@ -983,8 +983,11 @@ next listing comes up (usually 1–4 weeks after first contact).
 
 - `portfolio_links`: one personal page per agent (`slug`, `agent_id`,
   `content` JSON with photos, video, houses and an optional before/after),
-  sent as `lukashahn.media/portfolio/<word>` (a slug from
-  `src/lib/portfolioWords.ts`, two words once they run out). The main site is
+  sent as `lukashahn.media/portfolio/<slug>`. Since 2026-12-01 a new slug is
+  three lowercase letters with exactly one vowel and no q/x/y/z ("saf",
+  "toj"; 4,335 of them, a few rude ones blocked; `uniqueSlug` in
+  `src/lib/portfolioLink.ts`). Earlier links keep their word slugs (from
+  `src/lib/portfolioWords.ts`, "cedar" / "cedar-ridge"). The main site is
   a separate Vercel project (`lukashahnart`) whose `next.config.ts` forwards
   `/portfolio/*`, `/lf/*` (this app's assetPrefix), `/api/portfolio/*`,
   `/api/portfolio-image/*` and `/agent-page/*` to `r.lukashahn.media`, where

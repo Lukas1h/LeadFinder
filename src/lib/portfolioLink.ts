@@ -2,26 +2,46 @@ import { randomInt } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { AGENT_PAGE_ORIGIN, PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
-import { PORTFOLIO_WORDS, isWordSlug } from "@/lib/portfolioWords";
+import { isWordSlug } from "@/lib/portfolioWords";
 import { portfolioLinks, type PortfolioContent } from "@/db/schema";
 
+// Three lowercase letters ("bel", "tmr"), since 2026-12-01: short enough to
+// read off a text, and less random-looking than a token. No q, x, y or z (rare
+// letters look machine-made) and exactly one vowel, so it reads like a short
+// name ("gaw", "fej") rather than a token ("snj"). 17 consonants and 5 vowels
+// in any of 3 positions: 3·5·17² = 4,335 slugs. A handful that spell something rude are never used.
+const CONSONANTS = "bcdfghjklmnprstvw";
+const VOWELS = "aeiou";
+const SHORT_SLUG = /^[a-z]{3}$/;
+const BLOCKED = new Set([
+  "ass", "cum", "fag", "fuk", "fck", "fcu", "kkk", "nig", "ngr", "tit", "wtf", "dck", "dik", "cok", "poo", "pee",
+  "pis", "pms", "std", "jew", "gay", "kms", "fml", "omg", "stf", "sht", "sut", "slt", "cnt", "kun", "vag", "dmn",
+]);
+
+/** Every allowed 3-letter slug. */
+function allShortSlugs(): string[] {
+  const letters = CONSONANTS + VOWELS;
+  const out: string[] = [];
+  for (const a of letters)
+    for (const b of letters)
+      for (const c of letters) {
+        const slug = a + b + c;
+        if ([...slug].filter((ch) => VOWELS.includes(ch)).length === 1 && !BLOCKED.has(slug)) out.push(slug);
+      }
+  return out;
+}
+
 /**
- * A fresh slug: an unused word from PORTFOLIO_WORDS ("cedar"), or two of them
- * ("cedar-ridge") once every single word is taken. Links made before
- * 2026-10-28 have random slugs (6 chars as a bare path, then 4 chars as
- * ?i=) and keep working (proxy.ts).
+ * A fresh slug: an unused three-letter one (see above). Before 2026-12-01
+ * slugs were words from PORTFOLIO_WORDS ("cedar", "cedar-ridge"); before
+ * 2026-10-28 random (6 chars as a bare path, then 4 chars as ?i=). All of
+ * them keep working (proxy.ts looks a slug up as-is).
  */
 async function uniqueSlug(): Promise<string> {
   const taken = new Set((await db.select({ slug: portfolioLinks.slug }).from(portfolioLinks)).map((r) => r.slug));
-  const free = PORTFOLIO_WORDS.filter((w) => !taken.has(w));
-  if (free.length > 0) return free[randomInt(free.length)];
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const a = PORTFOLIO_WORDS[randomInt(PORTFOLIO_WORDS.length)];
-    const b = PORTFOLIO_WORDS[randomInt(PORTFOLIO_WORDS.length)];
-    const slug = `${a}-${b}`;
-    if (a !== b && !taken.has(slug)) return slug;
-  }
-  throw new Error("Couldn't find a free slug — try again");
+  const free = allShortSlugs().filter((s) => !taken.has(s));
+  if (free.length === 0) throw new Error("Every three-letter portfolio slug is taken");
+  return free[randomInt(free.length)];
 }
 
 export async function createPortfolioLink(agentId: string | null, content: PortfolioContent): Promise<{ id: string; slug: string }> {
@@ -31,12 +51,12 @@ export async function createPortfolioLink(agentId: string | null, content: Portf
 }
 
 /**
- * lukashahn.media/portfolio/<word>: on the main site's own domain (its
+ * lukashahn.media/portfolio/<slug> for three-letter and word slugs: on the main site's own domain (its
  * project forwards /portfolio/* here, see AGENT_PAGE_ORIGIN). Older random
  * slugs are shown as they were sent: 6 chars as r.lukashahn.media/<slug>,
  * 4 chars as r.lukashahn.media/portfolio?i=<slug>.
  */
 export function portfolioUrl(slug: string): string {
-  if (isWordSlug(slug)) return `${AGENT_PAGE_ORIGIN}/portfolio/${slug}`;
+  if (SHORT_SLUG.test(slug) || isWordSlug(slug)) return `${AGENT_PAGE_ORIGIN}/portfolio/${slug}`;
   return slug.length === 6 ? `${PORTFOLIO_ORIGIN}/${slug}` : `${PORTFOLIO_ORIGIN}/portfolio?i=${slug}`;
 }
