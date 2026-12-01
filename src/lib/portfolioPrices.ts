@@ -10,7 +10,7 @@ export interface PortfolioPrices {
   twilight: number;
   video: number;
   bundle: number;
-  /** Custom flyers (print media), shown as "starting at". */
+  /** Custom flyers (print media): the 100-flyer price, shown as "starting at". */
   flyers: number;
   /** Pricing sheet only (lib/pricingSheet.ts): the social media edit add-on and "The Full Package". */
   socialEdit: number;
@@ -25,7 +25,7 @@ export const DEFAULT_PORTFOLIO_PRICES: PortfolioPrices = {
   twilight: 50,
   video: 400,
   bundle: 650,
-  flyers: 100,
+  flyers: 149,
   socialEdit: 100,
   fullPackage: 700,
 };

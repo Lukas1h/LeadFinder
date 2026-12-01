@@ -427,18 +427,27 @@ function PriceRow({ name, price }: { name: string; price: string }) {
   );
 }
 
-/** How many flyers the starting price covers; null hides the "for N flyers" line. */
-const FLYER_QTY: number | null = null;
+/** Print media tiers after the starting (100-flyer) price; Lukas, 2026-11-30. */
+const FLYER_TIERS = "250 for $229 · 500 for $299";
 
-/** Print media: a PriceRow with a small "starting at" / "for N flyers" around the price. */
+/**
+ * Print media: a PriceRow with a small "starting at" over the price, and the
+ * spec and bigger tiers in small print under the name.
+ */
 function FlyerRow({ price }: { price: string }) {
   return (
     <div className="flex items-center justify-between gap-6 border-b border-[#181A1C]/15 px-1 py-6">
-      <p className="text-lg">Custom Flyers</p>
+      <div>
+        <p className="text-lg">Custom Flyers</p>
+        <p className="mt-1 text-xs leading-snug text-[#181A1C]/60">
+          100 flyers, double-sided 8.5&times;11 glossy
+          <br />
+          {FLYER_TIERS}
+        </p>
+      </div>
       <div className="text-right leading-none">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#181A1C]/55">Starting at</p>
         <p className="mt-1 font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[26px] font-bold">{price}</p>
-        {FLYER_QTY != null && <p className="mt-1 text-xs text-[#181A1C]/60">for {FLYER_QTY} flyers</p>}
       </div>
     </div>
   );
