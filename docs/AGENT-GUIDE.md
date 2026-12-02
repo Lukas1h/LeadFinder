@@ -684,15 +684,14 @@ Lisas), and one person can have a phone-only and an email-only record.
   signature. Backup Option was cut to one variant per market on 2026-12-01 and
   restored on 2026-12-02: identical texts trip carrier spam filters, so keep
   several wordings enabled even when a test has a winner. Every market's A–D
-  are enabled at weight 0.25 each and "Portland E" at 1, so E goes out as
-  often as A–D together. Across markets the
+  are enabled at weight 0.25 each, "Portland E" and "Sacramento E" at 1, so E
+  goes out as often as A–D together. Across markets the
   "Hey {{firstName}}! I'm Lukas," opener (C/D) got more replies than "Hey
   {{firstName}}, I'm Lukas!" (A/B): about 28% vs 23% pooled. "you probably
   have" vs "I'm sure you have" made no difference. Same day: "Portland E" added to test
   against Portland A, a single text that asks for samples itself. "Sacramento
-  E" (the same text) ran alone in Sacramento for an afternoon, then was
-  disabled the same day (weight 1, so restoring it gives it half of
-  Sacramento). Rotation: each variant has a `weight` (default 1, above 0,
+  E" (the same text) ran alone in Sacramento for an afternoon, was
+  disabled the same day, and came back on 2026-12-02 alongside A–D. Rotation: each variant has a `weight` (default 1, above 0,
   "Weight" on the variant form), its share of the sends relative to the other
   enabled variants of the same template + market. The next one is whichever is
   furthest behind its share (`pickNextVariant`, `src/lib/variantRotation.ts`;
