@@ -677,9 +677,9 @@ Lisas), and one person can have a phone-only and an email-only record.
   as "Central Coast A–D" / "Central Coast A" on Backup Option, Bad Photos and
   Coming Soon; no Central Coast pricing variants or sheet, so its agents get
   the regular $300 / $400 prices. Sacramento variants (2026-11-30): Backup
-  Option "Sacramento A–D" have the same wording as the regular A–D, and
-  "Sacramento E" says "I do real estate media" (since 2026-12-02; before that
-  they said "My business does…" / "We do…"). "Response to Text Message" has a "Sacramento A" email variant:
+  Option "Sacramento A–D" have the same wording as the regular A–D
+  (since 2026-12-02; before that "My business does…" / "We do…"). "Sacramento E"
+  and "Portland E" do say "My business does real estate media". "Response to Text Message" has a "Sacramento A" email variant:
   variant C with `{{photoPrice}}` / `{{dronePrice}}` and the (916) 820-4640
   signature. Backup Option was cut to one variant per market on 2026-12-01 and
   restored on 2026-12-02: identical texts trip carrier spam filters, so keep
