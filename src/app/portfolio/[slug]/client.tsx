@@ -62,7 +62,9 @@ export function MutableVideo({ id, title, soundButton = true }: { id: string; ti
 }
 
 const arrowButton =
-  "absolute top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[22px] border-0 bg-white/90 shadow-[0_1px_4px_rgba(0,0,0,0.2)] hover:bg-white";
+  "absolute top-1/2 flex -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-white/90 shadow-[0_1px_4px_rgba(0,0,0,0.2)] hover:bg-white";
+// New-style cards shrink their carousel controls on a phone (Lukas, 2026-12-01).
+const arrowSize = (small: boolean) => (small ? "size-8 sm:size-11" : "size-11");
 
 /** A listing card; `photos` are ready-to-load URLs, empty while they stream in. */
 /**
@@ -116,9 +118,11 @@ export function LoopVideo({ src, poster, title }: { src: string; poster: string;
  * One "Recent listings" card with a photo carousel. Every photo is stacked in
  * place and only the current one shows; the rest start loading once the first
  * has, so the arrows flip instantly instead of fetching on each tap.
- * prominentStatus (new-style pages) also makes a Sold badge a bold block.
+ * newStyle (pages made since 2026-11-12): a Sold badge is a bold block, no
+ * badge for any other non-pending status, smaller carousel controls on a
+ * phone, and no address line.
  */
-export function ListingCard({ listing: l, prominentStatus = false }: { listing: PortfolioListing & { photos: string[] }; prominentStatus?: boolean }) {
+export function ListingCard({ listing: l, newStyle = false }: { listing: PortfolioListing & { photos: string[] }; newStyle?: boolean }) {
   const [idx, setIdx] = useState(0);
   const [warm, setWarm] = useState(false);
   const n = l.photos.length;
@@ -145,10 +149,14 @@ export function ListingCard({ listing: l, prominentStatus = false }: { listing: 
             />
           ) : null
         )}
-        {l.status && <StatusBadge status={l.status} prominent={prominentStatus} />}
+        {l.status && <StatusBadge status={l.status} newStyle={newStyle} />}
         {n > 1 && (
           <>
-            <span className="absolute top-3 right-3 bg-[#181A1C]/70 px-[9px] py-[5px] text-xs font-medium text-white">
+            <span
+              className={`absolute bg-[#181A1C]/70 font-medium text-white ${
+                newStyle ? "top-2 right-2 px-1.5 py-0.5 text-[10px] sm:top-3 sm:right-3 sm:px-[9px] sm:py-[5px] sm:text-xs" : "top-3 right-3 px-[9px] py-[5px] text-xs"
+              }`}
+            >
               {idx + 1} / {n}
             </span>
             <button
@@ -157,9 +165,9 @@ export function ListingCard({ listing: l, prominentStatus = false }: { listing: 
               data-track="listing_prev"
               data-track-detail={l.address}
               aria-label="Previous photo"
-              className={`${arrowButton} left-2.5`}
+              className={`${arrowButton} ${arrowSize(newStyle)} left-2.5`}
             >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#181A1C" strokeWidth="1.8">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#181A1C" strokeWidth="1.8" className={newStyle ? "size-3.5 sm:size-[18px]" : undefined}>
                 <path d="M15 5l-7 7 7 7" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
@@ -169,15 +177,18 @@ export function ListingCard({ listing: l, prominentStatus = false }: { listing: 
               data-track="listing_next"
               data-track-detail={l.address}
               aria-label="Next photo"
-              className={`${arrowButton} right-2.5`}
+              className={`${arrowButton} ${arrowSize(newStyle)} right-2.5`}
             >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#181A1C" strokeWidth="1.8">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#181A1C" strokeWidth="1.8" className={newStyle ? "size-3.5 sm:size-[18px]" : undefined}>
                 <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
-            <div className="absolute inset-x-0 bottom-3 flex justify-center gap-1.5">
+            <div className={`absolute inset-x-0 flex justify-center ${newStyle ? "bottom-2 gap-1 sm:bottom-3 sm:gap-1.5" : "bottom-3 gap-1.5"}`}>
               {l.photos.map((p, i) => (
-                <span key={`${i}`} className={`h-[7px] w-[7px] rounded-[4px] ${i === idx ? "bg-white" : "bg-white/50"}`} />
+                <span
+                  key={`${i}`}
+                  className={`rounded-full ${newStyle ? "size-[5px] sm:size-[7px]" : "size-[7px]"} ${i === idx ? "bg-white" : "bg-white/50"}`}
+                />
               ))}
             </div>
           </>
@@ -195,7 +206,7 @@ export function ListingCard({ listing: l, prominentStatus = false }: { listing: 
             {l.type && <span className="text-[#181A1C]/70">{l.type}</span>}
           </div>
         )}
-        <div className="text-[15px] leading-[1.4] text-[#181A1C]">{[l.address, l.city].filter(Boolean).join(", ")}</div>
+        {!newStyle && <div className="text-[15px] leading-[1.4] text-[#181A1C]">{[l.address, l.city].filter(Boolean).join(", ")}</div>}
         {(l.agent || l.brokerage) && (
           <div className="mt-2 border-t border-[#181A1C]/10 pt-3">
             {l.agent && <div className="text-[17px] font-semibold leading-tight text-[#181A1C]">{l.agent}</div>}
@@ -210,20 +221,24 @@ export function ListingCard({ listing: l, prominentStatus = false }: { listing: 
 }
 
 /**
- * The card's status badge. Pending is the loudest (a big orange block: proof
- * the listing moved), Sold a dark block, and anything else (Just listed…) a
- * small white tag so it doesn't compete. Classic pages keep every status small
- * except Pending.
+ * The card's status badge. Classic pages: Pending a big orange block (proof the
+ * listing moved), anything else (Just listed…) a small white tag. New-style
+ * pages: only Pending (and Sold) get a badge at all, the small tag's size —
+ * Pending in orange, Sold in black.
  */
-function StatusBadge({ status, prominent }: { status: string; prominent: boolean }) {
+function StatusBadge({ status, newStyle }: { status: string; newStyle: boolean }) {
   const pending = /pending|under contract|contingent/i.test(status);
   const sold = /sold/i.test(status);
+  if (newStyle && !pending && !sold) return null;
+  const small = "px-2.5 py-[5px] text-[11px] font-semibold tracking-[0.14em]";
   const cls = pending
-    ? "px-4 py-2.5 text-base font-bold tracking-[0.16em] text-white bg-[#D67F1F] shadow-[0_2px_12px_rgba(0,0,0,0.3)]"
-    : prominent && sold
-      ? "px-3.5 py-2 text-sm font-bold tracking-[0.16em] text-white bg-[#181A1C] shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
-      : "px-2.5 py-[5px] text-[11px] font-semibold tracking-[0.14em] text-[#181A1C] bg-white";
-  return <span className={`absolute top-3 left-3 uppercase ${cls}`}>{status}</span>;
+    ? newStyle
+      ? `${small} text-white bg-[#D67F1F]`
+      : "px-4 py-2.5 text-base font-bold tracking-[0.16em] text-white bg-[#D67F1F] shadow-[0_2px_12px_rgba(0,0,0,0.3)]"
+    : newStyle && sold
+      ? `${small} text-white bg-[#181A1C]`
+      : `${small} text-[#181A1C] bg-white`;
+  return <span className={`absolute uppercase ${newStyle ? "top-2 left-2 sm:top-3 sm:left-3" : "top-3 left-3"} ${cls}`}>{status}</span>;
 }
 
 /**

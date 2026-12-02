@@ -2,7 +2,7 @@ import type { PortfolioContent, PortfolioListing } from "@/db/schema";
 import { bookings } from "@/db/schema";
 import { db } from "@/db";
 import { inArray } from "drizzle-orm";
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
 import { Noto_Serif, Outfit } from "next/font/google";
 import { listingCardPhotoNames } from "@/lib/listingCardPhotos";
 import { resolveLukasPhone } from "@/lib/lukasPhones";
@@ -121,14 +121,27 @@ export async function AgentPageView({
     ? NEW_TILES.filter((t) => !(shooter && t.ownShootsOnly))
     : CLASSIC_TILES;
   const whySection = (
-        <section data-section="why" className="px-4 pt-[clamp(56px,8vw,88px)]">
+        <section data-section="why" className={`px-4 ${newStyle ? "pt-10 md:pt-[clamp(56px,8vw,88px)]" : "pt-[clamp(56px,8vw,88px)]"}`}>
+          {/* New style on a phone: the tiles shrink to one small card of bullets (Lukas, 2026-12-01). */}
+          {newStyle && (
+            <ul className="mx-auto max-w-[420px] space-y-2 bg-[#F9F4F1] px-6 py-5 text-[16px] font-semibold leading-snug md:hidden">
+              {WHY_BULLETS.map((b) => (
+                <li key={b} className="flex items-center gap-3">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#D67F1F" strokeWidth="2.4" aria-hidden className="shrink-0">
+                    <path d="M5 12.5l4.5 4.5L19 7.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  {b}
+                </li>
+              ))}
+            </ul>
+          )}
           <div
             className={`mx-auto grid max-w-[1040px] grid-cols-1 text-center ${
               !newStyle
                 ? "bg-[#F9F4F1] md:grid-cols-3"
                 : tiles.length === 3
-                  ? "gap-px bg-[#181A1C]/10 md:grid-cols-3"
-                  : "gap-px bg-[#181A1C]/10 md:grid-cols-2 lg:grid-cols-4"
+                  ? "hidden gap-px bg-[#181A1C]/10 md:grid md:grid-cols-3"
+                  : "hidden gap-px bg-[#181A1C]/10 md:grid md:grid-cols-2 lg:grid-cols-4"
             }`}
           >
             {tiles.map((f, i) => (
@@ -272,7 +285,9 @@ export async function AgentPageView({
                 className="mt-2 aspect-[3/2] w-full bg-[#F9F4F1] object-cover sm:mt-3"
               />
             )}
-            {shooterPhotos && <ShooterPhotos name={shooterPhotos.name} photos={shooterPhotos.photos} />}
+            {shooterPhotos && (
+              <ShooterPhotos name={shooterPhotos.name} photos={shooterPhotos.photos} mobileSwap={newStyle ? MOBILE_SHOOTER_SWAP : []} />
+            )}
           </div>
         </section>
 
@@ -287,8 +302,8 @@ export async function AgentPageView({
               </h2>
               <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-4">
                 {/* The cards' photos come from Dropbox, so they stream in after the rest of the page. */}
-                <Suspense fallback={listings.map((l) => <ListingCard key={l.bookingId} listing={{ ...l, photos: [] }} prominentStatus={newStyle} />)}>
-                  <ListingCards apiBase={apiBase} listings={listings} prominentStatus={newStyle} />
+                <Suspense fallback={listings.map((l) => <ListingCard key={l.bookingId} listing={{ ...l, photos: [] }} newStyle={newStyle} />)}>
+                  <ListingCards apiBase={apiBase} listings={listings} newStyle={newStyle} />
                 </Suspense>
               </div>
             </div>
@@ -304,7 +319,7 @@ export async function AgentPageView({
             <div className="text-[26px] leading-none tracking-[0.12em] text-[#D67F1F]" role="img" aria-label="5 out of 5 stars">
               ★★★★★
             </div>
-            <blockquote className={`${serif} mt-4 text-[clamp(20px,2.5vw,26px)] leading-[1.5] font-normal text-pretty`}>
+            <blockquote className={`${serif} mt-4 ${newStyle ? "text-[17px] sm:text-[clamp(20px,2.5vw,26px)]" : "text-[clamp(20px,2.5vw,26px)]"} leading-[1.5] font-normal text-pretty`}>
               <p>
                 “I can’t recommend Lukas enough! <strong className="font-bold">The photos for my listing were amazing</strong>, and he went
                 above and beyond. <strong className="font-bold">A talented and dependable photographer.</strong>”
@@ -331,7 +346,7 @@ export async function AgentPageView({
 
         {pricingSection}
 
-        <SaveContact vcardHref={`${apiBase}/vcard`} firstName={firstName} showOffer={showOffer} phone={PHONE} />
+        <SaveContact vcardHref={`${apiBase}/vcard`} firstName={firstName} showOffer={showOffer} phone={PHONE} tight={newStyle} />
       </main>
       {tracker}
 
@@ -371,7 +386,7 @@ function streetName(address: string): string {
   return street || address.split(",")[0].trim();
 }
 
-async function ListingCards({ apiBase, listings, prominentStatus }: { apiBase: string; listings: PortfolioListing[]; prominentStatus: boolean }) {
+async function ListingCards({ apiBase, listings, newStyle }: { apiBase: string; listings: PortfolioListing[]; newStyle: boolean }) {
   const rows = await db
     .select({ id: bookings.id, link: bookings.dropboxFolderLink, highlights: bookings.highlightPhotos })
     .from(bookings)
@@ -387,7 +402,7 @@ async function ListingCards({ apiBase, listings, prominentStatus }: { apiBase: s
       };
     })
   );
-  return cards.map((l) => <ListingCard key={l.bookingId} listing={l} prominentStatus={prominentStatus} />);
+  return cards.map((l) => <ListingCard key={l.bookingId} listing={l} newStyle={newStyle} />);
 }
 
 /**
@@ -480,6 +495,9 @@ const CLASSIC_TILES = [
     ),
   },
 ];
+
+/** The new style's tiles squeezed into a phone-sized card (the why section below md). */
+const WHY_BULLETS = ["Next day delivery", "Hand edited, no AI", "Licensed and insured"];
 
 /** The new style's tiles: what an agent gets, not what Lukas does. */
 const NEW_TILES = [
@@ -598,23 +616,41 @@ function FullGallery() {
     // eslint-disable-next-line @next/next/no-img-element -- static portfolio photo
     <img key={photo.key} src={photo.src} alt={photo.alt} loading="lazy" className="mt-2 aspect-[3/2] w-full bg-[#F9F4F1] object-cover sm:mt-3" />
   );
-  const grid = (photos: AgentPagePhoto[]) => (
+  // Each item: a photo and where it shows ("desktop" = lg up only, "mobile" = below lg only).
+  const grid = (items: [AgentPagePhoto, ("desktop" | "mobile")?][]) => (
     <div className="mt-2 grid grid-cols-2 gap-2 sm:mt-3 sm:gap-3 lg:grid-cols-4">
-      {photos.map((photo) => (
+      {items.map(([photo, only]) => (
         // eslint-disable-next-line @next/next/no-img-element -- static portfolio photo
-        <img key={photo.key} src={photo.src} alt={photo.alt} loading="lazy" className="aspect-[3/2] w-full bg-[#F9F4F1] object-cover" />
+        <img
+          key={`${photo.key}-${only ?? "all"}`}
+          src={photo.src}
+          alt={photo.alt}
+          loading="lazy"
+          className={`aspect-[3/2] w-full bg-[#F9F4F1] object-cover ${only === "desktop" ? "hidden lg:block" : only === "mobile" ? "lg:hidden" : ""}`}
+        />
       ))}
     </div>
   );
+  // Below lg each grid is four photos, not eight, so agents reach the
+  // pricing (Lukas, 2026-12-01): the first grid keeps its first four; the
+  // second keeps its 1st and 6th and borrows the first grid's 5th and 6th.
+  // The first grid's 7th and 8th replace the shooter's photos (ShooterPhotos' mobileSwap).
   return (
     <div data-section="photos">
-      {grid(p.slice(1, 9))}
+      {grid(p.slice(1, 9).map((photo, i) => [photo, i >= 4 ? "desktop" : undefined]))}
       {wide(FLYERS_MOCKUP)}
-      {grid(p.slice(10, 18))}
+      {grid([
+        ...p.slice(10, 18).map((photo, i): [AgentPagePhoto, "desktop" | undefined] => [photo, i === 0 || i === 5 ? undefined : "desktop"]),
+        [p[5], "mobile"],
+        [p[6], "mobile"],
+      ])}
       {wide(p[0])}
     </div>
   );
 }
+
+/** Below lg, the first grid's 7th and 8th photos stand in for the shooter's own (see FullGallery). */
+const MOBILE_SHOOTER_SWAP = [AGENT_PAGE_PHOTOS[7], AGENT_PAGE_PHOTOS[8]];
 
 /**
  * The photos for the closing row: the shooters a market's `shooters` list has
@@ -645,22 +681,34 @@ function shooterPhotoRow(m: ShooterMarket | null): { name: string; photos: Agent
  * corner of each — really small and slightly transparent, a credit that isn't
  * noticeable unless you look (Lukas, 2026-11-20).
  */
-function ShooterPhotos({ name, photos }: { name: string; photos: AgentPagePhoto[] }) {
+function ShooterPhotos({ name, photos, mobileSwap = [] }: { name: string; photos: AgentPagePhoto[]; mobileSwap?: AgentPagePhoto[] }) {
+  // mobileSwap: below lg, the credited (shooter's own) photos are replaced in
+  // order by these, so a phone sees only Lukas's best (2026-12-01).
+  let swapped = 0;
   return (
     <div data-section="photos" className="mt-2 grid grid-cols-2 gap-2 sm:mt-3 sm:gap-3 lg:grid-cols-4">
-      {photos.map((p) => (
-        <span key={p.key} className="relative block">
-          {/* eslint-disable-next-line @next/next/no-img-element -- static portfolio photo */}
-          <img src={p.src} alt={p.alt} loading="lazy" className="aspect-[3/2] w-full bg-[#F9F4F1] object-cover" />
-          {p.credit !== null && (
-            <span
-              className={`pointer-events-none absolute bottom-1 left-1.5 ${serif} text-[10px] font-medium tracking-wide text-white/60 [text-shadow:0_1px_3px_rgba(0,0,0,0.45)]`}
-            >
-              {p.credit || name}
+      {photos.map((p) => {
+        const swap = p.credit !== null ? mobileSwap[swapped++] : undefined;
+        return (
+          <Fragment key={p.key}>
+            <span className={`relative block ${swap ? "hidden lg:block" : ""}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element -- static portfolio photo */}
+              <img src={p.src} alt={p.alt} loading="lazy" className="aspect-[3/2] w-full bg-[#F9F4F1] object-cover" />
+              {p.credit !== null && (
+                <span
+                  className={`pointer-events-none absolute bottom-1 left-1.5 ${serif} text-[10px] font-medium tracking-wide text-white/60 [text-shadow:0_1px_3px_rgba(0,0,0,0.45)]`}
+                >
+                  {p.credit || name}
+                </span>
+              )}
             </span>
-          )}
-        </span>
-      ))}
+            {swap && (
+              // eslint-disable-next-line @next/next/no-img-element -- static portfolio photo
+              <img src={swap.src} alt={swap.alt} loading="lazy" className="aspect-[3/2] w-full bg-[#F9F4F1] object-cover lg:hidden" />
+            )}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -671,9 +719,26 @@ function ShooterPhotos({ name, photos }: { name: string; photos: AgentPagePhoto[
  * they'll have ("for when your next listing comes up"), the button, and a
  * preview of the contact card so the outcome is tangible.
  */
-function SaveContact({ vcardHref, firstName, showOffer, phone }: { vcardHref: string; firstName: string | null; showOffer: boolean; phone: string }) {
+function SaveContact({
+  vcardHref,
+  firstName,
+  showOffer,
+  phone,
+  tight,
+}: {
+  vcardHref: string;
+  firstName: string | null;
+  showOffer: boolean;
+  phone: string;
+  /** New style: less space above, so the agent's name sits right under the pricing on a phone. */
+  tight: boolean;
+}) {
   return (
-    <section id="save" data-section="book" className="px-4 pt-[clamp(64px,9vw,104px)] pb-[clamp(80px,11vw,128px)]">
+    <section
+      id="save"
+      data-section="book"
+      className={`px-4 ${tight ? "pt-9 sm:pt-[clamp(64px,9vw,104px)]" : "pt-[clamp(64px,9vw,104px)]"} pb-[clamp(80px,11vw,128px)]`}
+    >
       <div className="mx-auto flex max-w-[560px] flex-col items-center text-center">
         <h2 className="font-[family-name:var(--font-portfolio-serif)] text-[clamp(28px,4vw,38px)] font-bold leading-[1.15] tracking-[-0.02em] text-balance">
           {firstName ? `Thanks for taking a look, ${firstName}!` : "Thanks for taking a look!"}

@@ -1087,12 +1087,17 @@ next listing comes up (usually 1–4 weeks after first contact).
   "Featured in the Eugene Tour of Homes" under it; no tagline, guarantee or
   discount) → portfolio, where the video is the self-hosted MP4 on Vercel
   Blob (`AGENT_PAGE_VIDEOS[*].mp4`, a bare `<video>`, no YouTube UI) → recent
-  listings (a Sold badge is a bold dark block) → four tiles (scheduled for
+  listings (no address line; only Pending and Sold get a badge, both the
+  small tag's size; on a phone the carousel arrows, counter and dots are
+  smaller) → four tiles (scheduled for
   tomorrow; in and out in as little as 45 minutes, next morning turnaround;
   real edits; licensed and insured; since 2026-11-27 a shooter-market page
   (Portland, Coast, Sacramento) drops the 45-minutes tile and shows three, as
-  other photographers shoot those) → testimonial → pricing → the
-  save-contact section. On both styles the footer and the
+  other photographers shoot those; below md the tiles become one small card
+  of three bullets: next day delivery, hand edited no AI, licensed and
+  insured — 2026-12-01) → testimonial (quote 17px on a phone) → pricing →
+  the save-contact section (only 36px above it on a phone, so the agent's
+  name sits right under the pricing). On both styles the footer and the
   vCard (`lukasVcard`) name the shooter market `shooterMarketForArea(content.area)`
   finds (Portland, Oregon Coast), else Eugene & Roseburg.
 - Lukas's number on an agent page (the "Save my contact" vCard, the number
@@ -1119,8 +1124,8 @@ next listing comes up (usually 1–4 weeks after first contact).
   what an agent has already seen, and `updatePortfolioLinkAction` keeps it
   across builder saves. Portland metro template since 2026-11-14: photo $324,
   video $424 (drone and the rest default); the 8 Portland links already opened
-  then were locked at the old prices. Listing cards on both
-  styles: a Pending badge is the biggest (orange block), Just listed a small
+  then were locked at the old prices. Listing cards on the original
+  style: a Pending badge is the biggest (orange block), Just listed a small
   white tag; the listing agent's name and brokerage are large under the
   address.
 - The last section on both styles (`SaveContact`) only asks for the save:
@@ -1132,7 +1137,7 @@ next listing comes up (usually 1–4 weeks after first contact).
   when `showOffer`. No "Let's work on your next listing" heading or Book a
   shoot card.
 - Portfolio photos on every agent page: `public/agent-page/pf-01…pf-20.jpg`
-  (new style, `FullGallery`: video → 8-photo grid → the flyers mockup full width (`public/agent-page/flyers-mockup.jpg`, made by `exports/flyer-mockup/mockup.py`, Lukas 2026-11-30) → 8-photo grid → pf-01 full width (`AGENT_PAGE_PHOTOS` order; the 10th photo and the last two unused); the main site's gallery matches; the original shows 6),
+  (new style, `FullGallery`: video → 8-photo grid → the flyers mockup full width (`public/agent-page/flyers-mockup.jpg`, made by `exports/flyer-mockup/mockup.py`, Lukas 2026-11-30) → 8-photo grid → pf-01 full width (`AGENT_PAGE_PHOTOS` order; the 10th photo and the last two unused). Below lg (phones, 2026-12-01) each grid is 4, so agents reach pricing: grid 1 = its first four; grid 2 = its 1st and 6th plus grid 1's 5th and 6th; and on a shooter-market page the shooter's own (credited) photos in the closing row are replaced by grid 1's 7th and 8th (`ShooterPhotos` `mobileSwap`). Desktop unchanged; the main site's gallery matches; the original shows 6),
   Lukas's 2026-11-12 set in the main website's order. Card carousels preload
   every photo after the first loads, so the arrows flip instantly.
 - Portland shooter samples (2026-11-20): every Portland-market page
