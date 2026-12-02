@@ -1,6 +1,6 @@
 "use server";
 
-import { rotationSendCounts } from "@/lib/variantRotation";
+import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import { variantsForMarket, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { marketMessageContext } from "@/lib/areaPhrase";
@@ -138,9 +138,9 @@ export interface MessageOptions {
 
 /**
  * Loads every enabled preset for `type`, each paired with whichever of its
- * enabled variants is next in rotation (fewest sends since the newest one was added — see rotationSendCounts — tie broken by
- * label so the rotation is a deterministic A/B/A/B… sequence rather than a
- * random pick) — the sender only chooses a preset, never a variant, so
+ * enabled variants is next in rotation (furthest behind its weighted share —
+ * see pickNextVariant — tie broken by label so the rotation is a
+ * deterministic A/B/A/B… sequence rather than a random pick) — the sender only chooses a preset, never a variant, so
  * split-test stats stay honest. Exactly one preset (the most specific one
  * whose photo-score/price/listing-age criteria the listing satisfies) is
  * flagged `recommended` for the dialog to default to.
@@ -203,7 +203,7 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
   // written for someone with no property to talk about.
   const rows = allRows.filter((row) => !presetSections(row.leadSection).includes(NEW_AGENT_SECTION));
 
-  const countByVariant = await rotationSendCounts();
+  const rotation = await rotationSendCounts();
 
   const rowsByPreset = new Map<string, typeof rows>();
   for (const row of rows) {
@@ -267,11 +267,7 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
   const blankForTexted = recommendedPresetId == null && facts.leadSection === "texted";
 
   const presets: PresetOption[] = offered.map((group) => {
-    const minCount = Math.min(...group.map((r) => countByVariant.get(r.variantId) ?? 0));
-    const leastUsed = group
-      .filter((r) => (countByVariant.get(r.variantId) ?? 0) === minCount)
-      .sort((a, b) => a.label.localeCompare(b.label));
-    const picked = leastUsed[0];
+    const picked = pickNextVariant(group, rotation, (r) => r.variantId) ?? group[0];
 
     return {
       presetId: picked.presetId,

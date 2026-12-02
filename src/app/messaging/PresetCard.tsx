@@ -180,6 +180,11 @@ function VariantRow({
                 {markets.find((m) => m.key === variant.market)?.label ?? variant.market} only
               </Badge>
             )}
+            {variant.weight !== 1 && (
+              <Badge variant="outline" title="Share of the rotation next to the other variants">
+                Weight {variant.weight}
+              </Badge>
+            )}
             {!variant.enabled && (
               <span className="text-xs text-muted-foreground">(archived)</span>
             )}

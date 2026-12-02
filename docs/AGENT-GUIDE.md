@@ -681,19 +681,26 @@ Lisas), and one person can have a phone-only and an email-only record.
   {{area}}" and "We do photo, drone, and video" (he doesn't shoot there
   himself). "Response to Text Message" has a "Sacramento A" email variant:
   variant C with `{{photoPrice}}` / `{{dronePrice}}` and the (916) 820-4640
-  signature. Backup Option A/B test closed (2026-12-01): only one variant per
-  market is still enabled — regular D, Portland A, Sacramento D, Central
-  Coast D. The others are disabled but kept for their stats. Across markets the
+  signature. Backup Option was cut to one variant per market on 2026-12-01 and
+  restored on 2026-12-02: identical texts trip carrier spam filters, so keep
+  several wordings enabled even when a test has a winner. Every market's A–D
+  are enabled at weight 0.25 each and "Portland E" at 1, so E goes out as
+  often as A–D together. Across markets the
   "Hey {{firstName}}! I'm Lukas," opener (C/D) got more replies than "Hey
   {{firstName}}, I'm Lukas!" (A/B): about 28% vs 23% pooled. "you probably
   have" vs "I'm sure you have" made no difference. Same day: "Portland E" added to test
   against Portland A, a single text that asks for samples itself. "Sacramento
   E" (the same text) ran alone in Sacramento for an afternoon, then was
-  disabled the same day: Sacramento is back on D with its second text. Rotation (since 2026-12-01): the next variant is the least-sent
-  one counting only sends since the newest enabled variant of the same
-  template + market was added (`rotationSendCounts`, `src/lib/variantRotation.ts`),
-  so a new variant alternates with the old ones instead of catching up on
-  their history. Stats still count every send. A variant's
+  disabled the same day (weight 1, so restoring it gives it half of
+  Sacramento). Rotation: each variant has a `weight` (default 1, above 0,
+  "Weight" on the variant form), its share of the sends relative to the other
+  enabled variants of the same template + market. The next one is whichever is
+  furthest behind its share (`pickNextVariant`, `src/lib/variantRotation.ts`;
+  send dialogs, iPhone app, quick actions and the queue all use it). Only
+  sends since the group last changed count: a variant added or restored, or a
+  weight or market edited (`rotation_since`, null = `created_at`; set it
+  yourself when changing `enabled` or `weight` in SQL), so a change takes
+  effect without catching up on history. Stats still count every send. A variant's
   `skip_second_message` leaves off the template's `second_message` for that
   variant (send dialog, iPhone app and queue); "No second text" on the variant form. Out-of-state market pricing sheets print that market's number
   (`resolveLukasPhone`; Oregon sheets keep 541). Placeholders include `{{firstName}}`,

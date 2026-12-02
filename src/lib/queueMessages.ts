@@ -9,6 +9,7 @@
 // can't be sent until its draft lands.
 
 import { variantsForMarket, type Market } from "@/lib/markets";
+import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import { getMarkets } from "@/lib/marketsData";
 import { marketMessageContext } from "@/lib/areaPhrase";
 import { agentMarkets } from "@/lib/agentMarket";
@@ -106,11 +107,12 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
     preset = row;
   }
   const ai = input.ai === true || preset?.aiGenerated === true;
-  let variants: { id: string; subject: string | null; body: string; market: string | null }[] = [];
+  let variants: { id: string; label: string; subject: string | null; body: string; market: string | null }[] = [];
   if (!ai && preset) {
     variants = await db
       .select({
         id: messagePresetVariants.id,
+        label: messagePresetVariants.label,
         subject: messagePresetVariants.subject,
         body: messagePresetVariants.body,
         market: messagePresetVariants.market,
@@ -154,7 +156,7 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
   const agentRows = agentIds.length ? await db.select().from(agents).where(inArray(agents.id, agentIds)) : [];
   const agentById = new Map(agentRows.map((a) => [a.id, a]));
 
-  const [contacts, openQueued, agentMarketByAgent, mk] = await Promise.all([
+  const [contacts, openQueued, agentMarketByAgent, mk, rotation] = await Promise.all([
     contactByChannel(agentIds),
     agentIds.length
       ? db
@@ -167,6 +169,7 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
     // (the common case) doesn't need the lookup.
     input.targets.some((t) => !t.listingId) ? agentMarkets(agentIds) : new Map<string, Market>(),
     getMarkets(),
+    rotationSendCounts(),
   ]);
   const sameChannel = input.channel === "email" ? "emailed" : "texted";
   const otherChannel = input.channel === "email" ? "texted" : "emailed";
@@ -212,7 +215,12 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
     // With no listing, the agent's market is the one that decides.
     const market = listing ? mk.marketFor(listing) : agentMarketByAgent.get(agent.id) ?? null;
     const pool = input.variantId ? variants : variantsForMarket(variants, market);
-    const variant = pool.length ? pool[index % pool.length] : null;
+    const variant = pickNextVariant(pool, rotation, (v) => v.id);
+    if (variant) {
+      // Nothing in this batch has been sent yet, so count it here.
+      const entry = rotation.get(variant.id) ?? { sent: 0, weight: 1 };
+      rotation.set(variant.id, { ...entry, sent: entry.sent + 1 });
+    }
     const rawBody = variant?.body ?? input.body ?? "";
     const rawSubject = variant?.subject ?? input.subject ?? null;
     const sendAfter = new Date(start.getTime() + index * spacingMs);

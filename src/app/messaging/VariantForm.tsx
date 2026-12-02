@@ -42,6 +42,7 @@ export function VariantForm({
   const [body, setBody] = useState(variant?.body ?? "");
   const [market, setMarket] = useState<string>(variant?.market ?? "");
   const [skipSecondMessage, setSkipSecondMessage] = useState(variant?.skipSecondMessage ?? false);
+  const [weight, setWeight] = useState(String(variant?.weight ?? 1));
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = !!variant;
@@ -53,8 +54,8 @@ export function VariantForm({
     setIsSubmitting(true);
 
     const result = isEditing
-      ? await updateVariant(variant.id, { label, body, subject: isEmail ? subject : undefined, market: market || null, skipSecondMessage })
-      : await createVariant(presetId, { label, body, subject: isEmail ? subject : undefined, market: market || null, skipSecondMessage });
+      ? await updateVariant(variant.id, { label, body, subject: isEmail ? subject : undefined, market: market || null, skipSecondMessage, weight: Number(weight) })
+      : await createVariant(presetId, { label, body, subject: isEmail ? subject : undefined, market: market || null, skipSecondMessage, weight: Number(weight) });
 
     setIsSubmitting(false);
 
@@ -100,6 +101,24 @@ export function VariantForm({
                 placeholder="e.g. A, Casual, With urgency"
                 required
               />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="variant-weight">Weight</Label>
+              <Input
+                id="variant-weight"
+                type="number"
+                inputMode="decimal"
+                min="0.01"
+                step="0.01"
+                value={weight}
+                onChange={(e) => setWeight(e.target.value)}
+                className="w-28"
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                How often it goes out next to the template&rsquo;s other variants. Four at 0.25 together go out as often as one at 1.
+              </p>
             </div>
 
             {!isEmail && (

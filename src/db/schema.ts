@@ -1257,6 +1257,13 @@ export const messagePresetVariants = pgTable("message_preset_variants", {
   // I sent over a few samples…") for this variant, because its own body
   // already asks. Lets one variant test a single-text opener (2026-12-01).
   skipSecondMessage: boolean("skip_second_message").notNull().default(false),
+  // Share of the A/B rotation relative to the other enabled variants of the
+  // same template + market: four at 0.25 together go out as often as one at 1
+  // (lib/variantRotation.ts). Always above 0; disable a variant to stop it.
+  weight: doublePrecision("weight").notNull().default(1),
+  // When the variant was last restored or its weight/market changed, which
+  // restarts its group's rotation counts. Null = created_at.
+  rotationSince: timestamp("rotation_since", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   // Email only, and the one case where an email isn't plain text: see
   // VariantInlinePhotos and lib/emailPhotos.ts. Null for every other variant.

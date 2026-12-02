@@ -13,7 +13,7 @@
 //
 // Server-only (queries the DB).
 
-import { rotationSendCounts } from "@/lib/variantRotation";
+import { pickNextVariant, rotationSendCounts, type RotationEntry } from "@/lib/variantRotation";
 import { and, count, eq, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -162,8 +162,8 @@ interface NewAgentTemplate {
   presetId: string;
   secondMessage: string | null;
   variants: NewAgentVariant[];
-  /** Sends per variant, for the least-used rotation (same as getMessageOptions). */
-  countByVariant: Map<string, number>;
+  /** Sends and weight per variant, for the rotation (same as getMessageOptions). */
+  rotation: Map<string, RotationEntry>;
 }
 
 /** The "Newly licensed" preset, its enabled variants and their send counts; null when it isn't on file. */
@@ -175,7 +175,7 @@ async function loadTemplate(): Promise<NewAgentTemplate | null> {
     .limit(1);
   if (!preset) return null;
 
-  const [variants, countByVariant] = await Promise.all([
+  const [variants, rotation] = await Promise.all([
     db
       .select({
         id: messagePresetVariants.id,
@@ -192,24 +192,18 @@ async function loadTemplate(): Promise<NewAgentTemplate | null> {
     presetId: preset.id,
     secondMessage: preset.secondMessage,
     variants,
-    countByVariant,
+    rotation,
   };
 }
 
 /**
  * The variant a card in `market` sends: the market's own enabled variants when
- * it has any, else the regular ones, then the least-sent (tie broken by label)
- * — the same rotation getMessageOptions uses so A/B stats stay honest.
+ * it has any, else the regular ones, then the next in the weighted rotation
+ * (pickNextVariant) — the same rotation getMessageOptions uses so A/B stats stay honest.
  */
 function pickVariant(template: NewAgentTemplate, market: Market): NewAgentVariant | null {
   const group = variantsForMarket(template.variants, market);
-  if (group.length === 0) return null;
-  const minCount = Math.min(...group.map((v) => template.countByVariant.get(v.id) ?? 0));
-  return (
-    group
-      .filter((v) => (template.countByVariant.get(v.id) ?? 0) === minCount)
-      .sort((a, b) => a.label.localeCompare(b.label))[0] ?? null
-  );
+  return pickNextVariant(group, template.rotation, (v) => v.id);
 }
 
 /** Both texts, rendered for this agent's own market ({{area}}, prices, {{firstName}}). */
@@ -412,7 +406,7 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       (presetSections(r.leadSection).includes(NEW_AGENT_SECTION) && (!r.sameOffice || officeClient != null))
   );
 
-  const countByVariant = await rotationSendCounts();
+  const rotation = await rotationSendCounts();
 
   const byPreset = new Map<string, typeof offered>();
   for (const r of offered) byPreset.set(r.presetId, [...(byPreset.get(r.presetId) ?? []), r]);
@@ -421,10 +415,7 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
   for (const group of byPreset.values()) {
     const forMarket = variantsForMarket(group, market);
     if (forMarket.length === 0) continue;
-    const min = Math.min(...forMarket.map((r) => countByVariant.get(r.variantId) ?? 0));
-    const picked = forMarket
-      .filter((r) => (countByVariant.get(r.variantId) ?? 0) === min)
-      .sort((a, b) => a.label.localeCompare(b.label))[0];
+    const picked = pickNextVariant(forMarket, rotation, (r) => r.variantId) ?? forMarket[0];
     const second = picked.secondMessage?.trim();
     const render = (body: string) =>
       renderMessageBody(fillOffice(body, brand?.office ?? agent.brokerage), agent.name, null, agent.homeCity, officeClient?.name ?? null, context);

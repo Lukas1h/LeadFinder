@@ -130,13 +130,16 @@ export async function deletePreset(id: string) {
 
 export async function createVariant(
   presetId: string,
-  input: { label: string; body: string; subject?: string; market?: string | null; skipSecondMessage?: boolean }
+  input: { label: string; body: string; subject?: string; market?: string | null; skipSecondMessage?: boolean; weight?: number }
 ) {
   const label = input.label.trim();
   const body = input.body.trim();
   const subject = input.subject?.trim() || null;
   if (!label) return { error: "Label is required" };
   if (!body) return { error: "Message body is required" };
+  if (input.weight !== undefined && !(Number.isFinite(input.weight) && input.weight > 0)) {
+    return { error: "Weight must be a number above 0" };
+  }
 
   const [preset] = await db
     .select({ channel: messagePresets.channel })
@@ -151,6 +154,7 @@ export async function createVariant(
     subject,
     market: (await getMarkets()).parse(input.market),
     skipSecondMessage: input.skipSecondMessage ?? false,
+    weight: input.weight ?? 1,
   });
   revalidatePath("/messaging");
   return { error: null };
@@ -158,16 +162,23 @@ export async function createVariant(
 
 export async function updateVariant(
   id: string,
-  input: { label: string; body: string; subject?: string; market?: string | null; skipSecondMessage?: boolean }
+  input: { label: string; body: string; subject?: string; market?: string | null; skipSecondMessage?: boolean; weight?: number }
 ) {
   const label = input.label.trim();
   const body = input.body.trim();
   const subject = input.subject?.trim() || null;
   if (!label) return { error: "Label is required" };
   if (!body) return { error: "Message body is required" };
+  if (input.weight !== undefined && !(Number.isFinite(input.weight) && input.weight > 0)) {
+    return { error: "Weight must be a number above 0" };
+  }
 
   const [variant] = await db
-    .select({ presetId: messagePresetVariants.presetId })
+    .select({
+      presetId: messagePresetVariants.presetId,
+      market: messagePresetVariants.market,
+      weight: messagePresetVariants.weight,
+    })
     .from(messagePresetVariants)
     .where(eq(messagePresetVariants.id, id));
   if (variant) {
@@ -181,6 +192,11 @@ export async function updateVariant(
   // Left out (the phone's editor) keeps the variant's market as it is. A value
   // is checked against the markets table's keys, so a stale key becomes "all".
   const market = input.market !== undefined ? (await getMarkets()).parse(input.market) : undefined;
+  // A new weight or market restarts the group's rotation counts (lib/variantRotation.ts).
+  const rotationChanged =
+    !!variant &&
+    ((input.weight !== undefined && input.weight !== variant.weight) ||
+      (market !== undefined && market !== variant.market));
 
   await db
     .update(messagePresetVariants)
@@ -191,6 +207,8 @@ export async function updateVariant(
       ...(market !== undefined ? { market } : {}),
       // Left out (the phone's editor) keeps it as it is.
       ...(input.skipSecondMessage !== undefined ? { skipSecondMessage: input.skipSecondMessage } : {}),
+      ...(input.weight !== undefined ? { weight: input.weight } : {}),
+      ...(rotationChanged ? { rotationSince: new Date() } : {}),
     })
     .where(eq(messagePresetVariants.id, id));
   revalidatePath("/messaging");
@@ -198,7 +216,12 @@ export async function updateVariant(
 }
 
 export async function toggleVariant(id: string, enabled: boolean) {
-  await db.update(messagePresetVariants).set({ enabled }).where(eq(messagePresetVariants.id, id));
+  // Restoring one restarts its group's rotation counts, so it takes its share
+  // from now on instead of catching up on sends it missed while archived.
+  await db
+    .update(messagePresetVariants)
+    .set({ enabled, ...(enabled ? { rotationSince: new Date() } : {}) })
+    .where(eq(messagePresetVariants.id, id));
   revalidatePath("/messaging");
 }
 

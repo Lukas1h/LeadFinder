@@ -6,7 +6,7 @@
 // a reply, then opening the agent, adding their email and picking the
 // follow-up template by hand.
 
-import { rotationSendCounts } from "@/lib/variantRotation";
+import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import { db } from "@/db";
 import {
   agentInteractions,
@@ -88,8 +88,8 @@ export interface QuickAction {
 }
 
 /**
- * The enabled variant that has gone out least, ties by label: the same
- * rotation as the send dialogs. With a market, a template's variants written
+ * The enabled variant that is next in the weighted rotation (pickNextVariant),
+ * the same one as the send dialogs. With a market, a template's variants written
  * for that market are used when it has any (variantsForMarket), so a Portland
  * agent gets the Portland prices and pricing sheet.
  */
@@ -109,12 +109,11 @@ async function nextVariants(presetIds: string[], market: Market | null = null) {
     .where(and(inArray(messagePresetVariants.presetId, presetIds), eq(messagePresetVariants.enabled, true)));
   const variants = presetIds.flatMap((id) => variantsForMarket(rows.filter((v) => v.presetId === id), market));
   if (variants.length === 0) return new Map();
-  const sent = await rotationSendCounts();
+  const rotation = await rotationSendCounts();
   const next = new Map<string, (typeof variants)[number]>();
-  for (const v of variants) {
-    const best = next.get(v.presetId);
-    const diff = best ? (sent.get(v.id) ?? 0) - (sent.get(best.id) ?? 0) || v.label.localeCompare(best.label) : -1;
-    if (diff < 0) next.set(v.presetId, v);
+  for (const presetId of presetIds) {
+    const picked = pickNextVariant(variants.filter((v) => v.presetId === presetId), rotation, (v) => v.id);
+    if (picked) next.set(presetId, picked);
   }
   return next;
 }

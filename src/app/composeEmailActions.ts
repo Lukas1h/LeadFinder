@@ -1,6 +1,6 @@
 "use server";
 
-import { rotationSendCounts } from "@/lib/variantRotation";
+import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import { attachmentsForMarket } from "@/lib/attachments";
 import { variantsForMarket, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
@@ -169,7 +169,7 @@ export async function getComposeEmailOptions(listingContext?: {
 
   if (rows.length === 0) return { presets: [] };
 
-  const countByVariant = await rotationSendCounts();
+  const rotation = await rotationSendCounts();
 
   const rowsByPreset = new Map<string, typeof rows>();
   for (const row of rows) {
@@ -201,11 +201,7 @@ export async function getComposeEmailOptions(listingContext?: {
     const group = variantsForMarket(all, listingMarket);
     if (group.length === 0) return [];
 
-    const minCount = Math.min(...group.map((r) => countByVariant.get(r.variantId) ?? 0));
-    const leastUsed = group
-      .filter((r) => (countByVariant.get(r.variantId) ?? 0) === minCount)
-      .sort((a, b) => a.label.localeCompare(b.label));
-    const picked = leastUsed[0];
+    const picked = pickNextVariant(group, rotation, (r) => r.variantId) ?? group[0];
 
     return {
       presetId: picked.presetId,
