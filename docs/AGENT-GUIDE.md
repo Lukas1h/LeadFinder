@@ -689,7 +689,10 @@ Lisas), and one person can have a phone-only and an email-only record.
   "Hey {{firstName}}! I'm Lukas," opener (C/D) got more replies than "Hey
   {{firstName}}, I'm Lukas!" (A/B): about 28% vs 23% pooled. "you probably
   have" vs "I'm sure you have" made no difference. Same day: "Portland E" added to test
-  against Portland A, a single text that asks for samples itself. "Sacramento
+  against Portland A, a single text that asked for samples itself. Since
+  2026-12-03 both E's are a double text like A–D: the question is out of the
+  body and the template's second text asks it, so E sends before that date
+  tested a different format. "Sacramento
   E" (the same text) ran alone in Sacramento for an afternoon, was
   disabled the same day, and came back on 2026-12-02 alongside A–D. Rotation: each variant has a `weight` (default 1, above 0,
   "Weight" on the variant form), its share of the sends relative to the other
