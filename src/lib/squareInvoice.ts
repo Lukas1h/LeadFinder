@@ -29,6 +29,22 @@ export interface SquareInvoiceState {
   paid: boolean;
 }
 
+/** Square's rate on an invoice paid by card (Cash App Pay is the same): 3.3% + 30¢. */
+const CARD_FEE_RATE = 0.033;
+const CARD_FEE_FIXED_CENTS = 30;
+export const PROCESSING_FEE_LABEL = "Online payment processing fee";
+
+/**
+ * The line added to the Square copy (only: the printable invoice, cash and
+ * check stay at the plain total) so the client paying online covers Square's
+ * cut. Grossed up, since Square also takes its 3.3% of this line: with total
+ * T and fee F, Square keeps (T + F) × 3.3% + 30¢ = F, leaving Lukas T.
+ */
+export function onlinePaymentFeeCents(totalCents: number): number {
+  if (totalCents <= 0) return 0;
+  return Math.ceil((totalCents * CARD_FEE_RATE + CARD_FEE_FIXED_CENTS) / (1 - CARD_FEE_RATE));
+}
+
 /** YYYY-MM-DD on Lukas's own calendar, not UTC's (an evening invoice would otherwise be dated tomorrow). */
 function oregonDate(d: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(d);
@@ -206,7 +222,12 @@ async function create(details: InvoiceDetails, invoiceNumber: number, sync: stri
           name: li.description.slice(0, 512),
           quantity: "1",
           base_price_money: { amount: Math.round(li.amount * 100), currency: "USD" },
-        })),
+        }))
+        .concat({
+          name: PROCESSING_FEE_LABEL,
+          quantity: "1",
+          base_price_money: { amount: onlinePaymentFeeCents(Math.round(details.total * 100)), currency: "USD" },
+        }),
       discounts: details.lineItems
         .filter((li) => li.amount < 0)
         .map((li, i) => ({

@@ -753,7 +753,10 @@ booking's own), `contact_agent_id`, `job_date`, `date_tentative`,
 Invoices: the first open of `/api/bookings/[id]/invoice` ("Create invoice")
 assigns `invoice_number` (`src/lib/invoice.ts`) and makes its Square copy
 (`src/lib/squareInvoice.ts`): same number, line items (deductions become order-level fixed discounts,
-since Square rejects negative prices) and note, the property
+since Square rejects negative prices), plus an "Online payment processing
+fee" line (`onlinePaymentFeeCents`: Square's 3.3% + 30¢ grossed up so Lukas
+nets the full total; only on the Square copy, the printable invoice and
+cash/check stay at the plain total), and note, the property
 address as its title, delivered `SHARE_MANUALLY` so Square never emails or
 texts the client. Its `public_url` is the invoice's and gallery's "Pay
 Online". `square_invoice_sync` fingerprints what it was made from; when the
