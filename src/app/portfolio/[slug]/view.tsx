@@ -413,6 +413,9 @@ export async function AgentPageView({
               ))}
             </nav>
           )}
+          <p className="w-full pt-2 text-[#181A1C]/50">
+            <span className="italic">&ldquo;Commit to the Lord whatever you do, and he will establish your plans.&rdquo;</span> Proverbs 16:3
+          </p>
         </div>
       </footer>
     </div>
