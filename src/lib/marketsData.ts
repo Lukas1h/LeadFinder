@@ -36,6 +36,7 @@ function toDef(row: MarketRow, people: (typeof shooters.$inferSelect)[]): Market
       drivePerHour: s.drivePerHour,
       travelFees: s.travelFees ?? {},
       maxMinutes: s.maxMinutes,
+      outreachTier: s.outreachTier ?? 1,
       style: (s.style === "flambient" ? "flambient" : "hdr") as MarketShooter["style"],
       rates: s.rates ?? {},
       portfolioPhotos: s.portfolioPhotos ?? [],

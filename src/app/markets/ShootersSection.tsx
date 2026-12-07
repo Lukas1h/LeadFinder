@@ -72,6 +72,7 @@ export function ShootersSection({ shooters, markets }: { shooters: ShooterRow[];
                   {s.freeMinutes} free min
                   {s.drivePerHour != null ? ` · $${s.drivePerHour}/h drive` : " · no drive charge"}
                   {s.maxMinutes != null && ` · max ${s.maxMinutes} min`}
+                  {s.role === "main" && s.outreachTier !== 1 && ` · outreach tier ${s.outreachTier}`}
                   {Object.keys(s.travelFees).length > 0 && (
                     <>
                       {" · "}
@@ -138,6 +139,7 @@ function ShooterDialog({ markets, shooter }: { markets: MarketOption[]; shooter?
     drivePerHour: str(shooter?.drivePerHour),
     style: shooter?.style ?? "hdr",
     maxMinutes: str(shooter?.maxMinutes),
+    outreachTier: str(shooter?.outreachTier ?? 1),
     travelFees: shooter ? feesText(shooter.travelFees) : "",
     photo: str(shooter?.rates.photo),
     photoDrone: str(shooter?.rates.photoDrone),
@@ -184,6 +186,7 @@ function ShooterDialog({ markets, shooter }: { markets: MarketOption[]; shooter?
         drivePerHour: f.drivePerHour.trim() === "" ? null : Math.round(num(f.drivePerHour) ?? 0),
         style: f.style,
         maxMinutes,
+        outreachTier: Math.max(1, Math.round(num(f.outreachTier) ?? 1)),
         travelFees: fees,
         rates: { photo: num(f.photo), photoDrone: num(f.photoDrone), video: num(f.video), drone: num(f.drone) },
         active: f.active,
@@ -297,6 +300,9 @@ function ShooterDialog({ markets, shooter }: { markets: MarketOption[]; shooter?
           </Field>
           <Field label="Max drive (min, blank = no limit)">
             <Input inputMode="numeric" value={f.maxMinutes} onChange={(e) => set("maxMinutes", e.target.value)} />
+          </Field>
+          <Field label="Outreach tier (1 = first)">
+            <Input inputMode="numeric" value={f.outreachTier} onChange={(e) => set("outreachTier", e.target.value)} />
           </Field>
           <Field label="Style">
             <Select value={f.style} onValueChange={(v) => set("style", v as "hdr" | "flambient")}>

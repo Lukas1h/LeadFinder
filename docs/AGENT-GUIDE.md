@@ -328,7 +328,10 @@ town's coordinates. A listing's **owner** is its nearest main shooter within the
 `max_minutes` (`ownerMinutes`). The Photo / Video / Backup sections of a shooter-market
 tab are ordered by `balanceByShooter`: each owner's queue sorted by owner
 minutes + 0.5 × the other mains' average minutes, then interleaved
-round-robin so every main shooter gets an even share of outreach; unknown
+round-robin so every main shooter gets an even share of outreach — tier by
+tier: `shooters.outreach_tier` (default 1, set in the shooter dialog) puts
+every tier-1 main's queue before any tier-2 one's (coast since 2026-12-07:
+Christian 1, Jenny 2, so Newport-area listings go first); unknown
 location last; Video still puts never-texted first. Texted before goes by
 owner minutes, and so does Agents you know within each of its groups.
 **Temporary, through Sat 2026-12-05** (`src/lib/sacWeekPriority.ts`): on the

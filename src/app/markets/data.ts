@@ -84,6 +84,8 @@ export interface ShooterRow {
   travelFees: Record<string, number>;
   /** Farthest one-way drive, minutes; null = no limit. */
   maxMinutes: number | null;
+  /** 1 = their listings first; higher tiers after (lib/markets.ts balanceByShooter). */
+  outreachTier: number;
   /** "hdr" (Lukas also pays an editor) or "flambient". */
   style: "hdr" | "flambient";
   rates: ShooterRates;
@@ -258,6 +260,7 @@ export async function loadMarketsOverview(): Promise<MarketsOverview> {
       drivePerHour: shooters.drivePerHour,
       travelFees: shooters.travelFees,
       maxMinutes: shooters.maxMinutes,
+      outreachTier: shooters.outreachTier,
       style: shooters.style,
       rates: shooters.rates,
       active: shooters.active,

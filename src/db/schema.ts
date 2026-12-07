@@ -1621,6 +1621,10 @@ export const shooters = pgTable("shooters", {
   // The farthest they'll drive one way, minutes; null = no limit. Past it
   // they're off the card and never own the listing.
   maxMinutes: integer("max_minutes"),
+  // Outreach order among a market's mains (Lukas, 2026-12-07, coast:
+  // Christian before Jenny): every tier-1 shooter's listings come before any
+  // tier-2 one's, round-robin within a tier.
+  outreachTier: integer("outreach_tier").notNull().default(1),
   // How they shoot: "hdr" (Lukas also pays an editor, HDR_EDITOR_COST, per
   // job) or "flambient" (Lukas blends it himself in the Flambient app).
   style: text("style").notNull().default("hdr"),

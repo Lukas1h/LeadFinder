@@ -367,6 +367,8 @@ const shooterInputSchema = z.object({
   travelFees: z.record(z.string(), z.number().int().nonnegative()).optional(),
   /** Farthest one-way drive in minutes; null = no limit. */
   maxMinutes: z.number().int().positive().nullish(),
+  /** 1 = their listings go out first; 2 after every tier-1 shooter's, … */
+  outreachTier: z.number().int().positive().optional(),
   style: z.enum(["hdr", "flambient"]).optional(),
   rates: ratesSchema.optional(),
   active: z.boolean().optional(),
@@ -456,6 +458,7 @@ export async function saveShooter(input: ShooterInput): Promise<{ error?: string
               .filter(([town]) => town)
           ),
     maxMinutes: s.maxMinutes,
+    outreachTier: s.outreachTier,
     style: s.style,
     rates: s.rates === undefined ? undefined : cleanRates(s.rates),
     active: s.active,

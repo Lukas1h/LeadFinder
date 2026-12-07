@@ -71,6 +71,8 @@ export interface MarketShooter {
   travelFees: Record<string, number>;
   /** Farthest one-way drive they take, minutes; null = no limit. Past it they're off the card and own nothing. */
   maxMinutes: number | null;
+  /** Main shooters' listings go out tier by tier: all of tier 1's before any of tier 2's. */
+  outreachTier: number;
   /** "hdr" jobs also cost Lukas an editor (HDR_EDITOR_COST); "flambient" he blends himself. */
   style: ShooterStyle;
   /** What Lukas pays them per job. */
@@ -430,7 +432,9 @@ export class MarketIndex {
    * of outreach (Lukas, 2026-11-19): each item goes to its owner (nearest main
    * shooter); each owner's queue is sorted by owner minutes + 0.5 × the
    * average minutes of the OTHER main shooters; queues are interleaved
-   * round-robin in the order the mains are listed. Items with no location go
+   * round-robin in the order the mains are listed — tier by tier
+   * (outreachTier, 2026-12-07): every lower-tier queue is used up before the
+   * next tier's start. Items with no location go
    * last in input order. With one main shooter this is just nearest first;
    * with none, the input order.
    */
@@ -468,9 +472,13 @@ export class MarketIndex {
     );
 
     const out: T[] = [];
-    const longest = Math.max(0, ...sorted.map((q) => q.length));
-    for (let round = 0; round < longest; round++) {
-      for (const q of sorted) if (round < q.length) out.push(q[round]);
+    const tiers = [...new Set(mains.map((s) => s.outreachTier))].sort((a, b) => a - b);
+    for (const tier of tiers) {
+      const group = sorted.filter((_, i) => mains[i].outreachTier === tier);
+      const longest = Math.max(0, ...group.map((q) => q.length));
+      for (let round = 0; round < longest; round++) {
+        for (const q of group) if (round < q.length) out.push(q[round]);
+      }
     }
     return [...out, ...unplaced];
   }
