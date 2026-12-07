@@ -952,8 +952,13 @@ agent page's one call to action (Lukas, 2026-12-06): Book is only a quiet
 secondary link, in the header from `sm` up and in the footer on phones (no
 room beside Save contact without squeezing the wordmark); `bookHref` in
 `AgentPageView`, tracked as `book_shoot`. Don't add Book buttons to the
-pricing or closing sections. Same on area pages; on the main site it's a
-"Book" item in the header nav. Submit = `POST
+pricing or closing sections of an agent page. The website is the other way
+round (visitors there aren't mid-text with him, so they book outright): area
+pages (`bookFirst` = no slug) and the main site lead with a filled **Book a
+shoot** (header and closing section; the main site also under the headline),
+with Save contact as the outline secondary (hidden from the header on phones;
+in the main site's phone menu). The booking form speaks as the business
+("we'll text you"). Submit = `POST
 /api/book` → `submitBookingRequest` (`src/lib/bookingRequests.ts`): finds the
 agent (a different agent owning the typed phone wins over the link's agent,
 else `resolveAgentId`), makes a **tentative** booking (`job_date` = 10:00 on the

@@ -120,6 +120,9 @@ export async function AgentPageView({
   // area page passes its own (?a=<area>). Relative, so it works on both
   // lukashahn.media (forwarded by the main site) and r.lukashahn.media.
   const bookHref = bookHrefProp ?? (slug ? `/book?p=${encodeURIComponent(slug)}` : "/book");
+  // An agent page (a personal link, sent mid-text) leads with Save contact; an
+  // area page is the website, where people book outright, so Book leads there.
+  const bookFirst = !slug;
 
   const tiles: { title: string; body: React.ReactNode; ownShootsOnly?: boolean }[] = newStyle
     ? NEW_TILES.filter((t) => !(shooter && t.ownShootsOnly))
@@ -189,27 +192,50 @@ export async function AgentPageView({
               Real Estate Photo &amp; Video
             </span>
           </a>
-          <div className="flex shrink-0 items-center gap-3 sm:gap-6">
-            {/* Secondary: Save contact stays the page's one call to action. No room
-                next to it on a phone without squeezing the wordmark, so phones get
-                Book in the footer instead. */}
-            <a
-              href={bookHref}
-              data-track="book_shoot"
-              data-track-detail="header"
-              className="hidden text-xs font-medium uppercase tracking-[0.2em] text-[#181A1C]/60 underline-offset-4 hover:text-[#181A1C] hover:underline sm:inline"
-            >
-              Book
-            </a>
-            <a
-              href={`${apiBase}/vcard`}
-              data-track="save_contact"
-              data-track-detail="header"
-              className="inline-flex min-h-11 items-center whitespace-nowrap border border-[#181A1C] px-[22px] text-xs font-medium uppercase tracking-[0.3em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white"
-            >
-              Save contact
-            </a>
-          </div>
+          {bookFirst ? (
+            // Area pages are the website (visitors from search, not mid-text with
+            // Lukas): Book leads, Save contact is the outline secondary (sm and up).
+            <div className="flex shrink-0 items-center gap-3">
+              <a
+                href={`${apiBase}/vcard`}
+                data-track="save_contact"
+                data-track-detail="header"
+                className="hidden min-h-11 items-center whitespace-nowrap border border-[#181A1C] px-[22px] text-xs font-medium uppercase tracking-[0.3em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white sm:inline-flex"
+              >
+                Save contact
+              </a>
+              <a
+                href={bookHref}
+                data-track="book_shoot"
+                data-track-detail="header"
+                className="inline-flex min-h-11 items-center whitespace-nowrap border border-[#181A1C] bg-[#181A1C] px-[22px] text-xs font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
+              >
+                Book a shoot
+              </a>
+            </div>
+          ) : (
+            <div className="flex shrink-0 items-center gap-3 sm:gap-6">
+              {/* Secondary: Save contact stays the page's one call to action. No room
+                  next to it on a phone without squeezing the wordmark, so phones get
+                  Book in the footer instead. */}
+              <a
+                href={bookHref}
+                data-track="book_shoot"
+                data-track-detail="header"
+                className="hidden text-xs font-medium uppercase tracking-[0.2em] text-[#181A1C]/60 underline-offset-4 hover:text-[#181A1C] hover:underline sm:inline"
+              >
+                Book
+              </a>
+              <a
+                href={`${apiBase}/vcard`}
+                data-track="save_contact"
+                data-track-detail="header"
+                className="inline-flex min-h-11 items-center whitespace-nowrap border border-[#181A1C] px-[22px] text-xs font-medium uppercase tracking-[0.3em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white"
+              >
+                Save contact
+              </a>
+            </div>
+          )}
         </div>
       </header>
 
@@ -363,16 +389,18 @@ export async function AgentPageView({
 
         {pricingSection}
 
-        <SaveContact vcardHref={`${apiBase}/vcard`} firstName={firstName} showOffer={showOffer} phone={PHONE} tight={newStyle} />
+        <SaveContact bookHref={bookFirst ? bookHref : null} vcardHref={`${apiBase}/vcard`} firstName={firstName} showOffer={showOffer} phone={PHONE} tight={newStyle} />
       </main>
       {tracker}
 
       <footer className="border-t border-[#181A1C]/10 px-4 py-7">
         <div className="mx-auto flex max-w-[1152px] flex-wrap justify-between gap-x-6 gap-y-2 text-[13px] text-[#181A1C]/62">
           <span>Hahn Media · Lukas Hahn</span>
-          <a href={bookHref} data-track="book_shoot" data-track-detail="footer" className="underline underline-offset-4 hover:text-[#181A1C] sm:hidden">
-            Book a shoot
-          </a>
+          {!bookFirst && (
+            <a href={bookHref} data-track="book_shoot" data-track-detail="footer" className="underline underline-offset-4 hover:text-[#181A1C] sm:hidden">
+              Book a shoot
+            </a>
+          )}
           <span>{shooter?.pageLocation ?? "Eugene & Roseburg, Oregon"}</span>
           {servingTowns && servingTowns.length > 0 && <span className="w-full">Serving {servingTowns.join(", ")}</span>}
           {areaLinks && areaLinks.length > 0 && (
@@ -724,12 +752,15 @@ function ShooterPhotos({ name, photos, mobileSwap = [] }: { name: string; photos
  * preview of the contact card so the outcome is tangible.
  */
 function SaveContact({
+  bookHref,
   vcardHref,
   firstName,
   showOffer,
   phone,
   tight,
 }: {
+  /** Area pages: lead with booking (Book a shoot filled, Save my contact outline). Null on agent pages. */
+  bookHref: string | null;
   vcardHref: string;
   firstName: string | null;
   showOffer: boolean;
@@ -747,15 +778,39 @@ function SaveContact({
         <h2 className="font-[family-name:var(--font-portfolio-serif)] text-[clamp(28px,4vw,38px)] font-bold leading-[1.15] tracking-[-0.02em] text-balance">
           {firstName ? `Thanks for taking a look, ${firstName}!` : "Thanks for taking a look!"}
         </h2>
-        <p className="mt-3 text-[17px] leading-[1.55] text-pretty text-[#181A1C]/78">Save my contact for when your next listing comes up.</p>
-        <a
-          href={vcardHref}
-          data-track="save_contact"
-          data-track-detail="bottom"
-          className="mt-7 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-[#181A1C] px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
-        >
-          Save my contact
-        </a>
+        {bookHref ? (
+          <>
+            <p className="mt-3 text-[17px] leading-[1.55] text-pretty text-[#181A1C]/78">Book your next listing in a minute. Pick the days that work and we&apos;ll confirm your time.</p>
+            <a
+              href={bookHref}
+              data-track="book_shoot"
+              data-track-detail="bottom"
+              className="mt-7 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-[#181A1C] px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
+            >
+              Book a shoot
+            </a>
+            <a
+              href={vcardHref}
+              data-track="save_contact"
+              data-track-detail="bottom"
+              className="mt-3 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-white px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white"
+            >
+              Save my contact
+            </a>
+          </>
+        ) : (
+          <>
+            <p className="mt-3 text-[17px] leading-[1.55] text-pretty text-[#181A1C]/78">Save my contact for when your next listing comes up.</p>
+            <a
+              href={vcardHref}
+              data-track="save_contact"
+              data-track-detail="bottom"
+              className="mt-7 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-[#181A1C] px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
+            >
+              Save my contact
+            </a>
+          </>
+        )}
         <div className="mt-4 flex w-full max-w-[380px] items-center gap-4 border border-[#181A1C]/12 bg-white px-5 py-4 text-left shadow-[0_6px_24px_rgba(0,0,0,0.08)]">
           {LUKAS_PHOTO ? (
             // eslint-disable-next-line @next/next/no-img-element -- static headshot

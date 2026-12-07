@@ -30,6 +30,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(result, { status: result.ok ? 200 : 422 });
   } catch (err) {
     console.error("booking request failed", err);
-    return NextResponse.json({ ok: false, error: "Something went wrong. Please text me instead." }, { status: 500 });
+    return NextResponse.json({ ok: false, error: "Something went wrong. Please text us instead." }, { status: 500 });
   }
 }

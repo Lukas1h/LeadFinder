@@ -151,14 +151,14 @@ export function BookingPage({
         <h1 className={`${serif} text-4xl font-bold leading-[1.1] tracking-tight md:text-5xl`}>Book a Shoot</h1>
         <div className="mx-auto mt-5 h-[2px] w-11 bg-[#995000]" />
         <p className="mx-auto mt-5 max-w-md text-base text-[#181A1C]/75 sm:text-lg">
-          {area ? `Photos, drone and video in ${area}. ` : ""}Takes a minute &mdash; I&apos;ll text you to confirm the time.
+          {area ? `Photos, drone and video in ${area}. ` : ""}Takes a minute &mdash; we&apos;ll text you to confirm the time.
         </p>
 
         <div className="mx-auto mt-8 max-w-[560px] text-left">
           {done ? (
             <div className="border border-[#181A1C]/10 bg-white px-5 py-7 shadow-[0_6px_24px_rgba(0,0,0,0.08)] sm:px-8">
               <h2 className={questionCls}>You&apos;re booked{done.firstName ? `, ${done.firstName}` : ""}!</h2>
-              <p className={hintCls}>I&apos;ll text you shortly to confirm the time.</p>
+              <p className={hintCls}>We&apos;ll text you shortly to confirm the time.</p>
               <dl className="mt-6 border-t border-[#181A1C]/15 text-sm">
                 {[
                   ["What", serviceLabels.join(" + ")],
@@ -252,7 +252,7 @@ export function BookingPage({
                   {/* 3: days */}
                   <div className={pane} inert={step !== 2}>
                     <h2 className={questionCls}>Which days work?</h2>
-                    <p className={hintCls}>Pick every day that works &mdash; I&apos;ll match you with a photographer and text you to confirm the time.</p>
+                    <p className={hintCls}>Pick every day that works &mdash; we&apos;ll match you with a photographer and text you to confirm the time.</p>
                     <div className="mt-5 grid grid-cols-3 gap-2 sm:grid-cols-4">
                       <button
                         type="button"
@@ -323,10 +323,10 @@ export function BookingPage({
                       />
                       <input
                         type="text"
-                        aria-label="Anything I should know? (optional)"
+                        aria-label="Anything we should know? (optional)"
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Anything I should know? (optional)"
+                        placeholder="Anything we should know? (optional)"
                         enterKeyHint="send"
                         className={inputCls}
                       />
@@ -348,7 +348,7 @@ export function BookingPage({
                       <p className="mt-4 text-center text-sm text-[#181A1C]/75" role="alert">
                         {error || (
                           <>
-                            Something went wrong &mdash; text me at{" "}
+                            Something went wrong &mdash; text us at{" "}
                             <a href={smsHref} className={linkCls}>
                               {lukasPretty}
                             </a>
