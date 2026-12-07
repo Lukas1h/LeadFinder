@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ ok: false, error: "Bad request." }, { status: 400 });
   }
-  if (typeof body.website === "string" && body.website.trim()) return NextResponse.json({ ok: true, firstName: null });
+  if (typeof body.website === "string" && body.website.trim()) return NextResponse.json({ ok: true, firstName: null, items: [] });
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 31) : []);
   try {

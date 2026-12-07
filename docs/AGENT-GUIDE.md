@@ -963,8 +963,12 @@ in the main site's phone menu). The booking form speaks as the business
 agent (a different agent owning the typed phone wins over the link's agent,
 else `resolveAgentId`), makes a **tentative** booking (`job_date` = 10:00 on the
 first day picked, notes = "Booked online …: what. Days that work: …"), line
-items at that page's prices (`pageFacts`, `src/lib/pageFacts.ts`; all three =
-the bundle), links an existing listing only on an exact unbooked address
+items (all three = the bundle) priced by `pageFacts` (`src/lib/pageFacts.ts`):
+an agent page's own prices (what that agent saw); otherwise the market of the
+city in the typed address (Beaverton → Portland $324, Roseville → Sacramento
+$299), falling back to the page's/default prices when there's no city. The
+plain `/book` shows no prices on its tiles (area unknown until the address);
+the confirmation shows the total, links an existing listing only on an exact unbooked address
 match, logs an inbound interaction, bumps the relationship to booked, credits
 the send, pushes Lukas "<name> booked a shoot", and stores what they picked in
 `booking_requests` (`services`, `preferred_dates`, `address` as typed,

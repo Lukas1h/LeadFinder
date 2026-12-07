@@ -47,7 +47,8 @@ export function BookingPage({
   agentName: string | null;
   agentPhone: string | null;
   lukasPhone: string;
-  prices: { photo: number; drone: number; video: number; bundle: number };
+  /** Null on the plain /book: the area isn't known until the address, so no prices on the tiles. */
+  prices: { photo: number; drone: number; video: number; bundle: number } | null;
   days: { date: string; label: string }[];
   backHref: string;
 }) {
@@ -62,7 +63,7 @@ export function BookingPage({
   const [website, setWebsite] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ firstName: string | null } | null>(null);
+  const [done, setDone] = useState<{ firstName: string | null; total: number | null } | null>(null);
   const addressRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
@@ -82,7 +83,8 @@ export function BookingPage({
     setDates((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : days.map((x) => x.date).filter((x) => x === d || cur.includes(x))));
   };
 
-  const priceFor = (s: Service) => (s === "photos" ? `$${prices.photo}` : s === "drone" ? `+$${prices.drone}` : `$${prices.video}`);
+  const priceFor = (s: Service) =>
+    !prices ? null : s === "photos" ? `$${prices.photo}` : s === "drone" ? `+$${prices.drone}` : `$${prices.video}`;
 
   const canBook = name.trim() !== "" && phone.trim() !== "" && !submitting;
 
@@ -106,9 +108,9 @@ export function BookingPage({
           website,
         }),
       });
-      const data = (await res.json().catch(() => null)) as { ok: true; firstName?: string | null } | { ok: false; error?: string } | null;
+      const data = (await res.json().catch(() => null)) as { ok: true; firstName?: string | null; items?: { amount: number }[] } | { ok: false; error?: string } | null;
       if (data && data.ok) {
-        setDone({ firstName: data.firstName ?? null });
+        setDone({ firstName: data.firstName ?? null, total: data.items?.length ? data.items.reduce((t, i) => t + i.amount, 0) : null });
         window.scrollTo({ top: 0, behavior: "smooth" });
       } else {
         setError((data && !data.ok && data.error) || "");
@@ -164,6 +166,7 @@ export function BookingPage({
                   ["What", serviceLabels.join(" + ")],
                   ["Where", address.trim()],
                   ["When", dayLabels.join(", ")],
+                  ...(done.total != null ? [["Price", `$${done.total.toLocaleString("en-US")}`]] : []),
                 ].map(([k, v]) => (
                   <div key={k} className="flex gap-4 border-b border-[#181A1C]/15 py-3">
                     <dt className="w-16 shrink-0 text-xs font-medium uppercase tracking-[0.2em] text-[#181A1C]/50">{k}</dt>
@@ -207,12 +210,12 @@ export function BookingPage({
                             }`}
                           >
                             <span className="text-sm font-medium uppercase tracking-[0.2em] sm:text-base">{s.label}</span>
-                            <span className={`text-xs ${on ? "text-white/70" : "text-[#181A1C]/55"}`}>{priceFor(s.key)}</span>
+                            {prices && <span className={`text-xs ${on ? "text-white/70" : "text-[#181A1C]/55"}`}>{priceFor(s.key)}</span>}
                           </button>
                         );
                       })}
                     </div>
-                    {picked.length === 3 && (
+                    {picked.length === 3 && prices && (
                       <p className="mt-3 text-sm text-[#995000]">Photo + Video + Drone bundle: ${prices.bundle}</p>
                     )}
                     <button type="button" disabled={picked.length === 0} onClick={() => go(1)} className={`mt-6 ${primaryBtn}`}>

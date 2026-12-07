@@ -30,7 +30,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
       agentName={ctx.agentName}
       agentPhone={ctx.agentPhone}
       lukasPhone={ctx.lukasPhone}
-      prices={{ photo: ctx.prices.photo, drone: ctx.prices.drone, video: ctx.prices.video, bundle: ctx.prices.bundle }}
+      // The plain /book (main site) doesn't know the area yet: no prices on the
+      // tiles; the booking is priced from the address's market on submit.
+      prices={ctx.slug || ctx.areaSlug ? { photo: ctx.prices.photo, drone: ctx.prices.drone, video: ctx.prices.video, bundle: ctx.prices.bundle } : null}
       days={bookingFormDays()}
       backHref={ctx.slug ? `/portfolio/${ctx.slug}` : ctx.areaSlug ? `https://www.lukashahn.media/${ctx.areaSlug}` : "https://www.lukashahn.media"}
     />

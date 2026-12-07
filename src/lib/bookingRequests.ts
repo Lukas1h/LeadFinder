@@ -151,7 +151,9 @@ function dayLabel(date: string): string {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).replace(",", "");
 }
 
-export type BookingRequestResult = { ok: true; firstName: string | null } | { ok: false; error: string };
+export type BookingRequestResult =
+  | { ok: true; firstName: string | null; items: { description: string; amount: number }[] }
+  | { ok: false; error: string };
 
 export async function submitBookingRequest(input: BookingRequestInput): Promise<BookingRequestResult> {
   const services = BOOKING_SERVICES.filter((s) => input.services?.includes(s));
@@ -196,7 +198,11 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
     .limit(2);
   const listingId = matches.length === 1 ? matches[0].id : null;
 
-  const items = bookingLineItemsFor(services, ctx.prices);
+  // Prices: an agent page's own (what that agent was shown). Otherwise the
+  // market of the city in the address, so a Portland listing booked from the
+  // main site gets Portland prices; no city = the page's (default) prices.
+  const prices = !ctx.slug && city ? (await pageFacts({ area: city }, null)).prices : ctx.prices;
+  const items = bookingLineItemsFor(services, prices);
   const when = dates.length ? dates.map(dayLabel).join(" · ") : "any day";
   const requestNote = [
     `Booked online ${toScheduleDateTime(new Date()).date}: ${services.join(" + ")}.`,
@@ -267,5 +273,5 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
 
   revalidatePath("/booked");
   revalidatePath("/agents");
-  return { ok: true, firstName: name.split(/\s+/)[0] || null };
+  return { ok: true, firstName: name.split(/\s+/)[0] || null, items };
 }
