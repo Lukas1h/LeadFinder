@@ -102,6 +102,8 @@ export interface MarketDef {
   drive: { startMinutes: number; minutesPerMile: number };
   /** {{area}} for its towns: "in the Portland area". */
   areaPhrase: string | null;
+  /** Lowercase town → its own {{area}} wording, beating areaPhrase there ("vancouver" → "in the Vancouver area"). */
+  townPhrases: Record<string, string>;
   /** A market agent's portfolio area ("the Portland area"), instead of their own town. */
   portfolioArea: string | null;
   /** The portfolio page's footer place line. */
@@ -528,7 +530,7 @@ export class MarketIndex {
   /** The {{area}} wording of a shooter market's town, or null (lib/areaPhrase.ts falls back to the home wording). */
   shooterAreaPhrase(city: string | null | undefined, state?: string | null): string | null {
     const m = this.shooterMarketForCity(city, state);
-    return m?.areaPhrase ?? null;
+    return m ? marketAreaPhrase(m, city) : null;
   }
 
   /** Every town grouped with this one by a shooter market, or null (lib/areaPhrase.ts citiesNear). */
@@ -536,6 +538,12 @@ export class MarketIndex {
     const m = this.shooterMarketForCity(city);
     return m ? Object.keys(m.cities) : null;
   }
+}
+
+/** A market's {{area}} for one of its towns: the town's own wording, else the market's. */
+export function marketAreaPhrase(m: MarketDef, city: string | null | undefined): string | null {
+  const key = normalizeCity(city);
+  return (key && m.townPhrases?.[key]) || m.areaPhrase;
 }
 
 /** A market's place in its lifecycle, as words for a badge. */

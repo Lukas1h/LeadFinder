@@ -54,6 +54,10 @@ export function MarketDialog({ mode, market }: { mode: "create" | "edit"; market
       string
     >,
     areaPhrase: market?.areaPhrase ?? "",
+    // One "town: wording" per line.
+    townPhrases: Object.entries(market?.townPhrases ?? {})
+      .map(([town, phrase]) => `${town}: ${phrase}`)
+      .join("\n"),
     portfolioArea: market?.portfolioArea ?? "",
     pageLocation: market?.pageLocation ?? "",
     vcardCity: market?.vcard?.city ?? "",
@@ -99,6 +103,13 @@ export function MarketDialog({ mode, market }: { mode: "create" | "edit"; market
       }
       if (mode === "edit") {
         input.areaPhrase = f.areaPhrase;
+        input.townPhrases = Object.fromEntries(
+          f.townPhrases
+            .split("\n")
+            .map((line) => line.split(":"))
+            .filter((parts) => parts.length >= 2)
+            .map(([town, ...rest]) => [town.trim(), rest.join(":").trim()])
+        );
         input.portfolioArea = f.portfolioArea;
         input.pageLocation = f.pageLocation;
         input.vcardCity = f.vcardCity;
@@ -219,6 +230,14 @@ export function MarketDialog({ mode, market }: { mode: "create" | "edit"; market
             <Field label="vCard note">
               <Input value={f.vcardNote} onChange={(e) => set("vcardNote", e.target.value)} />
             </Field>
+            <Field label="{{area}} per town" className="sm:col-span-2">
+              <Textarea
+                rows={2}
+                value={f.townPhrases}
+                onChange={(e) => set("townPhrases", e.target.value)}
+                placeholder="vancouver: in the Vancouver area"
+              />
+            </Field>
           </div>
         )}
 
@@ -240,9 +259,9 @@ export function MarketDialog({ mode, market }: { mode: "create" | "edit"; market
   );
 }
 
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
   return (
-    <div className="flex flex-col gap-1.5 min-w-0">
+    <div className={`flex flex-col gap-1.5 min-w-0 ${className ?? ""}`}>
       <Label className="text-xs text-muted-foreground">{label}</Label>
       {children}
     </div>

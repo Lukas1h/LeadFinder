@@ -188,9 +188,9 @@ on the **Markets** page (`/markets`): `key`, `label`, `kind` (`local` |
 `time_zone`, `base` town {name, lat, lng}, `cities` (lowercase town → [lat,
 lng]), `point_area` (radius miles around the base, optional lat/lng
 bounds), `area_codes`, `drive` {startMinutes, minutesPerMile},
-`area_phrase` ({{area}}; a few towns override it — Vancouver WA "in the
-Vancouver area", Springfield OR "here in the Eugene area", `CITY_OVERRIDES`
-in lib/areaPhrase.ts), `portfolio_area`, `page_location`, `vcard_city` /
+`area_phrase` ({{area}}), `town_phrases` (lowercase town → its own {{area}},
+beating `area_phrase` there — Portland: vancouver → "in the Vancouver area";
+edited in the market dialog), `portfolio_area`, `page_location`, `vcard_city` /
 `vcard_note`, `jobs_per_week`, `prices`, `listings_street_only`,
 `testimonial_name_only`, `launched_at`, `killed_at`, `notes`.
 **Street-only listings and the name-only testimonial are settings on each

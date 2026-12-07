@@ -1670,6 +1670,9 @@ export const markets = pgTable("markets", {
   areaCodes: text("area_codes").array().notNull().default(sql`'{}'::text[]`),
   drive: jsonb("drive").$type<{ startMinutes: number; minutesPerMile: number }>(),
   areaPhrase: text("area_phrase"),
+  // Lowercase town → its own {{area}} wording, beating area_phrase for that
+  // town (Portland: vancouver → "in the Vancouver area").
+  townPhrases: jsonb("town_phrases").$type<Record<string, string>>().notNull().default({}),
   portfolioArea: text("portfolio_area"),
   pageLocation: text("page_location"),
   vcardCity: text("vcard_city"),

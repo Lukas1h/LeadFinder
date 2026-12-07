@@ -82,6 +82,9 @@ function MarketCard({ market: m, shooters }: { market: MarketDef; shooters: Shoo
       {isShooter && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
           <Row k="{{area}}" v={m.areaPhrase} />
+          {Object.entries(m.townPhrases).map(([town, phrase]) => (
+            <Row key={town} k={`{{area}} in ${town}`} v={phrase} />
+          ))}
           <Row k="Portfolio" v={m.portfolioArea} />
           <Row k="Footer" v={m.pageLocation} />
           <Row k="vCard" v={m.vcard ? [m.vcard.city, m.vcard.note].filter(Boolean).join(" · ") : null} />

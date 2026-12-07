@@ -127,6 +127,8 @@ const marketInputSchema = z.object({
     })
     .optional(),
   areaPhrase: z.string().trim().nullish(),
+  /** Town → its own {{area}} wording; keys lowercased, blank wordings dropped. */
+  townPhrases: z.record(z.string(), z.string()).optional(),
   portfolioArea: z.string().trim().nullish(),
   pageLocation: z.string().trim().nullish(),
   vcardCity: z.string().trim().nullish(),
@@ -154,6 +156,14 @@ async function geocodeTown(name: string, state: string): Promise<{ lat: number; 
 /** Every town key lowercase, as lib/markets.ts matches them. */
 function lowercaseCities(cities: Record<string, [number, number]>): Record<string, [number, number]> {
   return Object.fromEntries(Object.entries(cities).map(([town, at]) => [town.trim().toLowerCase(), at]));
+}
+
+function cleanTownPhrases(phrases: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(phrases)
+      .map(([town, phrase]) => [town.trim().toLowerCase(), phrase.trim()])
+      .filter(([town, phrase]) => town && phrase)
+  );
 }
 
 /**
@@ -217,6 +227,7 @@ export async function saveMarket(input: MarketInput): Promise<{ error?: string }
       // A blank wording is filled from the base town, so a new market reads
       // right before Lukas has typed any of it.
       areaPhrase: text(m.areaPhrase) ?? `in the ${name} area`,
+      townPhrases: cleanTownPhrases(m.townPhrases ?? {}),
       portfolioArea: text(m.portfolioArea) ?? `the ${name} area`,
       pageLocation: text(m.pageLocation) ?? `${name}, ${stateName(state)}`,
       vcardCity: text(m.vcardCity) ?? name,
@@ -248,6 +259,7 @@ export async function saveMarket(input: MarketInput): Promise<{ error?: string }
         areaCodes: m.areaCodes,
         drive: m.drive,
         areaPhrase: m.areaPhrase === undefined ? undefined : text(m.areaPhrase),
+        townPhrases: m.townPhrases === undefined ? undefined : cleanTownPhrases(m.townPhrases),
         portfolioArea: m.portfolioArea === undefined ? undefined : text(m.portfolioArea),
         pageLocation: m.pageLocation === undefined ? undefined : text(m.pageLocation),
         vcardCity: m.vcardCity === undefined ? undefined : text(m.vcardCity),

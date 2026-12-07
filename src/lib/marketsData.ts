@@ -57,6 +57,7 @@ function toDef(row: MarketRow, people: (typeof shooters.$inferSelect)[]): Market
     areaCodes: row.areaCodes ?? [],
     drive: row.drive ?? DEFAULT_DRIVE,
     areaPhrase: row.areaPhrase,
+    townPhrases: row.townPhrases ?? {},
     portfolioArea: row.portfolioArea,
     pageLocation: row.pageLocation,
     vcard: row.vcardCity ? { city: row.vcardCity, note: row.vcardNote ?? "" } : null,
