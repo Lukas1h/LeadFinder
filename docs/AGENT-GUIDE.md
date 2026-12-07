@@ -1187,7 +1187,9 @@ next listing comes up (usually 1–4 weeks after first contact).
   every view so it applies to old links too: by the linked agent's area code
   — 541/458 → (541) 430-3372, 503/971 → (971) 480-3552, any California code
   → (916) 820-4640 — else the page's market (Portland → 971, a CA market →
-  916), else 541.
+  916), else 541. The website never shows 541 (his personal number): area
+  pages, `/book` without a link, and their vCards (`/api/area/...`) use
+  `website: true` → 916 for a CA market, else (971) 480-3552.
 - Agent page pricing (both styles, above the last section): a highlighted
   "Most booked" Interior & Exterior Photography $300 box with "Edited by
   hand, not AI" and "Next morning turnaround" as bullets under the name, and

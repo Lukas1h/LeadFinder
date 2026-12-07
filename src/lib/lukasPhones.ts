@@ -9,6 +9,10 @@
  * - any California area code → (916) 820-4640 (until there are more CA numbers)
  * An agent with no phone, or another area code, falls back to the page's
  * market: Portland → 971, a California market → 916, else 541.
+ *
+ * The website (lukashahn.media, its area pages, /book and their contact
+ * cards) never shows the 541 number, his personal one (Lukas, 2026-12-07):
+ * a California market → 916, anything else → 971.
  */
 
 export interface LukasPhone {
@@ -66,8 +70,11 @@ export function resolveLukasPhone(input: {
   agentPhone?: string | null;
   marketKey?: string | null;
   marketState?: string | null;
+  /** An area page / the website rather than an agent's own link. */
+  website?: boolean;
 }): string {
   if (isLukasPhone(input.myPhone)) return input.myPhone;
+  if (input.website) return (input.marketState ?? "").toUpperCase() === "CA" ? LUKAS_PHONE_916 : LUKAS_PHONE_971;
   const byAgent = lukasPhoneForAgentPhone(input.agentPhone);
   if (byAgent) return byAgent;
   if (input.marketKey === "portland") return LUKAS_PHONE_971;

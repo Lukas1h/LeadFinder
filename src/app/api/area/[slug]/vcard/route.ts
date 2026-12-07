@@ -10,7 +10,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   const mk = await getMarkets();
   const shooter = mk.shooterMarketForArea(page.area);
   const market = shooter ?? mk.get(mk.marketFor({ city: page.area }));
-  const phone = resolveLukasPhone({ myPhone: null, agentPhone: null, marketKey: market?.key, marketState: market?.state });
+  const phone = resolveLukasPhone({ myPhone: null, agentPhone: null, marketKey: market?.key, marketState: market?.state, website: true });
   return new Response(lukasVcard(shooter, phone), {
     headers: {
       "Content-Type": "text/vcard; charset=utf-8",

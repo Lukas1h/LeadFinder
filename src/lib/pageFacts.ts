@@ -10,14 +10,14 @@ import { resolvePortfolioPrices, type PortfolioPrices } from "@/lib/portfolioPri
  * resolved exactly as AgentPageView does: the booking form (lib/bookingRequests.ts)
  * prices its line items from this so they match the page the agent just read.
  */
-export async function pageFacts(c: PortfolioContent, agentPhone: string | null): Promise<{ area: string; prices: PortfolioPrices; phone: string; marketKey: string | null }> {
+export async function pageFacts(c: PortfolioContent, agentPhone: string | null, website = false): Promise<{ area: string; prices: PortfolioPrices; phone: string; marketKey: string | null }> {
   const area = c.area?.trim() || "Eugene";
   const mk = await getMarkets();
   const shooter = mk.shooterMarketForArea(area);
   const template = await templateForLinkArea(area, mk);
   const market = shooter ?? mk.get(mk.marketFor({ city: area }));
   const prices = resolvePortfolioPrices({ ...template?.content.prices, ...market?.prices, ...c.prices });
-  const phone = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state });
+  const phone = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website });
   return { area, prices, phone, marketKey: market?.key ?? null };
 }
 
