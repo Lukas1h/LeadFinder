@@ -7,7 +7,8 @@ import { stateName, UNASSIGNED, type Market, type MarketIndex, type MarketMessag
 // How Lukas says where he works, per city — his own wording (2026-10-04):
 // Portland metro is "in the Portland area"; Salem metro, where he's done
 // work, is "here in the Salem area"; Roseburg, Eugene and Springfield get
-// "here in" the city itself, and their smaller neighbors "here in the
+// "here in" the city itself (Springfield since 2026-12-07 says "here in the
+// Eugene area", Vancouver "in the Vancouver area"), and their smaller neighbors "here in the
 // Roseburg/Eugene area"; the Oregon coast is "here around the coast". Medford
 // is a regular area for him too. Anywhere else is "in the {City} area".
 const HAND_WRITTEN_PHRASES: [string, string[]][] = [
@@ -17,8 +18,9 @@ const HAND_WRITTEN_PHRASES: [string, string[]][] = [
     "fairview", "wood village", "gladstone", "cornelius", "forest grove", "north plains", "damascus",
     "sandy", "boring", "canby", "estacada", "scappoose", "st. helens", "st helens", "newberg", "aloha",
     "king city", "durham", "oak grove", "jennings lodge", "west slope", "raleigh hills", "garden home",
-    "vancouver", "camas", "washougal", "battle ground", "ridgefield",
+    "camas", "washougal", "battle ground", "ridgefield",
   ]],
+  ["in the Vancouver area", ["vancouver"]],
   ["here in the Salem area", [
     "salem", "keizer", "turner", "aumsville", "stayton", "sublimity", "silverton", "mount angel",
     "woodburn", "monmouth", "independence", "dallas", "jefferson", "gervais", "brooks", "mill city",
@@ -30,9 +32,8 @@ const HAND_WRITTEN_PHRASES: [string, string[]][] = [
     "tenmile", "green", "lookingglass", "days creek", "riddle", "winchester", "umpqua", "dillard",
   ]],
   ["here in Eugene", ["eugene"]],
-  ["here in Springfield", ["springfield"]],
   ["here in the Eugene area", [
-    "cottage grove", "creswell", "pleasant hill", "junction city", "coburg", "veneta", "lowell",
+    "springfield", "cottage grove", "creswell", "pleasant hill", "junction city", "coburg", "veneta", "lowell",
     "oakridge", "marcola", "harrisburg", "dexter", "elmira",
   ]],
   ["here around the coast", [
@@ -50,6 +51,25 @@ const HAND_WRITTEN_PHRASES: [string, string[]][] = [
   ]],
 ];
 
+// Towns whose wording beats even their shooter market's (Lukas, 2026-12-07):
+// Vancouver sits in the Portland market but says "in the Vancouver area";
+// Springfield says "here in the Eugene area". Keyed "city|state".
+const CITY_OVERRIDES: Record<string, string> = {
+  "vancouver|WA": "in the Vancouver area",
+  "springfield|OR": "here in the Eugene area",
+};
+
+function cityOverride(city: string | null | undefined, state?: string | null): string | null {
+  const name = city?.trim().toLowerCase();
+  if (!name) return null;
+  const st = state?.trim().toUpperCase();
+  for (const [k, phrase] of Object.entries(CITY_OVERRIDES)) {
+    const [c, s] = k.split("|");
+    if (c === name && (!st || st === s)) return phrase;
+  }
+  return null;
+}
+
 // Shooter markets' own wording (the markets table, via a MarketIndex) wins
 // over this list when one is passed; without one (client previews) this list
 // is all there is, which is why Portland keeps its hand-written towns.
@@ -60,6 +80,8 @@ export function areaPhrase(city: string | null | undefined, mk?: MarketIndex | n
   const name = city?.trim();
   if (!name) return null;
   const key = name.toLowerCase();
+  const fixed = cityOverride(name, state);
+  if (fixed) return fixed;
   const own = mk?.shooterAreaPhrase(key, state);
   if (own) return own;
   return AREA_PHRASES.find(([, cities]) => cities.includes(key))?.[0] ?? `in the ${name} area`;
@@ -77,6 +99,8 @@ export function placeAreaPhrase(
   mk?: MarketIndex | null,
   market?: Market | null
 ): string | null {
+  const fixed = cityOverride(place.city, place.state);
+  if (fixed) return fixed;
   const own = mk ? mk.get(market ?? mk.marketFor(place))?.areaPhrase : null;
   return own ?? areaPhrase(place.city, mk, place.state);
 }
@@ -111,7 +135,7 @@ export function marketMessageContext(
   const m = mk.get(key);
   const state = m?.state ?? (place.state?.trim() || "OR");
   return {
-    areaPhrase: m?.areaPhrase ?? areaPhrase(place.city, mk, place.state),
+    areaPhrase: cityOverride(place.city, place.state) ?? m?.areaPhrase ?? areaPhrase(place.city, mk, place.state),
     prices: mk.prices(key),
     stateName: stateName(state),
     coversState: key !== UNASSIGNED && state.toUpperCase() === "OR",
