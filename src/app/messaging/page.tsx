@@ -1,7 +1,8 @@
 import { Suspense } from "react";
 import { Plus, FlaskConical, Mail } from "lucide-react";
 import { db } from "@/db";
-import { isNull } from "drizzle-orm";
+import { getTableColumns, isNull } from "drizzle-orm";
+import { attachmentMetaSql } from "@/lib/attachments";
 import { messagePresets, messagePresetVariants, PRESET_TYPES, type PresetType, type MessageChannel } from "@/db/schema";
 import { ensureDefaultPresets, ensureAiDraftPresets } from "@/app/messageActions";
 import { ensureDefaultEmailPreset } from "@/app/composeEmailActions";
@@ -17,6 +18,8 @@ import { MessageHistoryCard } from "./MessageHistoryCard";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { PresetsSkeleton } from "./loading";
+
+const { attachments: _files, ...presetColumnsWithoutFiles } = getTableColumns(messagePresets);
 
 const TYPE_LABELS: Record<PresetType, string> = {
   initial_outreach: "Initial Outreach",
@@ -41,7 +44,14 @@ async function MessagingContent() {
   await ensureDefaultEmailPreset();
 
   const [storedPresets, variants, statsByVariant, messagingStats, recentSends, goal, mk] = await Promise.all([
-    db.select().from(messagePresets).where(isNull(messagePresets.archivedAt)).orderBy(messagePresets.createdAt),
+    // Names and sizes only: the files themselves are megabytes per template,
+    // and reading them on every page view used up the database's monthly
+    // network allowance (2026-12-07).
+    db
+      .select({ ...presetColumnsWithoutFiles, attachments: attachmentMetaSql })
+      .from(messagePresets)
+      .where(isNull(messagePresets.archivedAt))
+      .orderBy(messagePresets.createdAt),
     db.select().from(messagePresetVariants).orderBy(messagePresetVariants.createdAt),
     computeVariantStats(),
     computeMessagingStats(),
@@ -54,7 +64,7 @@ async function MessagingContent() {
   // PDFs) have no business in the page.
   const presets = storedPresets.map((p) => ({
     ...p,
-    attachments: p.attachments.map((a) => ({ ...a, content: "" })),
+    attachments: p.attachments.map((a) => ({ id: a.id, filename: a.filename, contentType: a.contentType, market: a.market, content: "" })),
   }));
 
   const variantsByPreset: Record<string, typeof variants> = {};

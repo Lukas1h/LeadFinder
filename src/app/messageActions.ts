@@ -1,5 +1,6 @@
 "use server";
 
+import type { AttachmentMeta } from "@/lib/attachments";
 import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import { variantsForMarket, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
@@ -122,7 +123,8 @@ export interface PresetOption {
   text: string;
   /** Only set for email options — see getComposeEmailOptions in composeEmailActions.ts. */
   subject?: string;
-  attachments?: PresetAttachment[];
+  /** Names and sizes only, for listing; the send reads the files itself. */
+  attachments?: AttachmentMeta[];
   /** Only set for email options, which span both types in one list — see getComposeEmailOptions. */
   type?: PresetType;
   recommended: boolean;

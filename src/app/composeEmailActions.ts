@@ -1,7 +1,7 @@
 "use server";
 
 import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
-import { attachmentsForMarket } from "@/lib/attachments";
+import { attachmentMetaSql, attachmentsForMarket } from "@/lib/attachments";
 import { variantsForMarket, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { marketMessageContext } from "@/lib/areaPhrase";
@@ -156,7 +156,9 @@ export async function getComposeEmailOptions(listingContext?: {
       presetId: messagePresets.id,
       presetName: messagePresets.name,
       presetType: messagePresets.type,
-      attachments: messagePresets.attachments,
+      // Names only (the dialogs list them; the send reads the files itself).
+      // The files were read once per variant here, megabytes each time.
+      attachments: attachmentMetaSql,
       ...CRITERIA_COLUMNS,
       variantId: messagePresetVariants.id,
       label: messagePresetVariants.label,
