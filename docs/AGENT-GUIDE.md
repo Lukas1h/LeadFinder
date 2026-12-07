@@ -755,7 +755,16 @@ Facebook/Instagram ads use an instant form. Two directions:
   action next to "Response to Text Message") uses it: regular variant A says
   flash photography and signs with 541 (local, regional, coast — Christian
   shoots flash); "Portland A" (971) and "Sacramento A" (916) drop the flash
-  claim, since their shooters do HDR. `{{area}}` is the send's
+  claim, since their shooters do HDR. It replaced "Response to Text
+  Message" as the email quick action on every outreach text (and the New agent
+  ones) on 2026-12-07. On the iPhone an email quick action is a sheet
+  (`EmailQuickSendView`): the address (prefilled, editable; a different one
+  replaces theirs on send unless another agent has it), then the Create
+  portfolio summary when the template has `{{portfolioLink}}`
+  (`usesPortfolioLink`; Next makes or saves the link), then the exact email
+  from `POST /api/app/v1/messages/:id/quick-actions/:presetId/preview`, then
+  Send (the same POST without /preview, with `portfolioLinkId` and the
+  previewed `variantId`). `{{area}}` is the send's
   shooter market's own `area_phrase` when it's in one (so a town only in the
   market's radius, like Winters, still says "in the Sacramento area"; AI
   drafts too, via `placeAreaPhrase`), else it uses the

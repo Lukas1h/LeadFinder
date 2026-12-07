@@ -953,6 +953,9 @@ struct QuickAction: Codable, Sendable, Identifiable, Hashable {
     /// Set for "Portfolio link": the button makes the agent's portfolio link
     /// (PortfolioQuickSendView) instead of opening a text.
     var builderHref: String?
+    /// True for an email whose template has {{portfolioLink}}: the email
+    /// sheet makes the link first. Missing on older servers.
+    var usesPortfolioLink: Bool?
 
     var id: String { presetId }
     var isEmail: Bool { channel == "email" }

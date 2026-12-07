@@ -20,11 +20,8 @@ struct MessageDetailView: View {
     @State private var error: String?
     @State private var confirmDeclined = false
     @State private var didApply = false
-    /// The email quick action waiting on its confirm or on an address.
-    @State private var pendingAction: QuickAction?
-    @State private var confirmEmail = false
-    @State private var askForEmail = false
-    @State private var typedEmail = ""
+    /// The email quick action whose sheet is open.
+    @State private var emailAction: QuickAction?
     @State private var chooseAction = false
     /// What each finished quick action did, by template id.
     @State private var actionNotes: [String: String] = [:]
@@ -93,7 +90,12 @@ struct MessageDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $askForEmail) { emailEntry }
+        .sheet(item: $emailAction) { action in
+            EmailQuickSendView(messageId: send.id, agent: emailAgent, action: action) { note in
+                actionNotes[action.presetId] = note
+                Task { await appState.messages.load(force: true) }
+            }
+        }
         .sheet(item: $openListing) { LeadListingSheet(listing: $0, agent: detail?.agent) }
         .sheet(item: $portfolioFor, onDismiss: {
             if closeAfterPortfolio { dismiss() }
@@ -103,17 +105,6 @@ struct MessageDetailView: View {
                 closeAfterPortfolio = done
                 Task { await appState.messages.load(force: true) }
             }
-        }
-        .confirmationDialog(
-            "Email \"\(pendingAction?.name ?? "")\" to \(detail?.agent?.email ?? "them")?",
-            isPresented: $confirmEmail,
-            titleVisibility: .visible,
-            presenting: pendingAction
-        ) { action in
-            Button("Send email") { Task { await sendEmail(action, email: nil) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("This emails \(send.recipient) now, from your address.")
         }
         .confirmationDialog("Quick actions", isPresented: $chooseAction, titleVisibility: .visible) {
             ForEach(quickActions) { action in
@@ -359,15 +350,7 @@ struct MessageDetailView: View {
             guard let agent = detail?.agent else { return }
             portfolioFor = PortfolioAgentMatch(id: agent.id, name: agent.name, phone: agent.phone ?? send.agentPhone, email: agent.email)
         } else if action.isEmail {
-            // An agent with an address on file is a confirm and one tap; without
-            // one the address has to be typed (or pasted) first, as on the web.
-            pendingAction = action
-            if detail?.agent?.email?.nilIfBlank != nil {
-                confirmEmail = true
-            } else {
-                typedEmail = ""
-                askForEmail = true
-            }
+            emailAction = action
         } else {
             Task { await sendText(action) }
         }
@@ -429,71 +412,15 @@ struct MessageDetailView: View {
         }
     }
 
-    private var emailEntry: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("agent@example.com", text: $typedEmail)
-                        .keyboard(.email)
-                        .contentType(.email)
-                        .autocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Paste from clipboard") {
-                        if let pasted = Platform.pasteboardString { typedEmail = Self.firstEmail(in: pasted) ?? typedEmail }
-                    }
-                } header: {
-                    Text("\(send.recipient) has no email on file")
-                } footer: {
-                    Text("Emails \"\(pendingAction?.name ?? "")\" there now, and saves the address to them.")
-                }
-                .listRowBackground(Theme.card)
-            }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
-            .tint(Theme.accent)
-            .navigationTitle(pendingAction?.name ?? "Send email")
-            .titleDisplay(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { askForEmail = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") {
-                        let email = typedEmail
-                        askForEmail = false
-                        if let action = pendingAction { Task { await sendEmail(action, email: email) } }
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(Self.firstEmail(in: typedEmail) == nil)
-                }
-            }
-        }
-        .presentationDetents([.medium])
-        .presentationBackground(Theme.background)
-    }
-
-    private static func firstEmail(in text: String) -> String? {
-        text.range(of: #"[^\s@<>()\"',;:]+@[^\s@<>()\"',;:]+\.[A-Za-z]{2,}"#, options: .regularExpression)
-            .map { String(text[$0]) }
-    }
-
-    private func sendEmail(_ action: QuickAction, email: String?) async {
-        isWorking = true
-        error = nil
-        defer { isWorking = false }
-        do {
-            let note = try await APIClient.shared.sendQuickActionEmail(
-                messageId: send.id,
-                presetId: action.presetId,
-                email: email
-            )
-            actionNotes[action.presetId] = note ?? "Emailed to \(send.recipient)."
-            await appState.messages.load(force: true)
-        } catch let apiError as APIError {
-            error = apiError.errorDescription
-        } catch {
-            self.error = error.localizedDescription
-        }
+    /// The agent the email sheet writes to, falling back to the send's phone.
+    private var emailAgent: PortfolioAgentMatch {
+        let agent = detail?.agent
+        return PortfolioAgentMatch(
+            id: agent?.id ?? "",
+            name: agent?.name ?? send.recipient,
+            phone: agent?.phone ?? send.agentPhone,
+            email: agent?.email
+        )
     }
 
     private func load() async {

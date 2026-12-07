@@ -69,39 +69,7 @@ struct PortfolioQuickSendView: View {
     // MARK: - Summary
 
     private func summary(_ d: PortfolioDraft) -> some View {
-        let page = [
-            d.afterSrc != nil ? "Before/after" : nil,
-            d.showOffer ? "$50 off" : nil,
-            d.showTourOfHomes ? "Tour of Homes" : nil,
-            d.ogImage != nil ? "own preview image" : nil,
-        ].compactMap { $0 }
-        let listings = d.listings.map { $0.address.nilIfBlank ?? "No address" }
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(agent.name?.nilIfBlank ?? d.firstName.nilIfBlank ?? "Their page")
-                    .font(.headline)
-                    .foregroundStyle(Theme.primaryText)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                BadgeChip(text: d.templateName ?? "No template", tint: d.templateName == nil ? Theme.tertiaryText : Theme.accent)
-            }
-            if let f = d.featured, d.featuredBookingId == f.bookingId {
-                row("star", "Featured: \([f.address, f.city?.nilIfBlank].compactMap { $0 }.joined(separator: ", "))")
-            }
-            row("person", [d.firstName.nilIfBlank.map { "\u{201C}\($0)\u{201D}" }, d.brokerage.nilIfBlank].compactMap { $0 }.joined(separator: " · ").nilIfBlank ?? "No name or brokerage")
-            row("mappin.and.ellipse", d.area.nilIfBlank ?? "No area")
-            row("house", listings.isEmpty ? "No listings" : "\(listings.count) listing\(listings.count == 1 ? "" : "s"): \(listings.joined(separator: " · "))")
-            row("checkmark.circle", page.isEmpty ? "No offer or Tour of Homes" : page.joined(separator: " · "))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-    }
-
-    private func row(_ icon: String, _ text: String) -> some View {
-        Label(text, systemImage: icon)
-            .font(.footnote)
-            .foregroundStyle(Theme.secondaryText)
-            .lineLimit(2)
+        PortfolioDraftSummary(draft: d, agentName: agent.name)
     }
 
     // MARK: - Buttons
@@ -201,4 +169,49 @@ struct PortfolioQuickSendView: View {
             error = message
         }
     }
+}
+
+/// The short summary card of a portfolio page, shared by the Create
+/// portfolio sheet and the email quick action's portfolio step.
+struct PortfolioDraftSummary: View {
+    let draft: PortfolioDraft
+    let agentName: String?
+
+    var body: some View {
+        let d = draft
+        let page = [
+            d.afterSrc != nil ? "Before/after" : nil,
+            d.showOffer ? "$50 off" : nil,
+            d.showTourOfHomes ? "Tour of Homes" : nil,
+            d.ogImage != nil ? "own preview image" : nil,
+        ].compactMap { $0 }
+        let listings = d.listings.map { $0.address.nilIfBlank ?? "No address" }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(agentName?.nilIfBlank ?? d.firstName.nilIfBlank ?? "Their page")
+                    .font(.headline)
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                BadgeChip(text: d.templateName ?? "No template", tint: d.templateName == nil ? Theme.tertiaryText : Theme.accent)
+            }
+            if let f = d.featured, d.featuredBookingId == f.bookingId {
+                row("star", "Featured: \([f.address, f.city?.nilIfBlank].compactMap { $0 }.joined(separator: ", "))")
+            }
+            row("person", [d.firstName.nilIfBlank.map { "\u{201C}\($0)\u{201D}" }, d.brokerage.nilIfBlank].compactMap { $0 }.joined(separator: " · ").nilIfBlank ?? "No name or brokerage")
+            row("mappin.and.ellipse", d.area.nilIfBlank ?? "No area")
+            row("house", listings.isEmpty ? "No listings" : "\(listings.count) listing\(listings.count == 1 ? "" : "s"): \(listings.joined(separator: " · "))")
+            row("checkmark.circle", page.isEmpty ? "No offer or Tour of Homes" : page.joined(separator: " · "))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    private func row(_ icon: String, _ text: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.footnote)
+            .foregroundStyle(Theme.secondaryText)
+            .lineLimit(2)
+    }
+
 }

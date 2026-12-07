@@ -309,17 +309,38 @@ actor APIClient {
     // MARK: - Quick actions
 
     /// An email quick action: **a real send**, so the only caller is the
-    /// message screen's confirm dialog. `email` is only used when the agent has
-    /// none on file. Returns the server's note, if any.
-    func sendQuickActionEmail(messageId: String, presetId: String, email: String?) async throws -> String? {
-        struct Body: Encodable, Sendable { let email: String? }
+    /// email sheet's Send button. A given `email` is saved to the agent
+    /// (replacing the one on file). Returns the server's note, if any.
+    func sendQuickActionEmail(messageId: String, presetId: String, email: String?, portfolioLinkId: String? = nil, variantId: String? = nil) async throws -> String? {
+        struct Body: Encodable, Sendable { let email: String?; let portfolioLinkId: String?; let variantId: String? }
         struct Result: Decodable, Sendable { let note: String? }
         return try await send(
             "POST",
             "api/app/v1/messages/\(messageId)/quick-actions/\(presetId)",
-            body: Body(email: email),
+            body: Body(email: email, portfolioLinkId: portfolioLinkId, variantId: variantId),
             as: Result.self
         ).note
+    }
+
+    struct QuickActionEmailPreview: Decodable, Sendable {
+        var to: String
+        var subject: String
+        var body: String
+        var variantId: String
+        var attachments: [String]
+        var inlinePhotos: Int
+    }
+
+    /// Renders an email quick action exactly as it would go. **Sends and
+    /// makes nothing.**
+    func previewQuickActionEmail(messageId: String, presetId: String, email: String?, portfolioLinkId: String?) async throws -> QuickActionEmailPreview {
+        struct Body: Encodable, Sendable { let email: String?; let portfolioLinkId: String? }
+        return try await send(
+            "POST",
+            "api/app/v1/messages/\(messageId)/quick-actions/\(presetId)/preview",
+            body: Body(email: email, portfolioLinkId: portfolioLinkId),
+            as: QuickActionEmailPreview.self
+        )
     }
 
     /// Records a text quick action. **It sends nothing**: called only when the
