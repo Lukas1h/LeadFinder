@@ -16,7 +16,11 @@ export const PHOTOS_MARKER = "{{photos}}";
 
 /** A job he just finished near the agent's town (lib/recentWork.ts), or a nudge to the site with nothing nearby. */
 export const RECENT_WORK_MARKER = "{{recentWork}}";
-/** The agent's portfolio page link, in the "Portfolio link" template's second text (replyActions.ts: portfolioLinkTexts). */
+/**
+ * The agent's portfolio page link: in the "Portfolio link" template's second
+ * text (replyActions.ts: portfolioLinkTexts), and in emails, where it's made
+ * as the email sends (lib/portfolioLinkEmail.ts).
+ */
 export const PORTFOLIO_LINK_MARKER = "{{portfolioLink}}";
 
 /**

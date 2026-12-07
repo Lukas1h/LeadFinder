@@ -5,6 +5,7 @@ import { and, desc, eq, isNotNull, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { agents, listings, messagePresets, messagePresetVariants, messageSends } from "@/db/schema";
 import { sendEmail } from "@/lib/mailer";
+import { fillPortfolioLink } from "@/lib/portfolioLinkEmail";
 import { renderMessageBody, renderSubject } from "@/lib/messageTemplate";
 import { getMarkets } from "@/lib/marketsData";
 import { marketMessageContext } from "@/lib/areaPhrase";
@@ -61,13 +62,9 @@ async function sendBulkTemplateEmail(
   const subject = renderSubject(variant.subject ?? "", name);
   // No listing here, so the variant's own market is the only market hint —
   // a Portland variant brings Portland prices, a regular one the defaults.
-  const body = renderMessageBody(
-    variant.body,
-    name,
-    null,
-    null,
-    null,
-    marketMessageContext(mk, { city: null }, variant.market)
+  const body = await fillPortfolioLink(
+    renderMessageBody(variant.body, name, null, null, null, marketMessageContext(mk, { city: null }, variant.market)),
+    existingAgent?.id ?? null
   );
 
   try {
@@ -254,16 +251,11 @@ export function registerMessagingTools(server: McpServer): void {
       const market = existingAgent
         ? (await agentMarkets([existingAgent.id])).get(existingAgent.id) ?? variant.market
         : variant.market;
-      const body =
+      const body = await fillPortfolioLink(
         bodyOverride ??
-        renderMessageBody(
-          variant.body,
-          name,
-          null,
-          null,
-          null,
-          marketMessageContext(mk, { city: null }, market)
-        );
+          renderMessageBody(variant.body, name, null, null, null, marketMessageContext(mk, { city: null }, market)),
+        existingAgent?.id ?? null
+      );
       if (!subject.trim()) return errorText("Subject is empty — pass subjectOverride or use a preset with a subject");
       if (!body.trim()) return errorText("Body is empty");
 

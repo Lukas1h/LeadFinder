@@ -33,6 +33,7 @@ import { agentMarkets } from "@/lib/agentMarket";
 import { resolvePendingInteraction, startPendingInteraction } from "@/app/agents/interactionActions";
 import { revalidatePath } from "next/cache";
 import { sendEmail } from "@/lib/mailer";
+import { fillPortfolioLink, PORTFOLIO_LINK_PREVIEW } from "@/lib/portfolioLinkEmail";
 import { PHOTOS_MARKER, PORTFOLIO_LINK_MARKER, RECENT_WORK_MARKER, renderMessageBody, renderSubject } from "@/lib/messageTemplate";
 import { recentWorkLine } from "@/lib/recentWork";
 import { emailFilesFor, splitEmailFiles } from "@/lib/emailPhotos";
@@ -172,7 +173,9 @@ async function loadQuickActions(
               marketMessageContext(mk, { city: who.city, state: who.state }, market)
             )
               .replaceAll(PHOTOS_MARKER, files.inlinePhotos.length > 0 ? `[${files.inlinePhotos.length} photos shown here]` : "")
-              .replaceAll(RECENT_WORK_MARKER, recentWork),
+              .replaceAll(RECENT_WORK_MARKER, recentWork)
+              // An email's link is made as it sends (lib/portfolioLinkEmail.ts).
+              .replaceAll(PORTFOLIO_LINK_MARKER, preset.channel === "email" ? PORTFOLIO_LINK_PREVIEW : PORTFOLIO_LINK_MARKER),
             subject: variant.subject ? renderSubject(variant.subject, who.agentName) : null,
             attachments: files.attachments,
             builderHref: opensBuilder ? `/portfolio-links/new?agent=${who.agentId}` : null,
@@ -451,14 +454,17 @@ export async function sendQuickActionEmail(
   if (!variant) return { error: `"${preset.name}" has no enabled variant` };
 
   const name = greetingName(row.send, agent.name, row.listingAgentName);
-  const body = renderMessageBody(
-    variant.body,
-    name,
-    row.address,
-    row.city,
-    null,
-    marketMessageContext(mk, { city: row.city, state: row.listingState }, market)
-  ).replaceAll(RECENT_WORK_MARKER, await recentWorkLine(row.city, mk));
+  const body = await fillPortfolioLink(
+    renderMessageBody(
+      variant.body,
+      name,
+      row.address,
+      row.city,
+      null,
+      marketMessageContext(mk, { city: row.city, state: row.listingState }, market)
+    ).replaceAll(RECENT_WORK_MARKER, await recentWorkLine(row.city, mk)),
+    agent.id
+  );
 
   try {
     await sendEmail({

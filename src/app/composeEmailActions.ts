@@ -27,8 +27,10 @@ import {
   renderMessageBody,
   renderSubject,
   AI_DRAFT_VARIANT_SENTINEL,
+  PORTFOLIO_LINK_MARKER,
 } from "@/lib/messageTemplate";
 import { sendEmail } from "@/lib/mailer";
+import { fillPortfolioLink } from "@/lib/portfolioLinkEmail";
 import { emailFilesFor } from "@/lib/emailPhotos";
 import { draftEmailMessage } from "@/lib/draftMessage";
 import type { PresetOption, MessageOptions } from "@/app/messageActions";
@@ -424,10 +426,16 @@ export interface SendListingEmailInput {
 export async function sendListingEmail(input: SendListingEmailInput): Promise<{ error?: string }> {
   const email = normalizeEmail(input.agentEmail);
   const subject = input.subject.trim();
-  const body = input.body.trim();
+  let body = input.body.trim();
   if (!EMAIL_RE.test(email)) return { error: "Enter a valid email address" };
   if (!subject) return { error: "Subject is required" };
   if (!body) return { error: "Message body is required" };
+  if (body.includes(PORTFOLIO_LINK_MARKER)) {
+    // {{portfolioLink}}: the listing's agent's page, else whoever has this address.
+    const [listing] = await db.select({ agentId: listings.agentId }).from(listings).where(eq(listings.id, input.listingId));
+    const [byEmail] = listing?.agentId ? [] : await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
+    body = await fillPortfolioLink(body, listing?.agentId ?? byEmail?.id ?? null);
+  }
 
   const [preset] = await db
     .select({ attachments: messagePresets.attachments, pitchesListing: messagePresets.pitchesListing })
@@ -601,12 +609,16 @@ export async function sendComposeEmail(input: SendComposeEmailInput): Promise<{ 
   const name = input.name.trim() ? normalizeName(input.name) : "";
   const email = normalizeEmail(input.email);
   const subject = input.subject.trim();
-  const body = input.body.trim();
+  let body = input.body.trim();
 
   if (!name) return { error: "Name is required" };
   if (!EMAIL_RE.test(email)) return { error: "Enter a valid email address" };
   if (!subject) return { error: "Subject is required" };
   if (!body) return { error: "Message body is required" };
+  if (body.includes(PORTFOLIO_LINK_MARKER)) {
+    const [known] = await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
+    body = await fillPortfolioLink(body, known?.id ?? null);
+  }
 
   const [preset] = await db
     .select({ attachments: messagePresets.attachments })

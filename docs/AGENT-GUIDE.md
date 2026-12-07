@@ -746,7 +746,16 @@ Facebook/Instagram ads use an instant form. Two directions:
   (`resolveLukasPhone`; Oregon sheets keep 541). Placeholders include `{{firstName}}`,
   `{{streetLower}}` (the street all lowercase), `{{area}}`, `{{city}}`, `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
   `{{bundlePrice}}` (the send's market's prices), `{{recentWork}}`, `{{portfolioLink}}` (`src/lib/messageTemplate.ts`;
-  only in the "Portfolio link" template's second text). `{{area}}` is the send's
+  in the "Portfolio link" template's second text, and in emails: since
+  2026-12-07 an email's `{{portfolioLink}}` is filled as it sends with the
+  agent's newest portfolio link, else a new one made as the builder would
+  prefill it — `src/lib/portfolioLinkEmail.ts`, on every email send path:
+  reply quick actions, both compose dialogs, the MCP email tools; with no
+  agent it's lukashahn.media). The "Samples + portfolio link" email (a quick
+  action next to "Response to Text Message") uses it: regular variant A says
+  flash photography and signs with 541 (local, regional, coast — Christian
+  shoots flash); "Portland A" (971) and "Sacramento A" (916) drop the flash
+  claim, since their shooters do HDR. `{{area}}` is the send's
   shooter market's own `area_phrase` when it's in one (so a town only in the
   market's radius, like Winters, still says "in the Sacramento area"; AI
   drafts too, via `placeAreaPhrase`), else it uses the
