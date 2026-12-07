@@ -947,9 +947,13 @@ Booking form (2026-12-06): agents book online instead of texting. `/book`
 also `r.lukashahn.media/book`) asks only four things: what (Photos / Drone /
 Video), the listing address (one line), which days work (chips for the next 14
 days, or "Any day"), and name + phone (prefilled from the agent on `?p=<agent
-page slug>`; `?a=<area slug>` from an area page). Linked from every agent page
-(header, pricing, closing section: `bookHref` in `AgentPageView`, tracked as
-`book_shoot`), every area page, and the main site's header. Submit = `POST
+page slug>`; `?a=<area slug>` from an area page). Save contact stays the
+agent page's one call to action (Lukas, 2026-12-06): Book is only a quiet
+secondary link, in the header from `sm` up and in the footer on phones (no
+room beside Save contact without squeezing the wordmark); `bookHref` in
+`AgentPageView`, tracked as `book_shoot`. Don't add Book buttons to the
+pricing or closing sections. Same on area pages; on the main site it's a
+"Book" item in the header nav. Submit = `POST
 /api/book` → `submitBookingRequest` (`src/lib/bookingRequests.ts`): finds the
 agent (a different agent owning the typed phone wins over the link's agent,
 else `resolveAgentId`), makes a **tentative** booking (`job_date` = 10:00 on the

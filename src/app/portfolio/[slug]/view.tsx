@@ -173,16 +173,6 @@ export async function AgentPageView({
               <PriceRow name="Walkthrough Video" price={formatPrice(prices.video)} />
               <PriceRow name="Photo + Video + Drone" price={formatPrice(prices.bundle)} />
             </div>
-            <div className="mt-8 flex justify-center">
-              <a
-                href={bookHref}
-                data-track="book_shoot"
-                data-track-detail="pricing"
-                className="inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-[#181A1C] px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
-              >
-                Book a shoot
-              </a>
-            </div>
           </div>
         </section>
   );
@@ -192,19 +182,22 @@ export async function AgentPageView({
       className={`${notoSerif.variable} ${outfit.variable} min-h-screen scroll-smooth bg-white font-[family-name:var(--font-portfolio-sans)] text-[#181A1C] antialiased`}
     >
       <header className="sticky top-0 z-50 border-b border-[#181A1C]/10 bg-white/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1152px] items-center justify-between gap-3 px-[clamp(16px,3vw,24px)] py-5 sm:gap-4">
+        <div className="mx-auto flex max-w-[1152px] items-center justify-between gap-4 px-[clamp(16px,3vw,24px)] py-5">
           <a href={homeHref ?? "#top"} className="flex flex-col leading-none text-[#181A1C]">
             <span className={`${serif} text-[clamp(24px,3vw,30px)] font-bold tracking-[-0.025em]`}>Hahn Media</span>
             <span className="mt-0.5 text-[10px] font-medium uppercase tracking-[0.3em] text-[#181A1C]/70">
               Real Estate Photo &amp; Video
             </span>
           </a>
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-3 sm:gap-6">
+            {/* Secondary: Save contact stays the page's one call to action. No room
+                next to it on a phone without squeezing the wordmark, so phones get
+                Book in the footer instead. */}
             <a
               href={bookHref}
               data-track="book_shoot"
               data-track-detail="header"
-              className="inline-flex min-h-11 items-center whitespace-nowrap border border-[#181A1C] bg-[#181A1C] px-3 text-[10px] font-medium uppercase tracking-[0.2em] text-white hover:bg-white hover:text-[#181A1C] sm:px-[22px] sm:text-xs sm:tracking-[0.3em]"
+              className="hidden text-xs font-medium uppercase tracking-[0.2em] text-[#181A1C]/60 underline-offset-4 hover:text-[#181A1C] hover:underline sm:inline"
             >
               Book
             </a>
@@ -212,9 +205,9 @@ export async function AgentPageView({
               href={`${apiBase}/vcard`}
               data-track="save_contact"
               data-track-detail="header"
-              className="inline-flex min-h-11 items-center whitespace-nowrap border border-[#181A1C] px-3 text-[10px] font-medium uppercase tracking-[0.2em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white sm:px-[22px] sm:text-xs sm:tracking-[0.3em]"
+              className="inline-flex min-h-11 items-center whitespace-nowrap border border-[#181A1C] px-[22px] text-xs font-medium uppercase tracking-[0.3em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white"
             >
-              Save<span className="hidden sm:inline">&nbsp;contact</span>
+              Save contact
             </a>
           </div>
         </div>
@@ -370,13 +363,16 @@ export async function AgentPageView({
 
         {pricingSection}
 
-        <SaveContact bookHref={bookHref} vcardHref={`${apiBase}/vcard`} firstName={firstName} showOffer={showOffer} phone={PHONE} tight={newStyle} />
+        <SaveContact vcardHref={`${apiBase}/vcard`} firstName={firstName} showOffer={showOffer} phone={PHONE} tight={newStyle} />
       </main>
       {tracker}
 
       <footer className="border-t border-[#181A1C]/10 px-4 py-7">
         <div className="mx-auto flex max-w-[1152px] flex-wrap justify-between gap-x-6 gap-y-2 text-[13px] text-[#181A1C]/62">
           <span>Hahn Media · Lukas Hahn</span>
+          <a href={bookHref} data-track="book_shoot" data-track-detail="footer" className="underline underline-offset-4 hover:text-[#181A1C] sm:hidden">
+            Book a shoot
+          </a>
           <span>{shooter?.pageLocation ?? "Eugene & Roseburg, Oregon"}</span>
           {servingTowns && servingTowns.length > 0 && <span className="w-full">Serving {servingTowns.join(", ")}</span>}
           {areaLinks && areaLinks.length > 0 && (
@@ -728,14 +724,12 @@ function ShooterPhotos({ name, photos, mobileSwap = [] }: { name: string; photos
  * preview of the contact card so the outcome is tangible.
  */
 function SaveContact({
-  bookHref,
   vcardHref,
   firstName,
   showOffer,
   phone,
   tight,
 }: {
-  bookHref: string;
   vcardHref: string;
   firstName: string | null;
   showOffer: boolean;
@@ -753,20 +747,12 @@ function SaveContact({
         <h2 className="font-[family-name:var(--font-portfolio-serif)] text-[clamp(28px,4vw,38px)] font-bold leading-[1.15] tracking-[-0.02em] text-balance">
           {firstName ? `Thanks for taking a look, ${firstName}!` : "Thanks for taking a look!"}
         </h2>
-        <p className="mt-3 text-[17px] leading-[1.55] text-pretty text-[#181A1C]/78">Book your next listing in a minute, or save my contact for later.</p>
-        <a
-          href={bookHref}
-          data-track="book_shoot"
-          data-track-detail="bottom"
-          className="mt-7 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-[#181A1C] px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
-        >
-          Book a shoot
-        </a>
+        <p className="mt-3 text-[17px] leading-[1.55] text-pretty text-[#181A1C]/78">Save my contact for when your next listing comes up.</p>
         <a
           href={vcardHref}
           data-track="save_contact"
           data-track-detail="bottom"
-          className="mt-3 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-white px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white"
+          className="mt-7 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-[#181A1C] px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
         >
           Save my contact
         </a>
