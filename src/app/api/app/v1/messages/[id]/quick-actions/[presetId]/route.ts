@@ -9,8 +9,11 @@ export const maxDuration = 60;
  * One of a message's quick actions (GET ../ lists them as `quickActions`).
  * What this does depends on the template's channel:
  *
- * - **email: this sends real email**, to the agent's address on file, or to
- *   `email` when they have none (it's then saved to them). Only ever called
+ * - **email: this sends real email**, to `email` when given (saved to them,
+ *   replacing the one on file unless another agent has it), else their
+ *   address on file. Optional `portfolioLinkId` (the link the Create
+ *   portfolio step made or saved) fills {{portfolioLink}}; `variantId` (from
+ *   ./preview) sends the wording that was previewed. Only ever called
  *   from the app's confirm dialog, which names the template and the address.
  * - **sms: this sends nothing.** The app has already put the text and the
  *   template's files in the Messages composer, and calls this once the
@@ -34,7 +37,10 @@ export const POST = withErrors(
 
     const body = await readJson(req);
     if (action.channel === "email") {
-      const result = await sendQuickActionEmail(id, presetId, optionalString(body.email, "email") ?? undefined);
+      const portfolioLinkId = optionalString(body.portfolioLinkId, "portfolioLinkId");
+      const variantId = optionalString(body.variantId, "variantId");
+      if ((portfolioLinkId && !isUuid(portfolioLinkId)) || (variantId && !isUuid(variantId))) return badRequest("portfolioLinkId and variantId must be uuids");
+      const result = await sendQuickActionEmail(id, presetId, optionalString(body.email, "email") ?? undefined, { portfolioLinkId, variantId });
       if (result.error) return badRequest(result.error);
       return Response.json({ ok: true, note: result.note ?? null });
     }

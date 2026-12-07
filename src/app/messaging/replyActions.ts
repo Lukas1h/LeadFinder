@@ -37,6 +37,7 @@ import { fillPortfolioLink, PORTFOLIO_LINK_PREVIEW } from "@/lib/portfolioLinkEm
 import { PHOTOS_MARKER, PORTFOLIO_LINK_MARKER, RECENT_WORK_MARKER, renderMessageBody, renderSubject } from "@/lib/messageTemplate";
 import { recentWorkLine } from "@/lib/recentWork";
 import { emailFilesFor, splitEmailFiles } from "@/lib/emailPhotos";
+import { portfolioUrl } from "@/lib/portfolioLink";
 import { normalizeEmail, EMAIL_RE } from "@/lib/normalize";
 import { coldFollowUpSince, setAgentRelationshipStatus } from "@/lib/agentIdentity";
 
@@ -86,6 +87,8 @@ export interface QuickAction {
    * (recordPortfolioLinkText) once a link exists.
    */
   builderHref: string | null;
+  /** An email with {{portfolioLink}}: the phone shows the Create portfolio step before it sends. */
+  usesPortfolioLink: boolean;
 }
 
 /**
@@ -179,6 +182,7 @@ async function loadQuickActions(
             subject: variant.subject ? renderSubject(variant.subject, who.agentName) : null,
             attachments: files.attachments,
             builderHref: opensBuilder ? `/portfolio-links/new?agent=${who.agentId}` : null,
+            usesPortfolioLink: preset.channel === "email" && variant.body.includes(PORTFOLIO_LINK_MARKER),
           },
         ];
       })
@@ -402,37 +406,28 @@ export async function markSendReply(
 }
 
 /**
- * An email quick action ("Send samples"): emails that template to the agent,
- * saves the address if it's new, and records the reply. `emailInput` is only
- * read when the agent has no email on file.
- *
- * **Sends real email.** Only ever called from a button press on the message.
+ * How an email quick action goes out, beyond the template: the address
+ * (typed or pasted, forgiving: "Sure! jane@x.com" still finds it; blank =
+ * the one on file), the portfolio link for {{portfolioLink}} (one the phone
+ * just made or saved; none = their newest, else a new prefilled one at send),
+ * and the variant a preview showed, so the send matches it.
  */
-export async function sendQuickActionEmail(
-  sendId: string,
-  presetId: string,
-  emailInput?: string
-): Promise<{ error?: string; note?: string }> {
+export interface QuickEmailOptions {
+  email?: string | null;
+  portfolioLinkId?: string | null;
+  variantId?: string | null;
+}
+
+/** An email quick action rendered for sending or previewing. Makes nothing. */
+async function prepareQuickActionEmail(sendId: string, presetId: string, opts: QuickEmailOptions) {
   const row = await loadSend(sendId);
-  if (!row?.agent) return { error: "This message has no agent attached" };
-  if (!row.quickActionPresetIds.includes(presetId)) return { error: "That isn't one of this template's quick actions" };
+  if (!row?.agent) return { error: "This message has no agent attached" } as const;
+  if (!row.quickActionPresetIds.includes(presetId)) return { error: "That isn't one of this template's quick actions" } as const;
   const agent = row.agent;
 
-  // Forgiving about what got pasted: "Sure! jane@x.com" still finds the address.
-  const typed = (emailInput ?? "").match(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[a-z]{2,}/i)?.[0] ?? "";
-  const email = agent.email ?? normalizeEmail(typed);
-  if (!EMAIL_RE.test(email)) return { error: "That isn't a valid email address" };
-
-  // The address can already sit on another record of the same person (an
-  // email-only row from the cold email run). Send anyway; just don't move it.
-  let emailOwner: string | null = null;
-  if (!agent.email) {
-    const [owner] = await db
-      .select({ name: agents.name })
-      .from(agents)
-      .where(and(eq(agents.email, email), ne(agents.id, agent.id)));
-    if (owner) emailOwner = owner.name ?? "another agent";
-  }
+  const typed = (opts.email ?? "").match(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[a-z]{2,}/i)?.[0] ?? "";
+  const email = typed ? normalizeEmail(typed) : (agent.email ?? "");
+  if (!EMAIL_RE.test(email)) return { error: "That isn't a valid email address" } as const;
 
   const [preset] = await db
     .select({
@@ -445,35 +440,111 @@ export async function sendQuickActionEmail(
     })
     .from(messagePresets)
     .where(eq(messagePresets.id, presetId));
-  if (!preset || !preset.enabled) return { error: "That template is gone or switched off" };
-  if (preset.channel !== "email") return { error: `"${preset.name}" is a text, not an email` };
+  if (!preset || !preset.enabled) return { error: "That template is gone or switched off" } as const;
+  if (preset.channel !== "email") return { error: `"${preset.name}" is a text, not an email` } as const;
 
   const mk = await getMarkets();
   const market = await sendMarket(mk, row);
-  const variant = (await nextVariants([preset.id], market)).get(preset.id);
-  if (!variant) return { error: `"${preset.name}" has no enabled variant` };
+  let variant = (await nextVariants([preset.id], market)).get(preset.id);
+  if (opts.variantId && opts.variantId !== variant?.id) {
+    const [pinned] = await db
+      .select({ id: messagePresetVariants.id, subject: messagePresetVariants.subject, body: messagePresetVariants.body, market: messagePresetVariants.market })
+      .from(messagePresetVariants)
+      .where(and(eq(messagePresetVariants.id, opts.variantId), eq(messagePresetVariants.presetId, preset.id), eq(messagePresetVariants.enabled, true)));
+    if (pinned) variant = pinned;
+  }
+  if (!variant) return { error: `"${preset.name}" has no enabled variant` } as const;
+
+  let linkUrl: string | null = null;
+  if (opts.portfolioLinkId) {
+    const [link] = await db
+      .select({ slug: portfolioLinks.slug })
+      .from(portfolioLinks)
+      .where(and(eq(portfolioLinks.id, opts.portfolioLinkId), eq(portfolioLinks.agentId, agent.id)));
+    if (!link) return { error: "That portfolio link isn't theirs or is gone" } as const;
+    linkUrl = portfolioUrl(link.slug);
+  }
 
   const name = greetingName(row.send, agent.name, row.listingAgentName);
-  const body = await fillPortfolioLink(
-    renderMessageBody(
-      variant.body,
-      name,
-      row.address,
-      row.city,
-      null,
-      marketMessageContext(mk, { city: row.city, state: row.listingState }, market)
-    ).replaceAll(RECENT_WORK_MARKER, await recentWorkLine(row.city, mk)),
-    agent.id
-  );
+  const body = renderMessageBody(
+    variant.body,
+    name,
+    row.address,
+    row.city,
+    null,
+    marketMessageContext(mk, { city: row.city, state: row.listingState }, market)
+  ).replaceAll(RECENT_WORK_MARKER, await recentWorkLine(row.city, mk));
+  const files = await emailFilesFor(variant.id, preset.attachments);
+  return {
+    row,
+    agent,
+    preset,
+    variant,
+    email,
+    name,
+    subject: renderSubject(variant.subject ?? "", name),
+    body: linkUrl ? body.replaceAll(PORTFOLIO_LINK_MARKER, linkUrl) : body,
+    files,
+  } as const;
+}
+
+/**
+ * The email a quick action would send, exactly: address, subject, body (the
+ * link filled in when `portfolioLinkId` is given) and file names. Sends and
+ * makes nothing; pass `variantId` back to the send so it matches.
+ */
+export async function previewQuickActionEmail(
+  sendId: string,
+  presetId: string,
+  opts: QuickEmailOptions = {}
+): Promise<{ error?: string; preview?: { to: string; subject: string; body: string; variantId: string; attachments: string[]; inlinePhotos: number } }> {
+  const p = await prepareQuickActionEmail(sendId, presetId, opts);
+  if ("error" in p) return { error: p.error };
+  return {
+    preview: {
+      to: p.email,
+      subject: p.subject,
+      body: p.body.replaceAll(PHOTOS_MARKER, p.files.inlinePhotos.length > 0 ? `[${p.files.inlinePhotos.length} photos shown here]` : ""),
+      variantId: p.variant.id,
+      attachments: p.files.attachments.map((a) => a.filename ?? "file"),
+      inlinePhotos: p.files.inlinePhotos.length,
+    },
+  };
+}
+
+/**
+ * An email quick action ("Send samples"): emails that template to the agent
+ * and records the reply. A typed address that isn't the one on file becomes
+ * theirs (replacing it) unless another agent already has it.
+ *
+ * **Sends real email.** Only ever called from a button press on the message.
+ */
+export async function sendQuickActionEmail(
+  sendId: string,
+  presetId: string,
+  emailInput?: string,
+  opts: Omit<QuickEmailOptions, "email"> = {}
+): Promise<{ error?: string; note?: string }> {
+  const p = await prepareQuickActionEmail(sendId, presetId, { ...opts, email: emailInput });
+  if ("error" in p) return { error: p.error };
+  const { row, agent, preset, variant, email, name, subject, files } = p;
+
+  // The address can already sit on another record of the same person (an
+  // email-only row from the cold email run). Send anyway; just don't move it.
+  let emailOwner: string | null = null;
+  if (agent.email !== email) {
+    const [owner] = await db
+      .select({ name: agents.name })
+      .from(agents)
+      .where(and(eq(agents.email, email), ne(agents.id, agent.id)));
+    if (owner) emailOwner = owner.name ?? "another agent";
+  }
+
+  // {{portfolioLink}} with no link picked: their newest, else a new one.
+  const body = await fillPortfolioLink(p.body, agent.id);
 
   try {
-    await sendEmail({
-      to: email,
-      toName: name,
-      subject: renderSubject(variant.subject ?? "", name),
-      text: body,
-      ...(await emailFilesFor(variant.id, preset.attachments)),
-    });
+    await sendEmail({ to: email, toName: name, subject, text: body, ...files });
   } catch (err) {
     console.error("sendQuickActionEmail: send failed", err);
     return { error: "Couldn't send the email — check the address and try again." };
@@ -482,7 +553,7 @@ export async function sendQuickActionEmail(
   const now = new Date();
   await db
     .update(agents)
-    .set({ lastContactedAt: now, ...(!agent.email && !emailOwner ? { email } : {}) })
+    .set({ lastContactedAt: now, ...(agent.email !== email && !emailOwner ? { email } : {}) })
     .where(eq(agents.id, agent.id));
   await db.insert(messageSends).values({
     listingId: row.send.listingId,
