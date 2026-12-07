@@ -8,6 +8,7 @@ import { normalizePhone, normalizeName } from "@/lib/normalize";
 import { attributeBookingToSend } from "@/lib/agentIdentity";
 import { refreshBookingAirspace } from "@/lib/airspace";
 import { geocodeBooking } from "@/lib/geocode";
+import { reportBookedForAgent } from "@/lib/meta";
 import { after } from "next/server";
 import { text, errorText } from "./shared";
 import { applyDateTentative, initialStage, reopenBookingStage, setBookingStage } from "@/lib/bookingStage";
@@ -199,6 +200,8 @@ export function registerBookingTools(server: McpServer): void {
       // The booking's map position, for the "Shot one near you" feed: after
       // the reply, so a slow map lookup doesn't hold it up.
       after(() => geocodeBooking(booking.id));
+      // A Meta lead who booked: tell Meta (lib/meta.ts).
+      after(() => reportBookedForAgent(contactAgentId));
 
       const joined = await joinedBooking(booking.id);
       return text(joined);

@@ -1890,3 +1890,47 @@ export const verticalEvents = pgTable("vertical_events", {
   detail: text("detail"),
   at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Meta (Facebook/Instagram) instant-form leads, one row per form fill
+// (src/lib/meta.ts, docs/AGENT-GUIDE.md "Meta lead ads"). The leadgen webhook
+// inserts the row; the answers are then fetched from the Graph API and the
+// agent found or created. When that agent books, the booking is reported back
+// to Meta's Conversions API as a CRM stage so the ads optimize for real jobs.
+export const metaLeads = pgTable("meta_leads", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // Meta's lead id: the key the Conversions API matches a CRM event on.
+  leadgenId: text("leadgen_id").notNull().unique(),
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  pageId: text("page_id"),
+  formId: text("form_id"),
+  adId: text("ad_id"),
+  adName: text("ad_name"),
+  adsetId: text("adset_id"),
+  adsetName: text("adset_name"),
+  campaignId: text("campaign_id"),
+  campaignName: text("campaign_name"),
+  platform: text("platform"),
+  isOrganic: boolean("is_organic"),
+  // The form's answers as Meta sent them: [{ name, values: [] }].
+  fieldData: jsonb("field_data").$type<{ name: string; values: string[] }[]>(),
+  name: text("name"),
+  phone: text("phone"),
+  email: text("email"),
+  // When the agent submitted the form (Meta's created_time).
+  leadCreatedAt: timestamp("lead_created_at", { withTimezone: true }),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  // Set once the answers are fetched and the agent linked. Null + fetchError =
+  // retried by the meta cron (up to fetchAttempts 5).
+  processedAt: timestamp("processed_at", { withTimezone: true }),
+  fetchError: text("fetch_error"),
+  fetchAttempts: integer("fetch_attempts").notNull().default(0),
+  // The "Lead" stage event sent to the Conversions API on intake.
+  leadEventSentAt: timestamp("lead_event_sent_at", { withTimezone: true }),
+  // The first booking of this agent's made after the form fill, and when it
+  // went to Meta as the "Booked" stage (bookedEventError if Meta refused).
+  bookingId: uuid("booking_id").references(() => bookings.id, { onDelete: "set null" }),
+  bookedEventSentAt: timestamp("booked_event_sent_at", { withTimezone: true }),
+  bookedEventError: text("booked_event_error"),
+});
+
+export type MetaLead = typeof metaLeads.$inferSelect;

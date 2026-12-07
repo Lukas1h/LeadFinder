@@ -638,6 +638,39 @@ badge next to the relationship badge wherever an agent appears (web
 Matching people: match on phone or email first. Names repeat (there are 60+
 Lisas), and one person can have a phone-only and an email-only record.
 
+**Meta lead ads** (since 2026-12-06, `src/lib/meta.ts`): the Sacramento
+Facebook/Instagram ads use an instant form. Two directions:
+- **In:** Meta's `leadgen` Page webhook posts to `/api/webhooks/meta`
+  (GET = subscribe handshake with `META_VERIFY_TOKEN`; POST signed
+  `X-Hub-Signature-256` with `META_APP_SECRET`). Each lead gets a
+  `meta_leads` row (`leadgen_id` unique, so Meta's retries are no-ops), then
+  its answers are fetched from the Graph API (`META_ACCESS_TOKEN`, Page or
+  system-user token with `leads_retrieval`) and stored (`field_data`, `name`,
+  `phone`, `email`, ad/ad set/campaign ids and names). The agent is matched by
+  phone, then email, and missing name/phone/email/`home_city` filled in; else
+  created. A form fill moves `cold`/`warm`/`declined`/`ignored` to
+  `interested` (it's a raised hand). An inbound `other` interaction ("Filled
+  out the Meta instant form (campaign / ad). <custom answers>") is logged and
+  Lukas gets a "New Meta lead" push. **Nothing is sent to the agent**: he
+  contacts them himself (hard rule 1).
+- **Out:** CRM stage events to Meta's Conversions API on the dataset the
+  forms use (`META_DATASET_ID`; token `META_CAPI_ACCESS_TOKEN`, else
+  `META_ACCESS_TOKEN`), `action_source: system_generated`, matched on
+  `user_data.lead_id` (plus hashed email/phone): **Lead** on intake
+  (`lead_event_sent_at`), **Booked** once that agent has a booking created
+  after the form fill (`booking_id`, `booked_event_sent_at`, value = the
+  booking's line-item total in USD; `booked_event_error` if Meta refused).
+  Set the ad set's goal to Conversion leads with "Booked" as the stage and
+  Meta optimizes for agents who book.
+- **When:** `createBooking` (web, iPhone) and MCP `create_booking` call
+  `reportBookedForAgent` right after; the `meta` cron (every 15 min) retries
+  leads whose answers didn't load (`fetch_error`, up to 5 `fetch_attempts`)
+  and catches bookings whose contact was set later, for leads from the last
+  90 days. Without the env vars nothing is sent (`META_TEST_EVENT_CODE` routes
+  events to Events Manager's Test events).
+- Query: `select name, phone, campaign_name, received_at, booked_event_sent_at
+  from meta_leads order by received_at desc`.
+
 ### Messages and contact history
 
 - `message_presets` / `message_preset_variants`: text and email templates,
@@ -1309,6 +1342,7 @@ from portfolio_links l left join agents a on a.id=l.agent_id order by l.created_
 | Other verticals | `src/lib/verticals.ts`, `src/app/verticals/`, `src/app/roofing/[slug]/`, `src/app/api/vertical/` |
 | Finances | `src/lib/finance/`, `src/app/finances/` |
 | Photo editor (Gemini; two presets: Bright interior, Sunset exterior) | `src/lib/photoPresets.ts`, `src/lib/photoEdit.ts`, `src/app/photo-editor/` |
+| Meta lead ads (webhook in, Conversions API out) | `src/lib/meta.ts`, `src/app/api/webhooks/meta/`, `src/app/api/cron/meta/` |
 | Push to Lukas's devices | `src/lib/push.ts`, `scripts/notify-me.mjs` |
 | MCP tools (same rules, for reference) | `src/mcp/tools/` |
 | Crons | `vercel.json`, `src/app/api/cron/` |

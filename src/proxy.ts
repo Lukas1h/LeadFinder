@@ -61,7 +61,7 @@ function markGalleryView(headers: Headers): Headers {
 //   /api/site-listings…     the main website's "Recent listings": jobs
 //                           Lukas picked to show publicly, and their photos
 //   /api/unsubscribe        signed token in the URL, from an email footer
-//   /api/webhooks/…         Svix-signed (AgentMail)
+//   /api/webhooks/…         Svix-signed (AgentMail), Square/Meta HMAC-signed
 //   /api/cron/…             CRON_SECRET
 //   /api/import-listing     IMPORT_SHARE_SECRET; called by an iOS Shortcut,
 //                           which sends no cookies

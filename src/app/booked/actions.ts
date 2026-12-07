@@ -19,6 +19,7 @@ import { attributeBookingToSend } from "@/lib/agentIdentity";
 import { estimateDriveTime } from "@/lib/driveTime";
 import { refreshBookingAirspace } from "@/lib/airspace";
 import { geocodeBooking } from "@/lib/geocode";
+import { reportBookedForAgent } from "@/lib/meta";
 import { loadBookingCosts } from "@/lib/finance/bookingCosts";
 import { shootersByBookingId } from "@/lib/shooterReads";
 import { getMarkets } from "@/lib/marketsData";
@@ -160,6 +161,8 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
   after(() => refreshBookingAirspace(booking.id));
   // The booking's map position, for the "Shot one near you" feed.
   after(() => geocodeBooking(booking.id));
+  // A Meta lead who booked: tell Meta, so the ads learn who turns into jobs.
+  after(() => reportBookedForAgent(contactAgentId));
 
   // Credit the outreach that won the job, so a preset variant gets the revenue
   // it actually produced — see attributeBookingToSend.
