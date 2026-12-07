@@ -71,6 +71,7 @@ export default async function AreaPage({ params }: { params: Promise<{ slug: str
       <AgentPageView content={content} slug={null} agentPhone={null} apiBase={`/api/area/${page.slug}`} tracker={null} servingTowns={page.towns}
         intro={page.intro}
         homeHref="/"
+        bookHref={`/book?a=${page.slug}`}
         areaLinks={AREA_PAGES.filter((a) => a.slug !== page.slug).map((a) => ({ href: `/${a.slug}`, label: a.label }))}
       />
     </>

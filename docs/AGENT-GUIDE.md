@@ -942,6 +942,27 @@ Dropbox calls go through `withDropboxRetry` (`src/lib/dropbox.ts`): 429 (with
 Retry-After), 5xx and network errors retry, so a big gallery's burst of
 thumbnail calls no longer shows broken photos.
 
+Booking form (2026-12-06): agents book online instead of texting. `/book`
+(`src/app/book`, public; `lukashahn.media/book` via the main site's rewrite,
+also `r.lukashahn.media/book`) asks only four things: what (Photos / Drone /
+Video), the listing address (one line), which days work (chips for the next 14
+days, or "Any day"), and name + phone (prefilled from the agent on `?p=<agent
+page slug>`; `?a=<area slug>` from an area page). Linked from every agent page
+(header, pricing, closing section: `bookHref` in `AgentPageView`, tracked as
+`book_shoot`), every area page, and the main site's header. Submit = `POST
+/api/book` → `submitBookingRequest` (`src/lib/bookingRequests.ts`): finds the
+agent (a different agent owning the typed phone wins over the link's agent,
+else `resolveAgentId`), makes a **tentative** booking (`job_date` = 10:00 on the
+first day picked, notes = "Booked online …: what. Days that work: …"), line
+items at that page's prices (`pageFacts`, `src/lib/pageFacts.ts`; all three =
+the bundle), links an existing listing only on an exact unbooked address
+match, logs an inbound interaction, bumps the relationship to booked, credits
+the send, pushes Lukas "<name> booked a shoot", and stores what they picked in
+`booking_requests` (`services`, `preferred_dates`, `address` as typed,
+`notes`, `portfolio_link_id` / `area_slug`). Lukas then matches the days to a
+shooter and **Confirm date** (or texts them another day). `website` in the
+body is a honeypot.
+
 Booking credit: `attributeBookingToSend()` in `src/lib/agentIdentity.ts`
 links a booking to the outreach send that won it.
 

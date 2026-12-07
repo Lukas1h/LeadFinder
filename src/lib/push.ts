@@ -136,7 +136,7 @@ export async function notifyPortfolioAction(linkId: string, agentName: string | 
   const who = agentName ?? "Someone";
   await broadcast({
     title: action === "save_contact" ? `${who} saved your contact` : `${who} tapped Book a shoot`,
-    body: action === "save_contact" ? "From their portfolio page" : "Their text to you should be on its way",
+    body: action === "save_contact" ? "From their portfolio page" : "They opened the booking form",
     url: `/portfolio-links/${linkId}`,
   });
 }

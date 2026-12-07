@@ -60,6 +60,7 @@ function markGalleryView(headers: Headers): Headers {
 //   /upload/…, /api/upload/… a shooter's upload page, gated by upload token
 //   /api/site-listings…     the main website's "Recent listings": jobs
 //                           Lukas picked to show publicly, and their photos
+//   /book, /api/book        the public booking form and its submit (lib/bookingRequests.ts)
 //   /api/unsubscribe        signed token in the URL, from an email footer
 //   /api/webhooks/…         Svix-signed (AgentMail), Square/Meta HMAC-signed
 //   /api/cron/…             CRON_SECRET
@@ -78,6 +79,8 @@ function markGalleryView(headers: Headers): Headers {
 // to anyone again.
 const PUBLIC_PATHS = new Set([
   "/login",
+  "/book",
+  "/api/book",
   "/api/unsubscribe",
   "/api/import-listing",
   "/api/mcp",
@@ -152,7 +155,7 @@ export async function proxy(req: NextRequest) {
     // domain (the admin app's own aliases, or someone who bookmarked an old
     // link) still needs to be chrome-less — same header, same single source
     // of truth in layout.tsx.
-    if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/portfolio/") || pathname.startsWith("/area/") || VERTICAL_PREFIXES.some((p) => pathname.startsWith(p))) {
+    if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/portfolio/") || pathname.startsWith("/area/") || pathname === "/book" || VERTICAL_PREFIXES.some((p) => pathname.startsWith(p))) {
       return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
     }
     return NextResponse.next();
@@ -175,6 +178,10 @@ export async function proxy(req: NextRequest) {
     } catch (err) {
       console.error("proxy: portfolio slug lookup failed", err);
     }
+    return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
+  }
+  // The booking form (src/app/book); lukashahn.media/book is forwarded here by the main site.
+  if (pathname === "/book") {
     return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
   }
   // A shooter's upload page (src/app/upload/[token]); the page checks the token.

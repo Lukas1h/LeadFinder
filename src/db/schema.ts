@@ -1934,3 +1934,30 @@ export const metaLeads = pgTable("meta_leads", {
 });
 
 export type MetaLead = typeof metaLeads.$inferSelect;
+
+// A shoot asked for on the booking form (/book, src/app/book; lib/bookingRequests.ts)
+// instead of by text. Opened from an agent page (?p=<slug>), an area page
+// (?a=<area slug>) or the main site's /book. Each one makes a tentative
+// booking straight away (stage `tentative`, job_date = the first day that
+// works); this row keeps what they picked, for Lukas to match against his
+// shooters' days before he confirms. Deliberately minimal: what, where,
+// which days, name and phone.
+export const bookingRequests = pgTable("booking_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  bookingId: uuid("booking_id").references(() => bookings.id, { onDelete: "set null" }),
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  portfolioLinkId: uuid("portfolio_link_id").references(() => portfolioLinks.id, { onDelete: "set null" }),
+  areaSlug: text("area_slug"),
+  name: text("name").notNull(),
+  phone: text("phone").notNull(),
+  // As typed ("123 Main St, Sacramento").
+  address: text("address").notNull(),
+  // "photos" | "drone" | "video", as picked.
+  services: text("services").array().notNull(),
+  // Pacific dates ("2026-12-09") that work for them; empty = any day.
+  preferredDates: text("preferred_dates").array().notNull(),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type BookingRequest = typeof bookingRequests.$inferSelect;

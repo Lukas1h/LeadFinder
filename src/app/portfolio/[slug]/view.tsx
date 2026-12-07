@@ -11,9 +11,9 @@ import { BeforeAfterSlider, ListingCard, LoopVideo, MutableVideo } from "./clien
 import { FeaturedShootSection } from "./featured";
 import { getFeaturedShoot } from "@/lib/portfolioFeatured";
 import { formatPrice, resolvePortfolioPrices, type PortfolioPrices } from "@/lib/portfolioPrices";
-import { templateForArea } from "@/app/portfolio-links/actions";
-import { inArea, type MarketIndex, type ShooterMarket } from "@/lib/markets";
+import { inArea, type ShooterMarket } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
+import { templateForLinkArea } from "@/lib/pageFacts";
 
 // Same brand pairing as the main site and the client gallery: Noto Serif for
 // headings, Outfit for everything else.
@@ -48,6 +48,7 @@ export async function AgentPageView({
   intro,
   homeHref,
   areaLinks,
+  bookHref: bookHrefProp,
 }: {
   content: PortfolioContent;
   /** The link's slug, for its featured shoot; null on an area page. */
@@ -62,6 +63,8 @@ export async function AgentPageView({
   /** Area pages: where the logo goes (the main site), and the other areas, linked in the footer. */
   homeHref?: string;
   areaLinks?: { href: string; label: string }[];
+  /** Area pages: their booking form link (/book?a=<slug>). Default: this link's own. */
+  bookHref?: string;
 }) {
   const area = c.area?.trim() || "Eugene";
   const firstName = c.agentFirstName?.trim() || "";
@@ -72,7 +75,6 @@ export async function AgentPageView({
   // and vCard) closes the portfolio with a few of its shooter's own photos.
   const shooter = mk.shooterMarketForArea(area);
   const shooterPhotos = shooterPhotoRow(shooter);
-  const brokerage = c.brokerage?.trim() || "";
   const video = AGENT_PAGE_VIDEOS[(c.video ?? "summit") as AgentPageVideoKey] ?? AGENT_PAGE_VIDEOS.summit;
   const showOffer = c.showOffer ?? true;
   const showTour = c.showTourOfHomes ?? true;
@@ -114,8 +116,10 @@ export async function AgentPageView({
   // pick, else by the agent's area code, else the market (lib/lukasPhones.ts).
   const PHONE = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state });
 
-  const who = firstName ? `this is ${firstName}${brokerage ? ` with ${brokerage}` : ""}. ` : "";
-  const bookHref = `sms:${PHONE}?&body=` + encodeURIComponent(`Hi Lukas, ${who}I'd like to book a shoot for a listing ${inArea(area)}.`);
+  // The booking form (src/app/book): the agent's own link prefills them; an
+  // area page passes its own (?a=<area>). Relative, so it works on both
+  // lukashahn.media (forwarded by the main site) and r.lukashahn.media.
+  const bookHref = bookHrefProp ?? (slug ? `/book?p=${encodeURIComponent(slug)}` : "/book");
 
   const tiles: { title: string; body: React.ReactNode; ownShootsOnly?: boolean }[] = newStyle
     ? NEW_TILES.filter((t) => !(shooter && t.ownShootsOnly))
@@ -169,6 +173,16 @@ export async function AgentPageView({
               <PriceRow name="Walkthrough Video" price={formatPrice(prices.video)} />
               <PriceRow name="Photo + Video + Drone" price={formatPrice(prices.bundle)} />
             </div>
+            <div className="mt-8 flex justify-center">
+              <a
+                href={bookHref}
+                data-track="book_shoot"
+                data-track-detail="pricing"
+                className="inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-[#181A1C] px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
+              >
+                Book a shoot
+              </a>
+            </div>
           </div>
         </section>
   );
@@ -178,21 +192,31 @@ export async function AgentPageView({
       className={`${notoSerif.variable} ${outfit.variable} min-h-screen scroll-smooth bg-white font-[family-name:var(--font-portfolio-sans)] text-[#181A1C] antialiased`}
     >
       <header className="sticky top-0 z-50 border-b border-[#181A1C]/10 bg-white/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1152px] items-center justify-between gap-4 px-[clamp(16px,3vw,24px)] py-5">
+        <div className="mx-auto flex max-w-[1152px] items-center justify-between gap-3 px-[clamp(16px,3vw,24px)] py-5 sm:gap-4">
           <a href={homeHref ?? "#top"} className="flex flex-col leading-none text-[#181A1C]">
             <span className={`${serif} text-[clamp(24px,3vw,30px)] font-bold tracking-[-0.025em]`}>Hahn Media</span>
             <span className="mt-0.5 text-[10px] font-medium uppercase tracking-[0.3em] text-[#181A1C]/70">
               Real Estate Photo &amp; Video
             </span>
           </a>
-          <a
-            href={`${apiBase}/vcard`}
-            data-track="save_contact"
-            data-track-detail="header"
-            className="inline-flex min-h-11 items-center whitespace-nowrap border border-[#181A1C] px-[22px] text-xs font-medium uppercase tracking-[0.3em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white"
-          >
-            Save contact
-          </a>
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <a
+              href={bookHref}
+              data-track="book_shoot"
+              data-track-detail="header"
+              className="inline-flex min-h-11 items-center whitespace-nowrap border border-[#181A1C] bg-[#181A1C] px-3 text-[10px] font-medium uppercase tracking-[0.2em] text-white hover:bg-white hover:text-[#181A1C] sm:px-[22px] sm:text-xs sm:tracking-[0.3em]"
+            >
+              Book
+            </a>
+            <a
+              href={`${apiBase}/vcard`}
+              data-track="save_contact"
+              data-track-detail="header"
+              className="inline-flex min-h-11 items-center whitespace-nowrap border border-[#181A1C] px-3 text-[10px] font-medium uppercase tracking-[0.2em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white sm:px-[22px] sm:text-xs sm:tracking-[0.3em]"
+            >
+              Save<span className="hidden sm:inline">&nbsp;contact</span>
+            </a>
+          </div>
         </div>
       </header>
 
@@ -346,7 +370,7 @@ export async function AgentPageView({
 
         {pricingSection}
 
-        <SaveContact vcardHref={`${apiBase}/vcard`} firstName={firstName} showOffer={showOffer} phone={PHONE} tight={newStyle} />
+        <SaveContact bookHref={bookHref} vcardHref={`${apiBase}/vcard`} firstName={firstName} showOffer={showOffer} phone={PHONE} tight={newStyle} />
       </main>
       {tracker}
 
@@ -539,22 +563,6 @@ const NEW_TILES = [
 ];
 
 /**
- * The area template for a link's area, the same exact-town match the builder
- * uses (templateForArea). A shooter-market link's area is its portfolioArea
- * ("the Portland area"), not a town, so it falls back to the template covering
- * the market's base town, else its first town.
- */
-async function templateForLinkArea(area: string, mk: MarketIndex) {
-  const m = mk.shooterMarketForArea(area);
-  return (
-    (await templateForArea(area)) ??
-    (m
-      ? (await templateForArea(m.base.name.toLowerCase())) ?? (await templateForArea(mk.shooterMarketTowns(m.key)[0]))
-      : null)
-  );
-}
-
-/**
  * Pricing lead: the photo package as the headline offer. Pricing is the most
  * read part of the page, so the two biggest selling points (hand editing and
  * next-morning delivery) sit right under the name; add-ons are price + name.
@@ -720,12 +728,14 @@ function ShooterPhotos({ name, photos, mobileSwap = [] }: { name: string; photos
  * preview of the contact card so the outcome is tangible.
  */
 function SaveContact({
+  bookHref,
   vcardHref,
   firstName,
   showOffer,
   phone,
   tight,
 }: {
+  bookHref: string;
   vcardHref: string;
   firstName: string | null;
   showOffer: boolean;
@@ -743,12 +753,20 @@ function SaveContact({
         <h2 className="font-[family-name:var(--font-portfolio-serif)] text-[clamp(28px,4vw,38px)] font-bold leading-[1.15] tracking-[-0.02em] text-balance">
           {firstName ? `Thanks for taking a look, ${firstName}!` : "Thanks for taking a look!"}
         </h2>
-        <p className="mt-3 text-[17px] leading-[1.55] text-pretty text-[#181A1C]/78">Save my contact for when your next listing comes up.</p>
+        <p className="mt-3 text-[17px] leading-[1.55] text-pretty text-[#181A1C]/78">Book your next listing in a minute, or save my contact for later.</p>
+        <a
+          href={bookHref}
+          data-track="book_shoot"
+          data-track-detail="bottom"
+          className="mt-7 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-[#181A1C] px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
+        >
+          Book a shoot
+        </a>
         <a
           href={vcardHref}
           data-track="save_contact"
           data-track-detail="bottom"
-          className="mt-7 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-[#181A1C] px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-white hover:bg-white hover:text-[#181A1C]"
+          className="mt-3 inline-flex min-h-14 w-full max-w-[380px] items-center justify-center border border-[#181A1C] bg-white px-8 text-[14px] font-medium uppercase tracking-[0.3em] text-[#181A1C] hover:bg-[#181A1C] hover:text-white"
         >
           Save my contact
         </a>
