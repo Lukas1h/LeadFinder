@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import type { Metadata, Viewport } from "next";
 import { AREA_PAGES, areaPageContent, getAreaPage } from "@/lib/areaPages";
 import { AGENT_PAGE_PHOTOS } from "@/lib/agentPage";
-import { PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
+import { INSTAGRAM_URL, PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
 import { AgentPageView } from "@/app/portfolio/[slug]/view";
 
 // A fresh navigation from outside the app, same as the agent page.
@@ -52,6 +52,7 @@ export default async function AreaPage({ params }: { params: Promise<{ slug: str
     email: "lukas@lukashahn.media",
     priceRange: "$300–$700",
     parentOrganization: { "@id": "https://www.lukashahn.media/#business" },
+    sameAs: [INSTAGRAM_URL],
     areaServed: page.towns.map((t) => {
       const [town, st] = t.split(",").map((x) => x.trim());
       return { "@type": "City", name: town, containedInPlace: { "@type": "State", name: st === "WA" ? "Washington" : page.region } };

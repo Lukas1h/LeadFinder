@@ -4,6 +4,8 @@
 
 /** The main website, where a stripped-down or dead client link lands. */
 export const MAIN_SITE_URL = "https://lukashahn.media";
+/** Hahn Media's Instagram: footer link on public pages and sameAs in their JSON-LD. */
+export const INSTAGRAM_URL = "https://www.instagram.com/hahn__media";
 /** Client galleries: <origin>/<token>. */
 export const GALLERY_ORIGIN = "https://gallery.lukashahn.media";
 /**

@@ -7,7 +7,7 @@ import { Noto_Serif, Outfit } from "next/font/google";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { verticalLinks } from "@/db/schema";
-import { PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
+import { INSTAGRAM_URL, PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
 import { LUKAS_PHONE as PHONE } from "@/lib/agentVcard";
 import { LUKAS_PHOTO } from "@/lib/agentPage";
 import { parseUserAgent } from "@/lib/galleryViews";
@@ -198,7 +198,7 @@ export async function VerticalPage({ vertical: v, slug, previewParam }: { vertic
 
       <footer className="border-t border-[#181A1C]/10 px-4 py-7">
         <div className="mx-auto flex max-w-[1152px] flex-wrap justify-between gap-x-6 gap-y-2 text-[13px] text-[#181A1C]/62">
-          <span>Hahn Media · Lukas Hahn</span>
+          <span>Hahn Media · Lukas Hahn · <a href={INSTAGRAM_URL} target="_blank" rel="noopener" className="underline-offset-4 hover:text-[#181A1C] hover:underline">@hahn__media</a></span>
           <span>Based in Eugene, Oregon</span>
         </div>
       </footer>

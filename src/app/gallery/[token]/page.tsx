@@ -11,7 +11,7 @@ import { listGalleryMedia } from "@/lib/dropbox";
 import { firstName } from "@/lib/sms";
 import { recordGalleryEvent } from "@/lib/galleryViews";
 import { byGalleryToken } from "@/lib/galleryToken";
-import { GALLERY_ORIGIN } from "@/lib/siteUrls";
+import { GALLERY_ORIGIN, INSTAGRAM_URL } from "@/lib/siteUrls";
 import { GalleryPhotoGrid } from "./GalleryPhotoGrid";
 
 // The root layout's MobileHeader/BottomTabBar read usePathname(), which
@@ -290,7 +290,7 @@ export default async function GalleryPage({
       ) : null}
 
       <footer className="w-full mt-12 pt-6 border-t border-[#181A1C]/10 text-center text-xs text-[#181A1C]/50">
-        Lukas Hahn · (541) 430-3372 · lukas@lukashahn.media
+        Lukas Hahn · (541) 430-3372 · lukas@lukashahn.media · <a href={INSTAGRAM_URL} target="_blank" rel="noopener" className="underline-offset-4 hover:text-[#181A1C] hover:underline">@hahn__media</a>
       </footer>
     </GalleryShell>
   );

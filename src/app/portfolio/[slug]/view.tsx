@@ -14,6 +14,7 @@ import { formatPrice, resolvePortfolioPrices, type PortfolioPrices } from "@/lib
 import { inArea, type ShooterMarket } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { templateForLinkArea } from "@/lib/pageFacts";
+import { INSTAGRAM_URL } from "@/lib/siteUrls";
 
 // Same brand pairing as the main site and the client gallery: Noto Serif for
 // headings, Outfit for everything else.
@@ -396,7 +397,7 @@ export async function AgentPageView({
 
       <footer className="border-t border-[#181A1C]/10 px-4 py-7">
         <div className="mx-auto flex max-w-[1152px] flex-wrap justify-between gap-x-6 gap-y-2 text-[13px] text-[#181A1C]/62">
-          <span>Hahn Media · Lukas Hahn</span>
+          <span>Hahn Media · Lukas Hahn · <a href={INSTAGRAM_URL} target="_blank" rel="noopener" className="underline-offset-4 hover:text-[#181A1C] hover:underline">@hahn__media</a></span>
           {!bookFirst && (
             <a href={bookHref} data-track="book_shoot" data-track-detail="footer" className="underline underline-offset-4 hover:text-[#181A1C] sm:hidden">
               Book a shoot
