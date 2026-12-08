@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { countMessagesWithPhone, fetchLatestOutboundTo } from "../lib/chatdb.mjs";
+import { countMessagesWithPhone, fetchRecentOutboundTo } from "../lib/chatdb.mjs";
 
 function tempChatDb() {
   const dir = mkdtempSync(join(tmpdir(), "lf-history-"));
@@ -33,11 +33,11 @@ test("undelivered outbound attempts do not count as Messages history", async () 
     assert.equal(await countMessagesWithPhone("+15035550000", { dbPath }), 2);
     // Only a failed attempt: no history, so a retry is allowed.
     assert.equal(await countMessagesWithPhone("+1 503-555-0001", { dbPath }), 0);
-    // The newest outbound row identifies the number that owns the thread.
-    const latest = await fetchLatestOutboundTo("+15035550002", { dbPath });
-    assert.equal(latest?.destinationCallerId, "+19714803552");
-    assert.equal(latest?.account, "E:lukas@example.com");
-    assert.equal(await fetchLatestOutboundTo("+15035550009", { dbPath }), null);
+    // The outbound rows identify the number that owns the thread.
+    const latest = await fetchRecentOutboundTo("+15035550002", { dbPath });
+    assert.equal(latest[0]?.destinationCallerId, "+19714803552");
+    assert.equal(latest[0]?.account, "E:lukas@example.com");
+    assert.deepEqual(await fetchRecentOutboundTo("+15035550009", { dbPath }), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

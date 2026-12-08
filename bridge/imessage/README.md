@@ -495,11 +495,11 @@ its macOS user (`pdx`) sees everything. Its config adds:
 { "onlyLineMessages": true, "smsFallback": false, "verifyLatestNumber": false }
 ```
 
-- `onlyLineMessages` — upload only messages sent to/from the line's number
-  (`destination_caller_id`), never personal conversations. An inbound RCS
-  reply can carry the iPhone's other number there even when the line texted
-  the handle first, so inbound rows are also accepted when the line has
-  outbound history with that handle (`fetchLatestOutboundTo`).
+- `onlyLineMessages` — upload only conversations the line owns, never
+  personal ones. RCS can move a thread to the iPhone's other line, so a row
+  whose `destination_caller_id` isn't the line's is still accepted when the
+  line has ever texted that handle from its own number
+  (`fetchRecentOutboundTo`).
 - `smsFallback: false` — iMessage only; a non-iMessage number is reported
   "not delivered" (the iPhone holds two lines, so a relayed SMS could leave
   from the wrong one).

@@ -115,25 +115,26 @@ LIMIT ${safeLimit};`;
 }
 
 /**
- * The newest outbound row to `phone`: its Apple ID account and sending number.
- * Used to recognise an inbound reply on a shared Apple ID when the reply row
- * itself doesn't name the line (RCS records the iPhone's other number as
- * `destination_caller_id`). If the line has outbound history with the handle,
- * the inbound message belongs to its conversation.
+ * Recent outbound rows to `phone`: each row's Apple ID account and sending
+ * number. Used to recognise a shared-Apple-ID thread that belongs to the line:
+ * an inbound RCS reply (or a follow-up sent on the iPhone's other line) can
+ * carry a different number in destination_caller_id, but if the line texted
+ * the handle from its own number at any point, the conversation is the line's.
  */
-export async function fetchLatestOutboundTo(phone, { dbPath = DEFAULT_CHAT_DB } = {}) {
+export async function fetchRecentOutboundTo(phone, { dbPath = DEFAULT_CHAT_DB, limit = 50 } = {}) {
   const digits = String(phone ?? "").replace(/\D/g, "").slice(-10);
   if (digits.length !== 10) throw new Error("invalid phone for outbound check");
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
   const rows = await sqliteJson(
     `SELECT m.account AS account, m.destination_caller_id AS destinationCallerId
 FROM message m JOIN handle h ON m.handle_id = h.ROWID
 WHERE m.is_from_me = 1
   AND substr(replace(replace(replace(replace(replace(h.id,'+',''),'-',''),' ',''),'(',''),')',''), -10) = '${digits}'
 ORDER BY m.ROWID DESC
-LIMIT 1;`,
+LIMIT ${safeLimit};`,
     { dbPath },
   );
-  return rows?.[0] ?? null;
+  return Array.isArray(rows) ? rows : [];
 }
 
 /**
