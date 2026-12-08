@@ -76,6 +76,8 @@ export function BookingPage({
 
   const go = (n: number) => {
     setStep(n);
+    setWhereError(null);
+    setFieldErrors({});
     setTimeout(() => {
       const target = n === 1 ? addressRef : n === 3 ? (address.trim().length < 4 ? addressFinalRef : !name ? nameRef : null) : null;
       target?.current?.focus({ preventScroll: true });
