@@ -7,6 +7,8 @@ LeadFinder over HTTPS and:
 - sends a **heartbeat every 60 s** (account check + aliases + version),
 - asks for the next outbox job **every 10 s** and sends it through Messages,
   falling back to SMS when the recipient has no iMessage,
+- downloads and sends any **attachments** on that job (images, PDFs) after the
+  text, on the same service,
 - reads `~/Library/Messages/chat.db` **every 5 s** and uploads new messages,
 - retries failed network calls with exponential backoff (max 60 s) and never
   crashes on a network error.
@@ -63,6 +65,7 @@ That gives you:
 ├── lib/
 │   ├── accounts.mjs
 │   ├── api.mjs
+│   ├── attachments.mjs
 │   ├── attributed-body.mjs
 │   ├── chatdb.mjs
 │   ├── dates.mjs
@@ -72,10 +75,12 @@ That gives you:
 │   ├── send.mjs
 │   └── version.mjs
 └── test/
+    ├── attachments.test.mjs
     ├── attributedBody.test.mjs
     ├── helpers.test.mjs
     ├── routing.test.mjs
-    └── rows.test.mjs
+    ├── rows.test.mjs
+    └── sender.test.mjs
 ```
 
 ### Config
@@ -237,7 +242,7 @@ node bridge.mjs --check
 # 2. One pass in dry-run: prints what it would do, sends nothing, posts nothing.
 node bridge.mjs --dry-run --once
 
-# 3. Unit tests (decoder, dates, masking).
+# 3. Unit tests (decoder, dates, masking, attachment names/args).
 node --test test/*.test.mjs
 ```
 
@@ -317,6 +322,7 @@ entirely to start fresh at max ROWID again.
 | `~/.leadfinder-bridge-state.json` | `{ lastRowId }`, advanced only after a 2xx |
 | `~/Library/Logs/leadfinder-bridge.log` | launchd stdout/stderr, one line per event |
 | `~/Library/Messages/chat.db` | read-only, via `sqlite3 -readonly -json` |
+| `~/Pictures/LeadFinder Bridge/<jobId>/` | temporary attachment downloads; deleted when the job ends |
 
 Loop schedule:
 
@@ -325,7 +331,9 @@ Loop schedule:
   nothing has been sent yet. (Current macOS no longer keeps
   `IMD-IDS-Aliases` in the user's defaults.) Sends `{ version, aliases, accountOk, info }`.
 - **10 s next** — POST `next`; on a job, re-checks the account right before
-  sending. If it fails: POST `result { ok:false, error:"account check failed" }`.
+  sending. After the text is confirmed, downloads and sends the job's
+  attachments on the same service. If the account check fails: POST `result
+  { ok:false, error:"account check failed" }`.
 - **5 s ingest** — reads up to 200 rows at a time (`ROWID > lastRowId`),
   skips group chats (`chat.style = 43`), rows without a handle, group
   renames (`item_type != 0`) and tapbacks
@@ -365,6 +373,35 @@ Sending:
   the job.
 - Message bodies and full phone numbers are **never** logged; handles are
   shown as `***1234`.
+
+### Attachments
+
+A `next` job may also carry `attachments: [{ url, name }]` — absolute URLs on
+the same server the bridge reports to (the bearer token is sent with the
+download, so any other host is refused).
+
+1. After the text parts are sent **and confirmed** (iMessage or SMS, whichever
+   the job used), every file is downloaded to
+   `~/Pictures/LeadFinder Bridge/<jobId>/<name>`. Messages cannot send a file
+   from an arbitrary sandboxed path; `~/Pictures` is always readable by it.
+2. Names are sanitized: directories, `..`, control characters and leading dots
+   are removed, and the name is capped at 120 characters. Files over **25 MB**
+   are rejected.
+3. The downloads happen before any file is sent, so a failed download means
+   **no** file is sent. That result is `{ ok:false, error:"attachment download
+   failed", partial:true }`.
+4. Each file is then sent with `send (POSIX file (item 1 of argv)) to
+   participant (item 2 of argv)` on the same service the text used, with a
+   random 2–4 s pause between files.
+5. Each send must show up in `chat.db` within 45 s as an outbound row to that
+   handle with `cache_has_attachments = 1` (and no error code). A missing row
+   is `{ ok:false, error:"attachment not confirmed", partial:true }`.
+6. The job's temp folder is deleted afterwards, whether the job succeeded or
+   not.
+
+`partial: true` on a failure means the text already went out and must not be
+retried. The failure error strings are deliberately not `not delivered`: the
+text was delivered, the attachment was not.
 
 Network failures never crash the process: the API client backs off 2, 4, 8,
 16, 32, then 60 s (capped) and retries on the next loop tick. Result posts that
@@ -409,6 +446,8 @@ startup error, `2` bad arguments.
 | `not delivered (sms code N)` | The SMS carrier/recipient rejected the text. Check the number; this is not a Mac problem. |
 | `SMS sent from wrong number` | chat.db shows an SMS row whose `account`/`destination_caller_id` is not the line's number. Fix the iPhone's SMS line/Apple ID, then retry. This is intentionally not a `not delivered` error. |
 | `SMS send not confirmed in chat.db` | Messages accepted the script but no matching SMS row appeared. Check Text Message Forwarding, the iPhone connection, and chat.db access. |
+| `attachment download failed` (with `partial`) | The text went, the file did not. The server's attachment URL was unreachable, not on the bridge's own server, or over 25 MB. Check the job's file in LeadFinder; do not resend the text. |
+| `attachment not confirmed` (with `partial`) | Messages accepted the file but no outbound `cache_has_attachments = 1` row appeared within 45 s. Check that Messages is signed in and the file opened once by hand; the job folder is deleted when the job ends, so rely on the log lines. |
 | `osascript timed out` | Messages is hung or not signed in. Open Messages manually, sign in, restart the agent. |
 | `chat.db: database is locked` | Transient while Messages writes; the bridge retries every 5 s. |
 | No jobs ever arrive | Server-side: line not `auto_send`, `paused_reason` set, outside send window, daily cap reached, or no pending outbox row. Check the line in LeadFinder; `--check` only tests the Mac. |
@@ -438,6 +477,10 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.leadfinder.imessage-
   Text Message Forwarding, and the bridge verifies the SMS row's
   `account`/`destination_caller_id` contains `expectedPhone` before reporting
   success.
+- Attachment downloads carry the line token, so the bridge only fetches
+  absolute URLs on its own `config.url` origin. Files land in
+  `~/Pictures/LeadFinder Bridge/<jobId>/`, are passed to AppleScript as argv
+  (never interpolated), and the folder is deleted when the job ends.
 
 ---
 

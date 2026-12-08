@@ -15,7 +15,7 @@
 // numbers are ever logged, and every network failure backs off instead of
 // crashing.
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -23,6 +23,11 @@ import { parseArgs } from "node:util";
 import { checkAccount, canonicalPhone, sentFromLine } from "./lib/accounts.mjs";
 import { decodeAttributedBody } from "./lib/attributed-body.mjs";
 import { ApiClient, describeNetworkError } from "./lib/api.mjs";
+import {
+  MAX_ATTACHMENT_BYTES,
+  parseAttachments,
+  sanitizeJobDirName,
+} from "./lib/attachments.mjs";
 import {
   DEFAULT_CHAT_DB,
   fetchOutboundAfter,
@@ -42,7 +47,7 @@ import {
   decidePartOneMode,
   isServiceRow,
 } from "./lib/routing.mjs";
-import { getSmsAccountCount, sendImessage, sendSms } from "./lib/send.mjs";
+import { getSmsAccountCount, sendAttachment, sendImessage, sendSms } from "./lib/send.mjs";
 import { VERSION } from "./lib/version.mjs";
 
 const HEARTBEAT_MS = 60_000;
@@ -55,6 +60,10 @@ const PART_ONE_POLL_MS = 1_000;
 const CONFIRM_TIMEOUT_MS = 45_000;
 const CONFIRM_POLL_MS = 2_000;
 const CONFIRM_GRACE_MS = 3_000;
+
+// Attachments are downloaded here because Messages cannot send a file from an
+// arbitrary sandboxed path; ~/Pictures is always readable by Messages.
+const ATTACHMENT_ROOT = path.join(os.homedir(), "Pictures", "LeadFinder Bridge");
 
 const MAX_BATCHES_PER_INGEST = 5;
 const MAX_JOB_PARTS = 20;
@@ -469,7 +478,9 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         );
       } else {
         logger.warn(
-          `result: job ${shortId(payload.id)} failed${via} — ${sanitizeMessage(payload.error || "unknown error", 200)}`,
+          `result: job ${shortId(payload.id)} failed${via}` +
+            (payload.partial ? " (partial: text already sent)" : "") +
+            ` — ${sanitizeMessage(payload.error || "unknown error", 200)}`,
         );
       }
       return;
@@ -717,7 +728,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         error: "not delivered (no iMessage, SMS forwarding off)",
         service: "SMS",
       });
-      return;
+      return null;
     }
 
     // Resend every part, including part 1, now that there is no iMessage path.
@@ -726,7 +737,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         logger.warn(
           `job ${shortId(id)}: stopping before SMS part ${index + 1}/${parts.length}`,
         );
-        return;
+        return null;
       }
 
       if (index > 0) {
@@ -742,7 +753,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
           `job ${shortId(id)}: SMS part ${index + 1}/${parts.length} failed — ${detail}`,
         );
         await deliverResult({ id, ok: false, error: detail, service: "SMS" });
-        return;
+        return null;
       }
     }
 
@@ -767,10 +778,201 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         error: confirmation.error,
         service: "SMS",
       });
-      return;
+      return null;
     }
 
-    await deliverResult({ id, ok: true, guids: confirmation.guids, service: "SMS" });
+    return { guids: confirmation.guids };
+  }
+
+  /**
+   * Send parts 2..n on iMessage and confirm every part. Returns the guids it
+   * confirmed, or null after delivering a failure result (the text never
+   * fully went, so nothing is partial).
+   */
+  async function sendJobViaImessage({ id, recipient, parts, startRow, startedAt }) {
+    // Remaining parts keep using iMessage.
+    for (let index = 1; index < parts.length; index += 1) {
+      if (stopped) {
+        logger.warn(`job ${shortId(id)}: stopping before part ${index + 1}/${parts.length}`);
+        return null;
+      }
+
+      await sleep(betweenPartPauseMs());
+
+      try {
+        await sendImessage(parts[index], recipient);
+        logger.info(`job ${shortId(id)}: part ${index + 1}/${parts.length} sent via iMessage`);
+      } catch (err) {
+        const detail = sanitizeMessage(err?.message || err, 300) || "osascript failed";
+        logger.error(
+          `job ${shortId(id)}: part ${index + 1}/${parts.length} iMessage failed — ${detail}`,
+        );
+        await deliverResult({ id, ok: false, error: detail, service: "iMessage" });
+        return null;
+      }
+    }
+
+    logger.info(
+      `job ${shortId(id)}: waiting up to ${Math.round(
+        CONFIRM_TIMEOUT_MS / 1000,
+      )}s for iMessage confirmation`,
+    );
+    const confirmation = await confirmImessageDelivery({
+      recipient,
+      parts,
+      startRow,
+      startedAt,
+    });
+
+    if (confirmation.wrongSender) {
+      logger.error(`job ${shortId(id)}: ${confirmation.wrongSender} — check Messages settings`);
+      await deliverResult({ id, ok: false, error: confirmation.wrongSender, service: "iMessage" });
+      return null;
+    }
+
+    if (confirmation.errorCode !== null) {
+      const error = `not delivered (code ${confirmation.errorCode})`;
+      logger.warn(`job ${shortId(id)}: ${error}`);
+      await deliverResult({ id, ok: false, error, service: "iMessage" });
+      return null;
+    }
+
+    if (confirmation.timedOut) {
+      logger.warn(
+        `job ${shortId(id)}: no matching iMessage outbound row in chat.db after ${Math.round(
+          CONFIRM_TIMEOUT_MS / 1000,
+        )}s; reporting success because AppleScript did not error`,
+      );
+    }
+
+    return { guids: confirmation.guids };
+  }
+
+  /**
+   * One outbound row with an attachment to this handle, created after the
+   * file was handed to Messages. Apple writes that row a moment after the
+   * AppleScript returns, so poll rather than assume.
+   */
+  async function confirmAttachmentDelivery({ recipient, service, startRow, sinceMs }) {
+    const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
+
+    for (;;) {
+      const rows = await readOutboundRows(startRow);
+      const match = rows.find(
+        (row) =>
+          sameHandle(row.handle, recipient) &&
+          Number(row.hasAttachments ?? 0) === 1 &&
+          rowErrorCode(row) === 0 &&
+          isRecentRow(row, sinceMs) &&
+          (typeof row.service !== "string" ||
+            row.service.trim() === "" ||
+            isServiceRow(row, service)),
+      );
+      if (match) return { confirmed: true, row: match };
+
+      if (Date.now() >= deadline) return { confirmed: false };
+      await sleep(CONFIRM_POLL_MS);
+    }
+  }
+
+  /**
+   * Send the job's files after its text parts were sent and confirmed, on the
+   * same service the text used.
+   *
+   * Every file is downloaded first, so one failed download means no file is
+   * sent at all. Each send is then confirmed in chat.db; the job's temp folder
+   * is always removed.
+   *
+   * @returns {Promise<{ok: true, guids: string[]} | {ok: false, error: string,
+   *   guids: string[]}>}
+   */
+  async function sendJobAttachments({ id, recipient, service, attachments }) {
+    const jobDir = path.join(ATTACHMENT_ROOT, sanitizeJobDirName(id));
+    const guids = new Set();
+
+    try {
+      await mkdir(jobDir, { recursive: true, mode: 0o700 });
+
+      const files = [];
+      for (let index = 0; index < attachments.length; index += 1) {
+        const attachment = attachments[index];
+        const destination = path.join(jobDir, attachment.name);
+
+        const download = await api.download(attachment.url, destination, {
+          maxBytes: MAX_ATTACHMENT_BYTES,
+        });
+        if (!download.ok) {
+          logger.error(
+            `job ${shortId(id)}: attachment ${index + 1}/${attachments.length} download failed — ` +
+              sanitizeMessage(download.error || "unknown error", 200),
+          );
+          return { ok: false, error: "attachment download failed", guids: [...guids] };
+        }
+
+        files.push(destination);
+      }
+
+      for (let index = 0; index < files.length; index += 1) {
+        if (stopped) {
+          logger.warn(
+            `job ${shortId(id)}: stopping before attachment ${index + 1}/${files.length}`,
+          );
+          return { ok: false, error: "attachment send interrupted", guids: [...guids] };
+        }
+
+        if (index > 0) {
+          await sleep(betweenPartPauseMs());
+        }
+
+        let startRow;
+        try {
+          startRow = await getMaxRowId();
+          chatDbError = null;
+        } catch (err) {
+          logChatError(err);
+          return {
+            ok: false,
+            error: "chat.db unreadable (grant Full Disk Access)",
+            guids: [...guids],
+          };
+        }
+
+        const sentAt = Date.now();
+        try {
+          await sendAttachment(files[index], recipient, service);
+          logger.info(
+            `job ${shortId(id)}: attachment ${index + 1}/${files.length} sent via ${service}`,
+          );
+        } catch (err) {
+          const detail = sanitizeMessage(err?.message || err, 300) || "osascript failed";
+          logger.error(
+            `job ${shortId(id)}: attachment ${index + 1}/${files.length} failed — ${detail}`,
+          );
+          return { ok: false, error: detail, guids: [...guids] };
+        }
+
+        const confirmation = await confirmAttachmentDelivery({
+          recipient,
+          service,
+          startRow,
+          sinceMs: sentAt,
+        });
+        if (!confirmation.confirmed) {
+          logger.warn(
+            `job ${shortId(id)}: attachment ${index + 1}/${files.length} not confirmed in chat.db ` +
+              `after ${Math.round(CONFIRM_TIMEOUT_MS / 1000)}s`,
+          );
+          return { ok: false, error: "attachment not confirmed", guids: [...guids] };
+        }
+
+        const guid = confirmation.row?.guid;
+        if (typeof guid === "string" && guid) guids.add(guid);
+      }
+
+      return { ok: true, guids: [...guids] };
+    } finally {
+      await rm(jobDir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 
   async function handleJob(job) {
@@ -788,7 +990,22 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
 
     const recipient = canonicalPhone(job.to);
     const parts = job.parts;
-    logger.info(`job ${shortId(id)}: ${parts.length} part(s) to ${maskHandle(recipient)}`);
+
+    const parsedAttachments = parseAttachments(job.attachments, { baseUrl: config.url });
+    if (!parsedAttachments.ok) {
+      logger.warn(
+        `job ${shortId(id)}: invalid attachments (${parsedAttachments.error}); not sending`,
+      );
+      await deliverResult({ id, ok: false, error: "invalid job payload" });
+      return;
+    }
+    const attachments = parsedAttachments.attachments;
+
+    logger.info(
+      `job ${shortId(id)}: ${parts.length} part(s)` +
+        (attachments.length > 0 ? `, ${attachments.length} attachment(s)` : "") +
+        ` to ${maskHandle(recipient)}`,
+    );
 
     // Re-check the account immediately before any send.
     const account = await checkAccount(config.expectedPhone, config.expectedAppleId, { verifyLatestNumber: config.verifyLatestNumber });
@@ -822,7 +1039,15 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
     }
 
     if (dryRun) {
-      logger.info(`job ${shortId(id)} (dry-run): would send ${parts.length} part(s); suppressed`);
+      logger.info(
+        `job ${shortId(id)} (dry-run): would send ${parts.length} part(s)` +
+          (attachments.length > 0
+            ? ` and ${attachments.length} attachment(s) (${attachments
+                .map((attachment) => attachment.name)
+                .join(", ")})`
+            : "") +
+          "; suppressed",
+      );
       return;
     }
 
@@ -879,6 +1104,9 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
       }
     }
 
+    let textGuids = [];
+    let service = null;
+
     if (mode === "switch-sms") {
       if (!config.smsFallback) {
         await deliverResult({
@@ -889,70 +1117,47 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         });
         return;
       }
-      await sendJobViaSms({ id, recipient, parts, startRow, startedAt });
+      const outcome = await sendJobViaSms({ id, recipient, parts, startRow, startedAt });
+      if (!outcome) return;
+      textGuids = outcome.guids;
+      service = "SMS";
+    } else {
+      const outcome = await sendJobViaImessage({ id, recipient, parts, startRow, startedAt });
+      if (!outcome) return;
+      textGuids = outcome.guids;
+      service = "iMessage";
+    }
+
+    if (attachments.length === 0) {
+      await deliverResult({ id, ok: true, guids: textGuids, service });
       return;
     }
 
-    // Remaining parts keep using iMessage.
-    for (let index = 1; index < parts.length; index += 1) {
-      if (stopped) {
-        logger.warn(`job ${shortId(id)}: stopping before part ${index + 1}/${parts.length}`);
-        return;
-      }
-
-      await sleep(betweenPartPauseMs());
-
-      try {
-        await sendImessage(parts[index], recipient);
-        logger.info(`job ${shortId(id)}: part ${index + 1}/${parts.length} sent via iMessage`);
-      } catch (err) {
-        const detail = sanitizeMessage(err?.message || err, 300) || "osascript failed";
-        logger.error(
-          `job ${shortId(id)}: part ${index + 1}/${parts.length} iMessage failed — ${detail}`,
-        );
-        await deliverResult({ id, ok: false, error: detail, service: "iMessage" });
-        return;
-      }
-    }
-
-    logger.info(
-      `job ${shortId(id)}: waiting up to ${Math.round(
-        CONFIRM_TIMEOUT_MS / 1000,
-      )}s for iMessage confirmation`,
-    );
-    const confirmation = await confirmImessageDelivery({
+    const attachmentOutcome = await sendJobAttachments({
+      id,
       recipient,
-      parts,
-      startRow,
-      startedAt,
+      service,
+      attachments,
     });
 
-    if (confirmation.wrongSender) {
-      logger.error(`job ${shortId(id)}: ${confirmation.wrongSender} — check Messages settings`);
-      await deliverResult({ id, ok: false, error: confirmation.wrongSender, service: "iMessage" });
+    if (!attachmentOutcome.ok) {
+      // The text already went: say so, so the server does not retry it.
+      await deliverResult({
+        id,
+        ok: false,
+        error: attachmentOutcome.error,
+        service,
+        partial: true,
+        guids: [...textGuids, ...attachmentOutcome.guids],
+      });
       return;
-    }
-
-    if (confirmation.errorCode !== null) {
-      const error = `not delivered (code ${confirmation.errorCode})`;
-      logger.warn(`job ${shortId(id)}: ${error}`);
-      await deliverResult({ id, ok: false, error, service: "iMessage" });
-      return;
-    }
-
-    if (confirmation.timedOut) {
-      logger.warn(
-        `job ${shortId(id)}: no matching iMessage outbound row in chat.db after ${Math.round(
-          CONFIRM_TIMEOUT_MS / 1000,
-        )}s; reporting success because AppleScript did not error`,
-      );
     }
 
     await deliverResult({
       id,
       ok: true,
-      guids: confirmation.guids,
-      service: "iMessage",
+      guids: [...textGuids, ...attachmentOutcome.guids],
+      service,
     });
   }
 

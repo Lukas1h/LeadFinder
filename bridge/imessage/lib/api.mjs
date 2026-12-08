@@ -2,9 +2,15 @@
 // Network failures never throw: they arm an exponential backoff (max 60 s)
 // and the caller simply tries again on its next tick.
 
+import { createWriteStream } from "node:fs";
+import { rm } from "node:fs/promises";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
 import { sanitizeMessage } from "./log.mjs";
 
 const REQUEST_TIMEOUT_MS = 25_000;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 export function describeNetworkError(err) {
   if (err?.name === "TimeoutError" || err?.name === "AbortError") {
@@ -115,5 +121,67 @@ export class ApiClient {
     }
 
     return { ok: true, status: response.status, data };
+  }
+
+  /**
+   * GET one file (an outbox attachment) with the same bearer token as `post`
+   * and stream it to `destPath`, enforcing `maxBytes` while writing.
+   *
+   * Never throws and never touches the post backoff: a bad attachment must not
+   * delay the next heartbeat or job. A partial file is removed on failure.
+   *
+   * @returns {Promise<{ok: true, bytes: number} | {ok: false, error: string}>}
+   */
+  async download(url, destPath, { maxBytes = 25 * 1024 * 1024, timeoutMs = DOWNLOAD_TIMEOUT_MS } = {}) {
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          "User-Agent": `leadfinder-bridge/${this.version}`,
+          Accept: "application/octet-stream",
+        },
+        redirect: "follow",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      return { ok: false, error: describeNetworkError(err) };
+    }
+
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return { ok: false, error: `HTTP ${response.status}` };
+    }
+
+    const advertised = Number(response.headers.get("content-length"));
+    if (Number.isFinite(advertised) && advertised > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      return { ok: false, error: "file too large" };
+    }
+
+    if (!response.body) return { ok: false, error: "empty response" };
+
+    let bytes = 0;
+    const limiter = new Transform({
+      transform(chunk, _encoding, callback) {
+        bytes += chunk.length;
+        if (bytes > maxBytes) callback(new Error("file too large"));
+        else callback(null, chunk);
+      },
+    });
+
+    try {
+      await pipeline(
+        Readable.fromWeb(response.body),
+        limiter,
+        createWriteStream(destPath, { mode: 0o600 }),
+      );
+    } catch (err) {
+      await rm(destPath, { force: true }).catch(() => {});
+      return { ok: false, error: describeNetworkError(err) };
+    }
+
+    return { ok: true, bytes };
   }
 }

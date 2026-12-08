@@ -163,6 +163,7 @@ export async function fetchOutboundAfter(cursor, limit = 2000, { dbPath = DEFAUL
   m.service AS service,
   m.account AS account,
   m.destination_caller_id AS destinationCallerId,
+  m.cache_has_attachments AS hasAttachments,
   m.error AS error,
   m.date AS date,
   m.date_delivered AS dateDelivered

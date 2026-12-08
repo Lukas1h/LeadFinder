@@ -10,6 +10,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { buildAttachmentArgs } from "./attachments.mjs";
 import { run } from "./exec.mjs";
 import { sanitizeMessage } from "./log.mjs";
 
@@ -33,6 +34,25 @@ const SMS_ACCOUNT_COUNT_SCRIPT = `on run argv
 	tell application "Messages"
 		set smsAccounts to (accounts whose service type = SMS)
 		return count of smsAccounts
+	end tell
+end run
+`;
+
+// A file is sent as (POSIX file <absolute path>) so Messages reads it from
+// disk instead of treating the path as text. The path and the participant are
+// still argv, never interpolated into the script.
+const IMESSAGE_FILE_SCRIPT = `on run argv
+	tell application "Messages"
+		set targetService to 1st account whose service type = iMessage
+		send (POSIX file (item 1 of argv)) to participant (item 2 of argv) of targetService
+	end tell
+end run
+`;
+
+const SMS_FILE_SCRIPT = `on run argv
+	tell application "Messages"
+		set targetService to 1st account whose service type = SMS
+		send (POSIX file (item 1 of argv)) to participant (item 2 of argv) of targetService
 	end tell
 end run
 `;
@@ -96,6 +116,22 @@ export async function sendSms(text, recipient) {
   }
 
   await runOsascript(SMS_SCRIPT, [text, recipient]);
+  return true;
+}
+
+/**
+ * Send one downloaded file on the same service the job's text used.
+ *
+ * @param {string} filePath absolute path under ~/Pictures
+ * @param {string} recipient phone/handle
+ * @param {"iMessage"|"SMS"} service
+ * @throws when Messages rejects the send or osascript fails
+ */
+export async function sendAttachment(filePath, recipient, service) {
+  const [pathArg, recipientArg] = buildAttachmentArgs(filePath, recipient);
+  const script = String(service).toLowerCase() === "sms" ? SMS_FILE_SCRIPT : IMESSAGE_FILE_SCRIPT;
+
+  await runOsascript(script, [pathArg, recipientArg]);
   return true;
 }
 
