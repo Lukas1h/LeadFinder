@@ -7,6 +7,8 @@ import {
   imessageMessages,
   imessageOutbox,
   listings,
+  messagePresets,
+  messagePresetVariants,
   messageSends,
   type AgentRelationshipStatus,
   type ImessageLine,
@@ -729,6 +731,12 @@ export interface ThreadBubble {
   status?: string;
   /** The outbox row's error text when a pending bubble failed. */
   sendError?: string | null;
+  /**
+   * Who sent an outbound bubble: the automation (with its template and
+   * variant) or Lukas from the inbox. Absent for texts typed on the line's
+   * iPhone and for inbound bubbles.
+   */
+  sentBy?: { kind: "auto" | "inbox"; template: string | null; variant: string | null };
 }
 
 export interface ThreadAgent {
@@ -802,6 +810,29 @@ export async function getThread(
     (row) => !(row.error !== 0 && row.outboxId && deliveredOutbox.has(row.outboxId))
   );
 
+  const outboxIds = [...new Set(stored.map((row) => row.outboxId).filter((id): id is string => !!id))];
+  const outboxInfo = new Map<string, NonNullable<ThreadBubble["sentBy"]>>();
+  if (outboxIds.length) {
+    const rows = await db
+      .select({
+        id: imessageOutbox.id,
+        kind: imessageOutbox.kind,
+        template: messagePresets.name,
+        variant: messagePresetVariants.label,
+      })
+      .from(imessageOutbox)
+      .leftJoin(messagePresets, eq(messagePresets.id, imessageOutbox.presetId))
+      .leftJoin(messagePresetVariants, eq(messagePresetVariants.id, imessageOutbox.variantId))
+      .where(inArray(imessageOutbox.id, outboxIds));
+    for (const row of rows) {
+      outboxInfo.set(row.id, {
+        kind: row.kind === "auto_cold" ? "auto" : "inbox",
+        template: row.template,
+        variant: row.variant,
+      });
+    }
+  }
+
   const pendingRows = await db
     .select({
       id: imessageOutbox.id,
@@ -834,6 +865,7 @@ export async function getThread(
       error: row.error,
       hasAttachments: row.hasAttachments,
       pending: false,
+      sentBy: row.outboxId ? outboxInfo.get(row.outboxId) : undefined,
     })),
     ...pendingRows.map((row) => ({
       id: row.id,
@@ -844,6 +876,7 @@ export async function getThread(
       error: 0,
       hasAttachments: false,
       pending: true,
+      sentBy: { kind: "inbox" as const, template: null, variant: null },
       status: row.status,
       sendError: row.error,
     })),

@@ -266,7 +266,13 @@ function ThreadPane({ thread, backHref }: { thread: InboxThread; backHref: strin
             {thread.agent && <RelationshipBadge status={thread.agent.relationshipStatus} agentName={thread.agent.name} />}
           </div>
           <p className="truncate text-xs text-muted-foreground">
-            {[thread.agent?.brokerage, thread.agent?.name ? formatPhone(thread.handle) : null].filter(Boolean).join(" · ")}
+            {[
+              thread.agent?.brokerage,
+              thread.agent?.name ? formatPhone(thread.handle) : null,
+              `from your ${formatPhone(thread.linePhone) || thread.linePhone}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </p>
         </div>
         {thread.agent && (
@@ -294,6 +300,14 @@ function ThreadPane({ thread, backHref }: { thread: InboxThread; backHref: strin
                   <span className="font-normal">
                     {m.sentAt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
                   </span>
+                </p>
+              )}
+              {/* Who sent it, once per automated text (its second part follows straight on). */}
+              {out && m.sentBy?.kind === "auto" && prev?.sentBy?.kind !== "auto" && (
+                <p className="mt-3 text-right text-[11px] text-muted-foreground">
+                  Sent automatically
+                  {m.sentBy.template ? ` · ${m.sentBy.template}` : ""}
+                  {m.sentBy.variant ? ` · ${m.sentBy.variant}` : ""}
                 </p>
               )}
               <div className={cn("mt-1 flex", out ? "justify-end" : "justify-start")}>
