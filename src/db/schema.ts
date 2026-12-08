@@ -1968,3 +1968,104 @@ export const bookingRequests = pgTable("booking_requests", {
 });
 
 export type BookingRequest = typeof bookingRequests.$inferSelect;
+
+// ── Automated iMessage outreach (2026-12-07) ────────────────────────────────
+// One row per phone number Lukas texts from automatically. Each runs on its
+// own macOS user signed into its own Apple ID (the 916 is
+// hahn.media.cali@icloud.com on user "sender"), where the bridge in
+// bridge/imessage/ sends through Messages and reports every message it sees.
+// The bridge authenticates with a bearer token; only its sha256 is stored.
+// `auto_send` is the per-market switch on the Leads tab — only Lukas turns it
+// on. Pacing (from exports/send-timing/REPORT.md): `send_days` (0 = Sunday)
+// and the minute-of-day window in `time_zone`, at most `daily_cap` a day
+// (ramped from `ramp_started_at`: 5/day week 1, 15 week 2, then the cap),
+// a random `min_gap_seconds`..`max_gap_seconds` between cold texts.
+export const imessageLines = pgTable("imessage_lines", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  marketKey: text("market_key").references(() => markets.key, { onDelete: "set null" }),
+  // E.164, e.g. "+19168204640".
+  phone: text("phone").notNull().unique(),
+  appleId: text("apple_id"),
+  label: text("label"),
+  tokenHash: text("token_hash").notNull(),
+  autoSend: boolean("auto_send").notNull().default(false),
+  dailyCap: integer("daily_cap").notNull().default(40),
+  rampStartedAt: timestamp("ramp_started_at", { withTimezone: true }),
+  sendDays: integer("send_days").array().notNull().default(sql`'{1,2,3,4,5}'::integer[]`),
+  sendStartMinute: integer("send_start_minute").notNull().default(540),
+  sendEndMinute: integer("send_end_minute").notNull().default(1020),
+  timeZone: text("time_zone").notNull().default("America/Los_Angeles"),
+  minGapSeconds: integer("min_gap_seconds").notNull().default(60),
+  maxGapSeconds: integer("max_gap_seconds").notNull().default(300),
+  // When the next cold text may go out (set after each send to now + a random gap).
+  nextSendAt: timestamp("next_send_at", { withTimezone: true }),
+  // Set when sending stopped on its own (failures, wrong account); cleared by Lukas.
+  pausedReason: text("paused_reason"),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  // What the bridge last reported: { version, aliases, accountOk, ... }.
+  lastSeenInfo: jsonb("last_seen_info").$type<Record<string, unknown>>(),
+  // The market's cold queue (lib/autoOutreach/pick.ts ColdQueueEntry[]), saved
+  // so the bridge's polls and the Leads tab don't rebuild the whole leads
+  // board (~3 MB of Neon transfer) every few minutes; rebuilt when an hour old.
+  queueSnapshot: jsonb("queue_snapshot").$type<unknown[]>(),
+  queueSnapshotAt: timestamp("queue_snapshot_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type ImessageLine = typeof imessageLines.$inferSelect;
+
+// A text for a line's bridge to send: an automatic cold text (`auto_cold`,
+// one or two `parts` — the template body and its second text) or one typed in
+// the inbox (`manual`). status: pending → sending (claimed by the bridge) →
+// sent | failed; cancelled if it became ineligible first. An agent with any
+// auto_cold row is never picked again, whatever its outcome.
+export const imessageOutbox = pgTable("imessage_outbox", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  lineId: uuid("line_id")
+    .notNull()
+    .references(() => imessageLines.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  listingId: uuid("listing_id").references(() => listings.id, { onDelete: "set null" }),
+  presetId: uuid("preset_id").references(() => messagePresets.id, { onDelete: "set null" }),
+  variantId: uuid("variant_id").references(() => messagePresetVariants.id, { onDelete: "set null" }),
+  recipientPhone: text("recipient_phone").notNull(),
+  parts: text("parts").array().notNull(),
+  status: text("status").notNull().default("pending"),
+  error: text("error"),
+  attempts: integer("attempts").notNull().default(0),
+  messageSendId: uuid("message_send_id").references(() => messageSends.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+});
+
+export type ImessageOutboxRow = typeof imessageOutbox.$inferSelect;
+
+// Every message a line's Mac sees in Messages (chat.db), either direction —
+// including ones Lukas sends from the line's iPhone — keyed by Apple's guid.
+// The inbox reads conversations from here (line + handle).
+export const imessageMessages = pgTable("imessage_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  lineId: uuid("line_id")
+    .notNull()
+    .references(() => imessageLines.id, { onDelete: "cascade" }),
+  guid: text("guid").notNull().unique(),
+  // The other side: E.164 phone, or an email address.
+  handle: text("handle").notNull(),
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  direction: text("direction").notNull(), // "in" | "out"
+  body: text("body"),
+  service: text("service"), // "iMessage" | "SMS"
+  hasAttachments: boolean("has_attachments").notNull().default(false),
+  sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
+  deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  // chat.db's error code; non-zero = not delivered.
+  error: integer("error").notNull().default(0),
+  outboxId: uuid("outbox_id").references(() => imessageOutbox.id, { onDelete: "set null" }),
+  // Inbound only: when Lukas opened the conversation in the app.
+  seenAt: timestamp("seen_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type ImessageMessage = typeof imessageMessages.$inferSelect;

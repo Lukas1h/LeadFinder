@@ -1,0 +1,22 @@
+import { NextResponse } from "next/server";
+import { requireAppAuth } from "@/lib/appApiAuth";
+import { listConversations } from "@/lib/imessageInbox";
+import { badRequest, isUuid } from "../helpers";
+
+/**
+ * GET /api/app/v1/inbox[?line=] — the iPhone inbox.
+ *
+ * `cold` is every conversation that has never had an inbound message (the
+ * automated texts that got no reply, newest 50); `conversations` is everything
+ * with at least one reply, newest first. Each row is one (line, handle),
+ * aggregated in SQL, with a 80-character preview rather than full bodies.
+ */
+export async function GET(req: Request) {
+  const denied = requireAppAuth(req);
+  if (denied) return denied;
+
+  const line = new URL(req.url).searchParams.get("line")?.trim() || null;
+  if (line && !isUuid(line)) return badRequest("line must be a uuid");
+
+  return NextResponse.json(await listConversations({ lineId: line ?? undefined }));
+}

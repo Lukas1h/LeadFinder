@@ -15,11 +15,12 @@ import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { LeadsSkeleton } from "./loading";
 import Link from "next/link";
-import { KnownAgentLeads } from "./KnownAgentLeads";
 import { FAR_SECTION_LABEL, getLeadsBoard, type LeadGroup } from "./leads-data";
 import { getMarkets } from "@/lib/marketsData";
 import { NEW_AGENT_SECTION_LABEL, getNewAgentLeads } from "@/lib/newAgents";
 import { UNASSIGNED } from "@/lib/markets";
+import { getAutoOutreachStatus } from "@/lib/autoOutreach/status";
+import { AutoOutreachPanel } from "./AutoOutreachPanel";
 
 // Server Action timeouts are controlled by the maxDuration of the page
 // they're invoked from — triggerManualSync (RefreshButton's action, in
@@ -91,14 +92,15 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
 
   // Cards show a handful of each listing's photos; the listing dialog fetches
   // the whole gallery when it opens (see ListingModal).
-  const [board, newAgents] = await Promise.all([
+  const [board, newAgents, autoOutreach] = await Promise.all([
     getLeadsBoard({
       cardPhotosOnly: true,
       market,
     }),
     getNewAgentLeads(market),
+    getAutoOutreachStatus(market),
   ]);
-  const { known, sections, near, far, openLeadCount, queuedCount, agentCount, addressById, unscoredCount, marketCounts, newAgentCounts } =
+  const { sections, near, far, openLeadCount, queuedCount, agentCount, addressById, unscoredCount, marketCounts, newAgentCounts } =
     board;
 
   // One tab per live market, plus "Other" only when some lead is out of state
@@ -243,138 +245,135 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
         ))}
       </nav>
 
-      {unscoredCount >= SCORING_DOWN_COUNT && (
-        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
-          <p className="font-medium">Photo scoring isn&rsquo;t running</p>
-          <p className="mt-1">
-            {unscoredCount} recent listings have no photo score, so they&rsquo;re under Photo opportunities whether
-            their photos are bad or not. The usual cause is the Gemini account running out of credit:{" "}
-            <a href="https://ai.studio/projects" target="_blank" rel="noreferrer" className="underline">
-              top it up
-            </a>
-            , then tap Refresh and they score themselves.
-          </p>
-        </div>
-      )}
-
-      {openLeadCount === 0 && newAgents.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-2 text-center py-16 text-muted-foreground">
-          <PartyPopper className="size-8" />
-          <p>You&rsquo;re all caught up — no new leads in this market.</p>
+      {/* A market with an automated iMessage line shows its sending status and
+          queue instead of the hand-texting sections. */}
+      {autoOutreach.line ? (
+        <div className="flex flex-col gap-8">
+          <AutoOutreachPanel status={autoOutreach} marketLabel={mk.label(market)} />
         </div>
       ) : (
-        <div className="flex flex-col gap-8">
-          {known.length > 0 && (
-            <section>
-              <details className="group/details" open>
-                <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
-                  <span className="flex items-center gap-1">
-                    <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
-                    Agents you know ({known.length})
-                  </span>
-                </summary>
-                <KnownAgentLeads items={known.map((g) => ({ group: g.known!, card: card(g) }))} />
-              </details>
-            </section>
+        <>
+          {unscoredCount >= SCORING_DOWN_COUNT && (
+            <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
+              <p className="font-medium">Photo scoring isn&rsquo;t running</p>
+              <p className="mt-1">
+                {unscoredCount} recent listings have no photo score, so they&rsquo;re under Photo opportunities whether
+                their photos are bad or not. The usual cause is the Gemini account running out of credit:{" "}
+                <a href="https://ai.studio/projects" target="_blank" rel="noreferrer" className="underline">
+                  top it up
+                </a>
+                , then tap Refresh and they score themselves.
+              </p>
+            </div>
           )}
-          {newAgents.length > 0 && (
-            <section>
-              {known.length > 0 && <Separator className="mb-8" />}
-              <details className="group/details" open>
-                <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
-                  <span className="flex items-center gap-1">
-                    <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
-                    {NEW_AGENT_SECTION_LABEL} ({newAgents.length})
-                  </span>
-                </summary>
-                <div className="flex flex-col gap-4 mt-3">
-                  {newAgents.map((a) => (
-                    <AgentLeadCard
-                      key={a.agent.id}
-                      agent={a.agent}
-                      agentName={a.agent.name}
-                      brokerName={a.agent.brokerage}
-                      contactLine={null}
-                      badges={<Badge variant="outline">New license</Badge>}
-                      facts={[licensedLine(a.licensedOn), a.place].filter((f): f is string => !!f)}
-                      actions={
-                        <LeadActions
-                          listingId=""
-                          agentLeadId={a.agent.id}
-                          agentName={a.agent.name}
-                          agentPhone={a.agent.phone}
-                          agentEmail={a.agent.email}
-                        />
-                      }
-                    />
-                  ))}
-                </div>
-              </details>
-            </section>
-          )}
-          {nearGroups.length > 0 && (
-            <section>
-              {(known.length > 0 || newAgents.length > 0) && <Separator className="mb-8" />}
-              <details className="group/details" open>
-                <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
-                  <span className="flex items-center gap-1">
-                    <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
-                    Near your shoots ({nearGroups.length})
-                  </span>
-                </summary>
-                <div className="flex flex-col gap-4 mt-3">{nearGroups.map((m) => card(m.group, m))}</div>
-              </details>
-            </section>
-          )}
-          {DISPLAY_ORDER.map((key, index) => {
-            const items =
-              key === "far" ? far : sections[key].filter((g) => !nearKeys.has(g.key) && !farKeys.has(g.key));
-            if (items.length === 0) return null;
-            const isUnlikely = key === "unlikely";
-            const all = shown.has(key);
-            const visible = all ? items : items.slice(0, isUnlikely ? 0 : SECTION_LIMIT);
-            const hidden = items.length - visible.length;
-            return (
-              <section key={key}>
-                {(index > 0 || known.length > 0 || newAgents.length > 0 || nearGroups.length > 0) && (
-                  <Separator className="mb-8" />
-                )}
-                <details className="group/details" open={!isUnlikely || all}>
-                  <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
-                    <span className="flex items-center gap-1">
-                      <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
-                      {key === "far" ? FAR_SECTION_LABEL : LEAD_SECTION_LABELS[key]} ({items.length})
-                    </span>
-                    {isUnlikely && (
-                      <PassAllListingsButton listingIds={items.flatMap((g) => g.entries.map((e) => e.lead.id))} />
-                    )}
-                  </summary>
-                  <div className="flex flex-col gap-4 mt-3">
-                    {visible.map((g) => card(g))}
-                    {hidden > 0 && (
-                      <Link
-                        href={`/?market=${market}&show=${[...shown, key].join(",")}`}
-                        scroll={false}
-                        className="self-center rounded-md border px-4 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        {visible.length === 0 ? `Show all ${hidden}` : `Show ${hidden} more`}
-                      </Link>
-                    )}
-                  </div>
-                </details>
-              </section>
-            );
-          })}
-        </div>
-      )}
 
-      <p className="mt-10 text-center text-sm text-muted-foreground">
-        Saved, contacted and imported listings live in the{" "}
-        <Link href="/pipeline" className="text-primary hover:underline">
-          Pipeline
-        </Link>
-        .
-      </p>
+          {openLeadCount === 0 && newAgents.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 text-center py-16 text-muted-foreground">
+              <PartyPopper className="size-8" />
+              <p>You&rsquo;re all caught up — no new leads in this market.</p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-8">
+              {newAgents.length > 0 && (
+                <section>
+                  
+                  <details className="group/details" open>
+                    <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
+                      <span className="flex items-center gap-1">
+                        <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
+                        {NEW_AGENT_SECTION_LABEL} ({newAgents.length})
+                      </span>
+                    </summary>
+                    <div className="flex flex-col gap-4 mt-3">
+                      {newAgents.map((a) => (
+                        <AgentLeadCard
+                          key={a.agent.id}
+                          agent={a.agent}
+                          agentName={a.agent.name}
+                          brokerName={a.agent.brokerage}
+                          contactLine={null}
+                          badges={<Badge variant="outline">New license</Badge>}
+                          facts={[licensedLine(a.licensedOn), a.place].filter((f): f is string => !!f)}
+                          actions={
+                            <LeadActions
+                              listingId=""
+                              agentLeadId={a.agent.id}
+                              agentName={a.agent.name}
+                              agentPhone={a.agent.phone}
+                              agentEmail={a.agent.email}
+                            />
+                          }
+                        />
+                      ))}
+                    </div>
+                  </details>
+                </section>
+              )}
+              {nearGroups.length > 0 && (
+                <section>
+                  {newAgents.length > 0 && <Separator className="mb-8" />}
+                  <details className="group/details" open>
+                    <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
+                      <span className="flex items-center gap-1">
+                        <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
+                        Near your shoots ({nearGroups.length})
+                      </span>
+                    </summary>
+                    <div className="flex flex-col gap-4 mt-3">{nearGroups.map((m) => card(m.group, m))}</div>
+                  </details>
+                </section>
+              )}
+              {DISPLAY_ORDER.map((key, index) => {
+                const items =
+                  key === "far" ? far : sections[key].filter((g) => !nearKeys.has(g.key) && !farKeys.has(g.key));
+                if (items.length === 0) return null;
+                const isUnlikely = key === "unlikely";
+                const all = shown.has(key);
+                const visible = all ? items : items.slice(0, isUnlikely ? 0 : SECTION_LIMIT);
+                const hidden = items.length - visible.length;
+                return (
+                  <section key={key}>
+                    {(index > 0 || newAgents.length > 0 || nearGroups.length > 0) && (
+                      <Separator className="mb-8" />
+                    )}
+                    <details className="group/details" open={!isUnlikely || all}>
+                      <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
+                        <span className="flex items-center gap-1">
+                          <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
+                          {key === "far" ? FAR_SECTION_LABEL : LEAD_SECTION_LABELS[key]} ({items.length})
+                        </span>
+                        {isUnlikely && (
+                          <PassAllListingsButton listingIds={items.flatMap((g) => g.entries.map((e) => e.lead.id))} />
+                        )}
+                      </summary>
+                      <div className="flex flex-col gap-4 mt-3">
+                        {visible.map((g) => card(g))}
+                        {hidden > 0 && (
+                          <Link
+                            href={`/?market=${market}&show=${[...shown, key].join(",")}`}
+                            scroll={false}
+                            className="self-center rounded-md border px-4 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                          >
+                            {visible.length === 0 ? `Show all ${hidden}` : `Show ${hidden} more`}
+                          </Link>
+                        )}
+                      </div>
+                    </details>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+
+          <p className="mt-10 text-center text-sm text-muted-foreground">
+            Saved, contacted and imported listings live in the{" "}
+            <Link href="/pipeline" className="text-primary hover:underline">
+              Pipeline
+            </Link>
+            .
+          </p>
+        </>
+      )}
     </>
   );
 }

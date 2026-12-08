@@ -1,0 +1,168 @@
+/**
+ * Can this agent still receive a cold first text? Lukas's rule: never text
+ * someone he has already texted or contacted, from ANY number. The automated
+ * lines make that rule load-bearing (a bot can't remember the conversation it
+ * had from the 541, the 971 and the 916), so every possible trace of prior
+ * contact is checked before a cold text is claimed.
+ *
+ * A rejection is not an error — it's the common case for most of the queue —
+ * so the result is a discarded lead, not a thrown one.
+ */
+
+import { and, eq, inArray, ne, or } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  agentInteractions,
+  agents,
+  imessageMessages,
+  listings,
+  imessageOutbox,
+  messageSends,
+  queuedMessages,
+} from "@/db/schema";
+import { isNotCellLine } from "@/lib/leadSections";
+import { isLukasPhone } from "@/lib/lukasPhones";
+import { normalizePhone } from "@/lib/normalize";
+import { toE164 } from "@/lib/phoneLineType";
+
+export type ColdEligibility = { ok: true } | { ok: false; reason: string };
+
+interface AgentFacts {
+  id: string;
+  phone: string | null;
+  relationshipStatus: string;
+  lastContactedAt: Date | null;
+  phoneLineType: string | null;
+}
+
+/** Every formatting the same number can have on file: as given, canonical, E.164. */
+function phoneForms(...phones: (string | null | undefined)[]): string[] {
+  const forms = new Set<string>();
+  for (const raw of phones) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    forms.add(trimmed);
+    const normalized = normalizePhone(trimmed);
+    if (normalized) forms.add(normalized);
+    const e164 = toE164(trimmed);
+    if (e164) forms.add(e164);
+  }
+  return [...forms];
+}
+
+/**
+ * Everything that disqualifies one agent row, ignoring other rows on the same
+ * phone (the caller walks those too). Returns the first reason, or null.
+ */
+async function agentProblems(facts: AgentFacts, forms: string[]): Promise<string | null> {
+  if (facts.relationshipStatus !== "cold") {
+    return `agent is ${facts.relationshipStatus}`;
+  }
+  if (facts.lastContactedAt) {
+    return "agent has been contacted before";
+  }
+  if (isNotCellLine(facts.phoneLineType)) {
+    return "phone is not a cell line";
+  }
+  if (forms.some((form) => isLukasPhone(form))) {
+    return "phone is one of Lukas's own numbers";
+  }
+
+  const [outbound] = await db
+    .select({ id: agentInteractions.id })
+    .from(agentInteractions)
+    .where(and(eq(agentInteractions.agentId, facts.id), eq(agentInteractions.direction, "outbound")))
+    .limit(1);
+  if (outbound) return "agent has an outbound interaction";
+
+  const [send] = await db
+    .select({ id: messageSends.id })
+    .from(messageSends)
+    .where(eq(messageSends.agentId, facts.id))
+    .limit(1);
+  if (send) return "agent already has a recorded message send";
+
+  // Older sends (before message_sends.agent_id existed) only reach the agent
+  // through their listing's phone.
+  const [listingSend] = await db
+    .select({ id: messageSends.id })
+    .from(messageSends)
+    .innerJoin(listings, eq(listings.id, messageSends.listingId))
+    .where(inArray(listings.agentPhone, forms))
+    .limit(1);
+  if (listingSend) return "a past send went to this phone via a listing";
+
+  const [outbox] = await db
+    .select({ id: imessageOutbox.id })
+    .from(imessageOutbox)
+    .where(or(eq(imessageOutbox.agentId, facts.id), inArray(imessageOutbox.recipientPhone, forms)))
+    .limit(1);
+  if (outbox) return "agent or phone already has an outreach outbox row";
+
+  const [message] = await db
+    .select({ id: imessageMessages.id })
+    .from(imessageMessages)
+    .where(inArray(imessageMessages.handle, forms))
+    .limit(1);
+  if (message) return "phone already appears in the iMessage history";
+
+  const [queued] = await db
+    .select({ id: queuedMessages.id })
+    .from(queuedMessages)
+    .where(and(eq(queuedMessages.agentId, facts.id), eq(queuedMessages.status, "queued")))
+    .limit(1);
+  if (queued) return "agent has a queued message";
+
+  return null;
+}
+
+/**
+ * True when this agent may get an automated cold text on `phoneE164`.
+ *
+ * Rejects: no agent / no phone, not cold, contacted before, any outbound
+ * interaction (any channel), any message_sends row, any imessage_outbox row
+ * by agent or phone (any kind or status), any imessage_messages row by handle,
+ * any still-queued queued_messages row, a non-cell line type, one of Lukas's
+ * own numbers, and any OTHER agent row on the same normalized phone that fails
+ * the same checks (team lines).
+ */
+export async function coldEligibility(agentId: string, phoneE164: string): Promise<ColdEligibility> {
+  const [agent] = await db
+    .select({
+      id: agents.id,
+      phone: agents.phone,
+      relationshipStatus: agents.relationshipStatus,
+      lastContactedAt: agents.lastContactedAt,
+      phoneLineType: agents.phoneLineType,
+    })
+    .from(agents)
+    .where(eq(agents.id, agentId));
+
+  if (!agent) return { ok: false, reason: "agent not found" };
+  if (!agent.phone) return { ok: false, reason: "agent has no phone" };
+
+  const forms = phoneForms(phoneE164, agent.phone);
+
+  const ownProblem = await agentProblems(agent, forms);
+  if (ownProblem) return { ok: false, reason: ownProblem };
+
+  // A team line is one number shared by more than one agent row. If anyone on
+  // it has already been reached, a text to the number reaches them.
+  const team = await db
+    .select({
+      id: agents.id,
+      phone: agents.phone,
+      relationshipStatus: agents.relationshipStatus,
+      lastContactedAt: agents.lastContactedAt,
+      phoneLineType: agents.phoneLineType,
+    })
+    .from(agents)
+    .where(and(inArray(agents.phone, forms), ne(agents.id, agent.id)));
+
+  for (const other of team) {
+    const problem = await agentProblems(other, forms);
+    if (problem) return { ok: false, reason: `team line: ${problem}` };
+  }
+
+  return { ok: true };
+}

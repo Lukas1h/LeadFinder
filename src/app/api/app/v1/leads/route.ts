@@ -35,7 +35,10 @@ export async function GET(req: Request) {
   // of state and in none of them.
   const tabs: Market[] = [...mk.order, ...(board.marketCounts[UNASSIGNED] > 0 ? [UNASSIGNED] : [])];
 
-  const known = board.known.map((g) => leadGroupJson(g, board.addressById, mk));
+  // Leads is cold agents only (Lukas, 2026-12-07): warm agents' new listings
+  // live in the Follow Up feeds, so "Agents you know" is always empty. Kept in
+  // the payload as [] so older app builds still decode it.
+  const known: ReturnType<typeof leadGroupJson>[] = [];
   // "Near your shoots" (leads-data.ts LeadsBoard.near): cold leads near a
   // recent shoot, pulled out of their sections into their own, right below
   // Agents you know, most recently shot first, each with the shoot as a badge.

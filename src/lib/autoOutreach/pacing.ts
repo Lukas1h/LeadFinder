@@ -1,0 +1,215 @@
+/**
+ * Pacing for automated cold iMessage outreach — pure functions, no database.
+ *
+ * The rules (exports/auto-outreach/WORKER.md, from exports/send-timing/REPORT.md):
+ * a cold text is due only while `auto_send` is on, nothing paused it, the local
+ * day is one of `send_days` (0 = Sunday), the local minute is inside
+ * `send_start_minute`..`send_end_minute`, `next_send_at` has passed, and fewer
+ * than `effective_cap` auto cold texts have gone out today (local day). The cap
+ * ramps from the day `ramp_started_at` was set: 5/day for week one, 15/day for
+ * week two, then `daily_cap`.
+ *
+ * Everything here works in the line's own `time_zone` (America/Los_Angeles by
+ * default) — the server runs in UTC, and "9am" has to mean 9am where the Mac
+ * is. The timezone conversion is Intl-based so there is no date library to add.
+ */
+
+import type { ImessageLine } from "@/db/schema";
+
+/** The imessage_lines fields pacing reads. A full ImessageLine is assignable. */
+export type PacingLine = Pick<
+  ImessageLine,
+  | "autoSend"
+  | "pausedReason"
+  | "dailyCap"
+  | "rampStartedAt"
+  | "sendDays"
+  | "sendStartMinute"
+  | "sendEndMinute"
+  | "timeZone"
+  | "minGapSeconds"
+  | "maxGapSeconds"
+  | "nextSendAt"
+>;
+
+export interface LocalParts {
+  /** 0 = Sunday … 6 = Saturday, in the line's time zone. */
+  weekday: number;
+  /** Minutes since local midnight. */
+  minuteOfDay: number;
+  /** Local calendar date, "YYYY-MM-DD". */
+  dateKey: string;
+}
+
+const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+interface WallClock extends LocalParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+/** The wall-clock time `date` reads as in `timeZone`. */
+function wallClock(date: Date, timeZone: string): WallClock {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "short",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+
+  const year = Number(get("year"));
+  const month = Number(get("month"));
+  const day = Number(get("day"));
+  // "24" shows up for midnight with some ICU versions; the day never starts at 24.
+  const hour = Number(get("hour")) % 24;
+  const minute = Number(get("minute"));
+  const second = Number(get("second"));
+
+  let weekday = WEEKDAY_NAMES.indexOf(get("weekday") as (typeof WEEKDAY_NAMES)[number]);
+  if (weekday < 0) weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+
+  return {
+    weekday,
+    minuteOfDay: hour * 60 + minute,
+    dateKey: `${year}-${pad2(month)}-${pad2(day)}`,
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second,
+  };
+}
+
+export function localParts(now: Date, timeZone: string): LocalParts {
+  const w = wallClock(now, timeZone);
+  return { weekday: w.weekday, minuteOfDay: w.minuteOfDay, dateKey: w.dateKey };
+}
+
+/** Milliseconds `timeZone` is offset from UTC at `date` (positive west of UTC: PST = +8h). */
+function offsetMs(date: Date, timeZone: string): number {
+  const w = wallClock(date, timeZone);
+  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second) - Math.floor(date.getTime() / 1000) * 1000;
+}
+
+/** A wall-clock time in `timeZone` as the UTC instant it names. */
+function wallTimeToDate(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string
+): Date {
+  const guess = Date.UTC(year, month - 1, day, hour, minute);
+  const first = new Date(guess - offsetMs(new Date(guess), timeZone));
+  // Second pass settles the hour either side of a DST change.
+  return new Date(guess - offsetMs(first, timeZone));
+}
+
+/** Midnight at the start of the local day `now` is in. */
+export function startOfLocalDay(now: Date, timeZone: string): Date {
+  const w = wallClock(now, timeZone);
+  return wallTimeToDate(w.year, w.month, w.day, 0, 0, timeZone);
+}
+
+/**
+ * The day's cold-text allowance: 5/day for the first 7 days of the ramp,
+ * 15/day for the next 7, then `dailyCap`. No ramp start = already at the cap.
+ */
+export function effectiveCap(line: PacingLine, now: Date): number {
+  if (!line.rampStartedAt) return line.dailyCap;
+  const days = Math.floor((now.getTime() - line.rampStartedAt.getTime()) / 86_400_000);
+  if (days < 7) return Math.min(5, line.dailyCap);
+  if (days < 14) return Math.min(15, line.dailyCap);
+  return line.dailyCap;
+}
+
+/** `send_start_minute` (inclusive) up to `send_end_minute` (exclusive) on an allowed weekday. */
+export function isInWindow(line: PacingLine, now: Date): boolean {
+  const { weekday, minuteOfDay } = localParts(now, line.timeZone);
+  return (
+    line.sendDays.includes(weekday) &&
+    minuteOfDay >= line.sendStartMinute &&
+    minuteOfDay < line.sendEndMinute
+  );
+}
+
+/**
+ * The next time a send window opens strictly after `now` — what "Sending
+ * tomorrow at 9:00" shows. Null only when `send_days` allows no day at all.
+ * When the window is open right now this returns the next allowed day's start,
+ * not `now`; callers that are already inside the window shouldn't display a
+ * "next window" as if they were waiting for one.
+ */
+export function nextWindowStart(line: PacingLine, now: Date): Date | null {
+  if (line.sendDays.length === 0) return null;
+  const w = wallClock(now, line.timeZone);
+  for (let delta = 0; delta <= 14; delta++) {
+    const day = new Date(Date.UTC(w.year, w.month - 1, w.day + delta));
+    const weekday = day.getUTCDay();
+    if (!line.sendDays.includes(weekday)) continue;
+    const candidate = wallTimeToDate(
+      day.getUTCFullYear(),
+      day.getUTCMonth() + 1,
+      day.getUTCDate(),
+      Math.floor(line.sendStartMinute / 60),
+      line.sendStartMinute % 60,
+      line.timeZone
+    );
+    if (candidate.getTime() > now.getTime()) return candidate;
+  }
+  return null;
+}
+
+/** A random delay between `min_gap_seconds` and `max_gap_seconds`, inclusive of the min. */
+export function randomGapMs(line: PacingLine, rand: () => number = Math.random): number {
+  const min = Math.max(0, line.minGapSeconds);
+  const max = Math.max(min, line.maxGapSeconds);
+  const r = Math.min(Math.max(rand(), 0), 0.999_999);
+  return Math.round((min + r * (max - min)) * 1000);
+}
+
+export type ColdDueReason = "off" | "paused" | "outside_window" | "cap_reached" | "waiting_gap" | "due";
+
+export interface ColdDue {
+  due: boolean;
+  reason: ColdDueReason;
+  /** When the next cold text may go out, or null when nothing is going to change on its own (off/paused/due). */
+  nextAt: Date | null;
+}
+
+/**
+ * The whole "may I send a cold text right now?" rule, in one place, with the
+ * reason so the UI can say why not. `sentToday` is the line's auto_cold sends
+ * with status "sent" since local midnight.
+ */
+export function coldSendDue(line: PacingLine, sentToday: number, now: Date): ColdDue {
+  if (!line.autoSend) return { due: false, reason: "off", nextAt: null };
+  if (line.pausedReason) return { due: false, reason: "paused", nextAt: null };
+  if (!isInWindow(line, now)) {
+    return { due: false, reason: "outside_window", nextAt: nextWindowStart(line, now) };
+  }
+  if (sentToday >= effectiveCap(line, now)) {
+    // The cap resets at local midnight, and the next window opens afterwards.
+    return { due: false, reason: "cap_reached", nextAt: nextWindowStart(line, now) };
+  }
+  if (line.nextSendAt && line.nextSendAt.getTime() > now.getTime()) {
+    return { due: false, reason: "waiting_gap", nextAt: line.nextSendAt };
+  }
+  return { due: true, reason: "due", nextAt: null };
+}

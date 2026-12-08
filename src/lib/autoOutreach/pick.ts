@@ -1,0 +1,293 @@
+/**
+ * The cold queue the automated lines text from: the market's Leads tab in
+ * board order (Photo, then Video, then Backup — the same cards Lukas would
+ * text by hand), with a newly licensed agent every third slot, deduped to one
+ * entry per agent and phone number.
+ *
+ * `claimNextCold` walks that queue against `coldEligibility` and renders the
+ * first text for the first lead that passes, then writes the outbox row the
+ * bridge will pick up. Rendering reuses the exact preset picker the web's Send
+ * dialog uses (`getMessageOptions`), so a template edit or rotation applies to
+ * automated sends too.
+ */
+
+import { and, eq, inArray, notExists, or, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { bookings, imessageLines, imessageOutbox, listings, type ImessageLine } from "@/db/schema";
+import { getMessageOptions } from "@/app/messageActions";
+import { getLeadsBoard } from "@/app/leads-data";
+import { getAgentLeadOptions, getNewAgentLeads } from "@/lib/newAgents";
+import { AI_DRAFT_VARIANT_SENTINEL } from "@/lib/messageTemplate";
+import { normalizePhone } from "@/lib/normalize";
+import { toE164 } from "@/lib/phoneLineType";
+import { coldEligibility } from "./eligibility";
+
+export type ColdQueueBadge = "Photo" | "Video" | "Backup" | "Near shoot" | "New agent";
+
+export interface ColdQueueEntry {
+  kind: "listing" | "new_agent";
+  agentId: string;
+  agentName: string;
+  phone: string;
+  listingId: string | null;
+  address: string | null;
+  city: string | null;
+  price: number | null;
+  photo: string | null;
+  badge: ColdQueueBadge;
+  score: number | null;
+}
+
+const SECTION_BADGE = { photo: "Photo", video: "Video", backup: "Backup" } as const;
+
+/** How many leads one `next` call may walk before giving up for now. */
+const MAX_ELIGIBILITY_CHECKS = 15;
+
+interface RenderedColdText {
+  presetId: string;
+  variantId: string;
+  parts: string[];
+}
+
+/** At least one real template option, never Blank and never the empty AI-draft placeholder. */
+function firstRealOption<T extends { recommended: boolean; text: string }>(
+  options: T[],
+  isReal: (option: T) => boolean
+): T | null {
+  const real = options.filter((option) => isReal(option) && option.text.trim().length > 0);
+  return real.find((option) => option.recommended) ?? real[0] ?? null;
+}
+
+/** Listing text: the Send dialog's recommended template, else its first real one. */
+async function renderListingText(listingId: string): Promise<RenderedColdText | null> {
+  const { presets } = await getMessageOptions(listingId, "initial_outreach");
+  const option = firstRealOption(
+    presets,
+    (preset) => !preset.blank && preset.variantId !== AI_DRAFT_VARIANT_SENTINEL
+  );
+  if (!option) return null;
+
+  const parts = [option.text.trim()];
+  const second = option.secondMessage?.trim();
+  if (second) parts.push(second);
+  // A template with an unfilled {{placeholder}} is a bug, not a text to send.
+  if (parts.some((part) => part.includes("{{"))) return null;
+  return { presetId: option.presetId, variantId: option.variantId, parts };
+}
+
+/** New-agent text: the first recommended section template. */
+async function renderNewAgentText(agentId: string): Promise<RenderedColdText | null> {
+  const options = await getAgentLeadOptions(agentId);
+  const option = firstRealOption(options, (candidate) => !candidate.blank);
+  if (!option) return null;
+
+  const parts = [option.text.trim()];
+  const second = option.secondMessage?.trim();
+  if (second) parts.push(second);
+  if (parts.some((part) => part.includes("{{"))) return null;
+  return { presetId: option.presetId, variantId: option.variantId, parts };
+}
+
+/**
+ * The ordered candidate list for a market: cold Photo, Video and Backup cards
+ * (never Agents you know, Texted before or Unlikely), merged with newly
+ * licensed agents so every third slot is a new agent while both lists have
+ * items. One entry per agent and per normalized phone.
+ */
+export async function listColdQueue(marketKey: string, limit = 60): Promise<ColdQueueEntry[]> {
+  const [board, newAgents] = await Promise.all([
+    getLeadsBoard({ market: marketKey, cardPhotosOnly: true }),
+    getNewAgentLeads(marketKey),
+  ]);
+
+  const listings: ColdQueueEntry[] = [];
+  for (const section of ["photo", "video", "backup"] as const) {
+    for (const group of board.sections[section]) {
+      const agent = group.agent;
+      // The agent row is what eligibility checks (and what gets texted), so a
+      // listing whose phone only exists on the listing row isn't a candidate.
+      if (!agent?.id || !agent.phone) continue;
+      listings.push({
+        kind: "listing",
+        agentId: agent.id,
+        agentName: agent.name ?? group.best.agentName ?? "",
+        phone: agent.phone,
+        listingId: group.best.id,
+        address: group.best.address,
+        city: group.best.city,
+        price: group.best.price,
+        photo: group.best.photos?.[0] ?? null,
+        badge: board.near.has(group.key) ? "Near shoot" : SECTION_BADGE[section],
+        score: group.best.score,
+      });
+    }
+  }
+
+  const freshAgents: ColdQueueEntry[] = newAgents
+    .filter((lead) => lead.agent.id && lead.agent.phone)
+    .map((lead) => ({
+      kind: "new_agent",
+      agentId: lead.agent.id,
+      agentName: lead.agent.name ?? "",
+      phone: lead.agent.phone as string,
+      listingId: null,
+      address: null,
+      city: lead.agent.homeCity,
+      price: null,
+      photo: null,
+      badge: "New agent",
+      score: null,
+    }));
+
+  const seenAgentIds = new Set<string>();
+  const seenPhones = new Set<string>();
+  const queue: ColdQueueEntry[] = [];
+  let listingIndex = 0;
+  let newAgentIndex = 0;
+  let slot = 0;
+
+  while (queue.length < limit && (listingIndex < listings.length || newAgentIndex < freshAgents.length)) {
+    // Slots 3, 6, 9… (zero-based 2, 5, 8…) are new agents while both lists have
+    // something left; then the remaining list fills in.
+    const takeNewAgent =
+      newAgentIndex < freshAgents.length &&
+      (listingIndex >= listings.length || slot % 3 === 2);
+    const candidate = takeNewAgent ? freshAgents[newAgentIndex++] : listings[listingIndex++];
+
+    const phoneKey = normalizePhone(candidate.phone);
+    if (seenAgentIds.has(candidate.agentId) || seenPhones.has(phoneKey)) continue;
+
+    seenAgentIds.add(candidate.agentId);
+    seenPhones.add(phoneKey);
+    queue.push(candidate);
+    slot++;
+  }
+
+  return queue;
+}
+
+/** Rebuild a line's saved queue once it's this old (the board read is ~3 MB). */
+const SNAPSHOT_MAX_AGE_MS = 60 * 60 * 1000;
+
+/**
+ * The line's cold queue, from its saved snapshot when that's under an hour
+ * old, else rebuilt from the leads board and saved. Entries that already have
+ * an outbox row (texted, failed or in flight) are dropped with one query, so
+ * a stale snapshot never offers the same person twice and dead entries don't
+ * block the head of the queue.
+ */
+export async function getColdQueue(
+  line: ImessageLine,
+  options?: { forceRefresh?: boolean; now?: Date }
+): Promise<ColdQueueEntry[]> {
+  if (!line.marketKey) return [];
+  const now = options?.now ?? new Date();
+  let queue = line.queueSnapshot as ColdQueueEntry[] | null;
+  const fresh =
+    queue && line.queueSnapshotAt && now.getTime() - line.queueSnapshotAt.getTime() < SNAPSHOT_MAX_AGE_MS;
+  if (!fresh || options?.forceRefresh) {
+    queue = await listColdQueue(line.marketKey);
+    await db
+      .update(imessageLines)
+      .set({ queueSnapshot: queue, queueSnapshotAt: now })
+      .where(eq(imessageLines.id, line.id));
+  }
+  if (!queue || queue.length === 0) return [];
+
+  const phones = queue.map((entry) => toE164(entry.phone)).filter((p): p is string => !!p);
+  const taken = await db
+    .select({ agentId: imessageOutbox.agentId, phone: imessageOutbox.recipientPhone })
+    .from(imessageOutbox)
+    .where(
+      or(
+        inArray(
+          imessageOutbox.agentId,
+          queue.map((entry) => entry.agentId)
+        ),
+        phones.length ? inArray(imessageOutbox.recipientPhone, phones) : sql`false`
+      )
+    );
+  const takenAgents = new Set(taken.map((row) => row.agentId));
+  const takenPhones = new Set(taken.map((row) => row.phone));
+  return queue.filter((entry) => !takenAgents.has(entry.agentId) && !takenPhones.has(toE164(entry.phone) ?? ""));
+}
+
+/** The listing is still an open lead: status "new" and not booked. */
+async function listingStillOpen(listingId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: listings.id })
+    .from(listings)
+    .where(
+      and(
+        eq(listings.id, listingId),
+        eq(listings.status, "new"),
+        notExists(db.select({ one: sql`1` }).from(bookings).where(eq(bookings.listingId, listings.id)))
+      )
+    );
+  return !!row;
+}
+
+/**
+ * Claims the first eligible lead in the line's market and writes its outbox
+ * row as `sending`. The insert re-checks that no outbox row exists for the
+ * agent or phone (`INSERT … SELECT … WHERE NOT EXISTS`), so two lines can't
+ * claim the same person between the eligibility read and the write.
+ */
+export async function claimNextCold(
+  line: ImessageLine
+): Promise<{ id: string; to: string; parts: string[] } | null> {
+  if (!line.marketKey) return null;
+
+  const queue = await getColdQueue(line);
+  let checks = 0;
+
+  for (const entry of queue) {
+    if (checks >= MAX_ELIGIBILITY_CHECKS) break;
+    const to = toE164(entry.phone);
+    if (!to) continue;
+
+    checks++;
+    if (entry.kind === "listing" && entry.listingId && !(await listingStillOpen(entry.listingId))) continue;
+    const eligibility = await coldEligibility(entry.agentId, to);
+    if (!eligibility.ok) continue;
+
+    const rendered =
+      entry.kind === "listing" && entry.listingId
+        ? await renderListingText(entry.listingId)
+        : await renderNewAgentText(entry.agentId);
+    if (!rendered) continue;
+
+    const inserted = await db.execute<{
+      id: string;
+      recipient_phone: string;
+      parts: string[];
+      [key: string]: unknown;
+    }>(sql`
+      insert into ${imessageOutbox}
+        (line_id, kind, agent_id, listing_id, preset_id, variant_id, recipient_phone, parts, status, claimed_at, attempts)
+      select
+        ${line.id}::uuid,
+        'auto_cold',
+        ${entry.agentId}::uuid,
+        ${entry.listingId}::uuid,
+        ${rendered.presetId}::uuid,
+        ${rendered.variantId}::uuid,
+        ${to},
+        array[${sql.join(rendered.parts.map((part) => sql`${part}`), sql`, `)}]::text[],
+        'sending',
+        now(),
+        1
+      where not exists (
+        select 1 from ${imessageOutbox} o
+         where o.agent_id = ${entry.agentId}::uuid
+            or o.recipient_phone = ${to}
+      )
+      returning id, recipient_phone, parts`);
+
+    const row = inserted.rows[0];
+    if (!row) continue;
+    return { id: row.id, to: row.recipient_phone, parts: row.parts };
+  }
+
+  return null;
+}

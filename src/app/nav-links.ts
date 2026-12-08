@@ -14,6 +14,7 @@ import {
   Link2,
   Layers,
   Map as MapIcon,
+  MessageCircle,
 } from "lucide-react";
 
 // The desktop sidebar shows every link. Mobile shows MOBILE_TABS instead.
@@ -23,6 +24,7 @@ export const NAV_LINKS = [
   { href: "/", label: "Leads", icon: Inbox },
   { href: "/follow-up", label: "Follow up", icon: HeartHandshake },
   { href: "/agents", label: "Agents", icon: Users },
+  { href: "/inbox", label: "Inbox", icon: MessageCircle },
   { href: "/messaging", label: "Messaging", icon: Send },
   { href: "/markets", label: "Markets", icon: MapIcon },
   { href: "/queue", label: "Queue", icon: ListOrdered },
@@ -54,7 +56,9 @@ export const MOBILE_TABS: { tab: NavLink; companion: NavLink; also?: NavLink[] }
   { tab: link("/follow-up"), companion: link("/portfolio-links") },
   // Finances is reached from the link on the Booked page.
   { tab: link("/booked"), companion: link("/schedule"), also: [link("/finances")] },
-  { tab: link("/messaging"), companion: link("/queue") },
+  // Inbox has no mobile tab slot; it lights Messaging and is linked from the
+  // automated Leads tab.
+  { tab: link("/messaging"), companion: link("/queue"), also: [link("/inbox")] },
   { tab: link("/agents"), companion: link("/settings") },
 ];
 

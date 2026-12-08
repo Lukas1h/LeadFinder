@@ -796,6 +796,70 @@ Facebook/Instagram ads use an instant form. Two directions:
 
 Email is plain text by choice: no HTML, no tracking pixels.
 
+### Automated iMessage outreach (since 2026-12-07)
+
+Cold first texts go out on their own from a dedicated number per market,
+paced like Lukas's best days. **Turning a market's automation on is Lukas's
+call alone** (hard rule: never flip `auto_send`, queue manual texts to agents,
+or test-send to an agent without his explicit ask).
+
+- **Lines** (`imessage_lines`): one row per automated number, tied to a
+  market. Sacramento's is (916) 820-4640 on its own Apple ID
+  (hahn.media.cali@icloud.com, iPhone 12 Pro) signed into the macOS user
+  `sender` on Lukas's Mac. 541 and 971 are never automated. Pacing columns:
+  `send_days` (0 = Sunday), `send_start_minute`/`send_end_minute` in
+  `time_zone` (Mon–Fri 9:00–17:00 PT), `daily_cap` 40 ramped from
+  `ramp_started_at` (5/day week 1, 15 week 2 — set the first time it's
+  switched on), a random `min_gap_seconds`–`max_gap_seconds` (60–300) gap
+  (`next_send_at`). The numbers come from `exports/send-timing/REPORT.md`
+  (days with 26–50 sends replied 33%, 51+ days 15%). `paused_reason` stops it
+  until cleared: 3 failed sends in a row with a Mac-side error, 8 undelivered
+  in a row, or the Mac signed into the wrong account.
+- **Bridge** (`bridge/imessage/`, Node, no deps, LaunchAgent): runs as the
+  line's macOS user, only calls out to `/api/bridge/v1/*` with the line's
+  token (`imessage_lines.token_hash` = sha256; `lib/autoOutreach/bridgeAuth.ts`).
+  `heartbeat` (60 s; refuses to send unless that user's only phone alias is
+  the line's number), `next` (10 s; manual inbox texts first, then one cold
+  text when pacing allows), `result`, `messages` (5 s; every new chat.db row,
+  either direction). It tries iMessage first and falls back to SMS from the
+  same number (Text Message Forwarding on the line's iPhone), checking the SMS
+  really left from that number.
+- **Who gets a cold text** (`lib/autoOutreach/pick.ts`, `eligibility.ts`):
+  the market's cold Photo → Video → Backup cards in board order, with a
+  newly licensed agent every third slot. Never anyone already reached from
+  any number: not cold, `last_contacted_at`, any outbound interaction, any
+  `message_sends` (by agent or by listing phone), any `imessage_outbox` row
+  for the agent or number (any status — a failed one is never retried), any
+  `imessage_messages` thread, a queued message, a non-cell line, Lukas's own
+  numbers, or a teammate on the same number who fails any of these. Rechecked
+  right before each send. The queue is saved on the line
+  (`queue_snapshot`, rebuilt hourly — a board read is ~3 MB of Neon transfer).
+  Text = the Send dialog's recommended template and rotated variant plus its
+  second text (`getMessageOptions` / `getAgentLeadOptions`).
+- **Recording** (`lib/autoOutreach/record.ts`): a confirmed send is booked
+  like a manual one — listing contacted/outreach, `message_sends`, a
+  confirmed outbound text interaction, `last_contacted_at`.
+- **Outbox** (`imessage_outbox`): `kind` auto_cold | manual, `status`
+  pending → sending → sent | failed (a `sending` row older than 10 min is
+  failed as "bridge timeout", never resent).
+- **Messages / Inbox** (`imessage_messages`, `lib/imessageInbox.ts`): every
+  message the Mac sees, keyed by Apple's guid, including ones Lukas types on
+  the line's iPhone. An inbound one from an agent logs one inbound
+  interaction per 10-minute burst, marks the latest send responded, moves its
+  listing to replied, warms a cold agent, and pushes "{name} replied"
+  (`notifyImessageReply`). Messages older than 2 hours (a backfill) are
+  stored but never logged or pushed. `/inbox` on the web: "Cold agents"
+  (threads with no reply) on top, then conversations; typing sends through
+  the outbox (`queueManualText`). iPhone API: `GET /inbox`,
+  `GET /inbox/thread?line=&h=`, `POST /inbox/send`, `POST /inbox/seen`.
+- **Leads tab**: a market with a line shows its automation panel (sent today
+  / cap, next send countdown or next window, on/off switch, pause banner, the
+  queue) instead of the sections (`AutoOutreachPanel`,
+  `lib/autoOutreach/status.ts`).
+- Since 2026-12-07 the Leads page is cold agents only on every market:
+  "Agents you know" is gone (web and the iPhone API's `known` is always
+  empty); warm agents' listings are worked from the Follow Up feeds.
+
 ### Bookings (jobs)
 
 `bookings`: `listing_id` (when linked, the listing's address wins over the

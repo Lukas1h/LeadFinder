@@ -201,3 +201,13 @@ async function broadcast(payload: PushPayload): Promise<void> {
     })
   );
 }
+
+/**
+ * An agent replied on one of the bridge lines (lib/imessageInbox.ts). The
+ * inbox is where the conversation lives, so the notification opens that
+ * conversation on its line; `name` is the agent's name, or a masked number for
+ * someone not on file yet.
+ */
+export async function notifyImessageReply(name: string, body: string, url: string): Promise<void> {
+  await broadcast({ title: `${name} replied`, body: body.slice(0, 120), url });
+}

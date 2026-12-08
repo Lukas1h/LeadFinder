@@ -1,0 +1,927 @@
+import { and, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  agentInteractions,
+  agents,
+  imessageLines,
+  imessageMessages,
+  imessageOutbox,
+  listings,
+  messageSends,
+  type AgentRelationshipStatus,
+  type ImessageLine,
+} from "@/db/schema";
+import { logInteraction } from "@/app/agents/interactionActions";
+import { markLatestSendResponded, setAgentRelationshipStatus } from "@/lib/agentIdentity";
+import { EMAIL_RE, normalizeEmail, normalizePhone } from "@/lib/normalize";
+import { toE164 } from "@/lib/phoneLineType";
+import { notifyImessageReply } from "@/lib/push";
+
+/**
+ * The server side of the iMessage bridges' inbox.
+ *
+ * Every Mac bridge reports what Messages sees (POST /api/bridge/v1/messages);
+ * this module stores it, links it back to the outbox row that sent it, and
+ * credits replies to the agent so the normal CRM history (relationships,
+ * responded sends, the agent timeline) stays complete. The app's inbox
+ * (src/app/api/app/v1/inbox/*) reads conversations and queues manual texts
+ * from the same tables.
+ *
+ * Neon's HTTP driver has no interactive transactions, so the writes here are
+ * a sequence of idempotent statements rather than one transaction: the
+ * message row is the durable record (unique on Apple's guid), and everything
+ * after it is best-effort bookkeeping a retry/re-send can repeat safely.
+ */
+
+/** What the bridge sends for one chat.db row. Validated by the route before it gets here. */
+export interface BridgeIncomingMessage {
+  guid: string;
+  handle: string;
+  direction: "in" | "out";
+  body: string | null;
+  service?: string | null;
+  hasAttachments?: boolean;
+  sentAt: string;
+  deliveredAt?: string | null;
+  error?: number;
+}
+
+export interface IngestBridgeResult {
+  /** Every row accepted (new or re-sent). */
+  stored: number;
+  /** Rows this call inserted rather than updated. */
+  inserted: number;
+  /** Outbound rows matched to an outbox row of this line. */
+  linkedOutbox: number;
+  /** Unlinked outbound rows logged as a confirmed manual text. */
+  loggedOutbound: number;
+  /** Inbound rows that created (or joined) a reply interaction. */
+  loggedInbound: number;
+}
+
+/** A bridge/manual-input problem the route should answer with a 4xx rather than a 500. */
+export class InboxError extends Error {
+  constructor(
+    message: string,
+    readonly status: number = 400
+  ) {
+    super(message);
+    this.name = "InboxError";
+  }
+}
+
+/** Phone → E.164, email → lowercase. Anything else is kept as the handle it came as. */
+export function normalizeHandle(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.includes("@") || EMAIL_RE.test(trimmed)) return normalizeEmail(trimmed);
+  // normalizePhone is the app's canonical "541-555-1234"; toE164 gives the
+  // +1 form imessage_messages.handle stores.
+  return toE164(normalizePhone(trimmed)) ?? normalizePhone(trimmed);
+}
+
+/** Last ten digits of a phone-ish string, or null. Matches agents.phone however it's formatted. */
+function tenDigits(handle: string): string | null {
+  const digits = handle.replace(/\D/g, "");
+  const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  return ten.length === 10 ? ten : null;
+}
+
+interface HandleAgent {
+  id: string;
+  name: string | null;
+  brokerage: string | null;
+  relationshipStatus: AgentRelationshipStatus;
+  lastContactedAt: Date | null;
+}
+
+const AGENT_COLUMNS = {
+  id: agents.id,
+  name: agents.name,
+  brokerage: agents.brokerage,
+  relationshipStatus: agents.relationshipStatus,
+  lastContactedAt: agents.lastContactedAt,
+};
+
+/**
+ * The agents behind a batch of handles: exact (case-insensitive) email, else
+ * the last ten digits of a phone. The same number can be on several rows — a
+ * team line, or one person imported twice under different formatting — and the
+ * one Lukas has actually contacted most recently is the one the conversation
+ * belongs to.
+ *
+ * Two queries for the whole batch rather than one per handle: the bridge can
+ * report 200 rows across many conversations in one poll.
+ */
+export async function findAgentsByHandle(handles: string[]): Promise<Map<string, HandleAgent | null>> {
+  const unique = [...new Set(handles.filter(Boolean))];
+  const byHandle = new Map<string, HandleAgent | null>();
+  if (unique.length === 0) return byHandle;
+
+  const emails = unique.filter((handle) => handle.includes("@"));
+  const phoneDigits = [
+    ...new Set(
+      unique
+        .filter((handle) => !handle.includes("@"))
+        .map((handle) => tenDigits(handle))
+        .filter((digits): digits is string => !!digits)
+    ),
+  ];
+
+  const [emailRows, phoneRows] = await Promise.all([
+    emails.length
+      ? db
+          .select({ ...AGENT_COLUMNS, email: agents.email })
+          .from(agents)
+          .where(sql`lower(${agents.email}) in (${sql.join(emails.map((email) => sql`${email}`), sql`, `)})`)
+          .orderBy(sql`${agents.lastContactedAt} desc nulls last`, desc(agents.createdAt))
+      : [],
+    phoneDigits.length
+      ? db
+          .select({ ...AGENT_COLUMNS, phone: agents.phone })
+          .from(agents)
+          .where(
+            sql`right(regexp_replace(coalesce(${agents.phone}, ''), '\\D', '', 'g'), 10) = any(${phoneDigits})`
+          )
+          .orderBy(sql`${agents.lastContactedAt} desc nulls last`, desc(agents.createdAt))
+      : [],
+  ]);
+
+  const emailAgent = new Map<string, HandleAgent>();
+  for (const row of emailRows) {
+    const email = row.email?.toLowerCase();
+    if (email && !emailAgent.has(email)) emailAgent.set(email, row);
+  }
+  const phoneAgent = new Map<string, HandleAgent>();
+  for (const row of phoneRows) {
+    const digits = row.phone ? tenDigits(row.phone) : null;
+    if (digits && !phoneAgent.has(digits)) phoneAgent.set(digits, row);
+  }
+
+  for (const handle of unique) {
+    if (handle.includes("@")) {
+      byHandle.set(handle, emailAgent.get(handle) ?? null);
+    } else {
+      const digits = tenDigits(handle);
+      byHandle.set(handle, (digits ? phoneAgent.get(digits) : null) ?? null);
+    }
+  }
+  return byHandle;
+}
+
+export async function findAgentForHandle(handle: string): Promise<HandleAgent | null> {
+  if (!handle) return null;
+  return (await findAgentsByHandle([handle])).get(handle) ?? null;
+}
+
+function parseDate(value: string | null | undefined, what: string): Date | null {
+  if (value == null || value === "") return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw new InboxError(`${what} must be an ISO date`);
+  return date;
+}
+
+interface NormalizedMessage {
+  guid: string;
+  handle: string;
+  direction: "in" | "out";
+  body: string | null;
+  service: string | null;
+  hasAttachments: boolean;
+  sentAt: Date;
+  deliveredAt: Date | null;
+  error: number;
+}
+
+function normalizeMessage(message: BridgeIncomingMessage): NormalizedMessage {
+  const guid = message.guid?.trim();
+  if (!guid) throw new InboxError("guid is required");
+  const handle = normalizeHandle(message.handle ?? "");
+  if (!handle) throw new InboxError(`handle is required for ${guid}`);
+  if (message.direction !== "in" && message.direction !== "out") {
+    throw new InboxError(`direction must be "in" or "out" for ${guid}`);
+  }
+  const sentAt = parseDate(message.sentAt, "sentAt");
+  if (!sentAt) throw new InboxError(`sentAt is required for ${guid}`);
+  const deliveredAt = parseDate(message.deliveredAt, "deliveredAt");
+  return {
+    guid,
+    handle,
+    direction: message.direction,
+    body: typeof message.body === "string" ? message.body : null,
+    service: message.service?.trim() || null,
+    hasAttachments: message.hasAttachments === true,
+    sentAt,
+    deliveredAt,
+    error: Number.isFinite(message.error) ? Math.trunc(message.error as number) : 0,
+  };
+}
+
+/** "(916) •••-4640" for a phone, "j***@example.com" for an email — a push title for a stranger. */
+function maskedHandle(handle: string): string {
+  if (handle.includes("@")) {
+    const [local, domain] = handle.split("@");
+    return `${local.slice(0, 1)}***@${domain}`;
+  }
+  const digits = handle.replace(/\D/g, "");
+  if (digits.length < 4) return handle;
+  const ten = digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  if (ten.length === 10) return `(${ten.slice(0, 3)}) •••-${ten.slice(-4)}`;
+  return `…${digits.slice(-4)}`;
+}
+
+function pushBody(body: string | null, hasAttachments: boolean): string {
+  const text = body?.trim();
+  if (text) return text.slice(0, 120);
+  return hasAttachments ? "Sent an attachment" : "(no text)";
+}
+
+/** The outbox rows a just-reported outbound text could belong to. */
+const OUTBOX_LINK_WINDOW_MS = 30 * 60 * 1000;
+
+/**
+ * Why an unlinked outbound row is logged: Lukas typing in the 916 iPhone's
+ * Messages app rather than through the inbox. It happened, so it is a real
+ * outbound text interaction (which also stops the agent reading as
+ * never-contacted); the app's own equivalent is logInteraction.
+ */
+async function logManualOutbound(agentId: string, body: string | null, at: Date): Promise<void> {
+  const text = body?.trim();
+  await logInteraction({
+    agentId,
+    channel: "text",
+    direction: "outbound",
+    note: text ? `iMessage: ${text.slice(0, 500)}` : "iMessage (attachment)",
+    occurredAt: at,
+  });
+}
+
+/**
+ * Only messages from the last two hours are logged or pushed. Older ones are a
+ * bridge backfill or reinstall replaying history: stored for the thread, but
+ * already on the agent's record (or not worth a 3-week-old notification).
+ */
+const LIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
+function isLive(sentAt: Date): boolean {
+  return Date.now() - sentAt.getTime() <= LIVE_WINDOW_MS;
+}
+
+/** A short marker that lets later bubbles join this burst's interaction instead of logging their own. */
+function inboundNotePrefix(handle: string): string {
+  return `iMessage ${handle}: `;
+}
+
+/**
+ * One interaction per burst. A phone number's Messages app delivers a
+ * multi-line reply as several rows; logging one inbound interaction per bubble
+ * would turn one reply into five in the timeline. The first bubble within a
+ * ten-minute window creates the interaction, and each later one appends its
+ * body to that same note. The reply itself still marks the latest send
+ * responded and warms a cold/declined/ignored agent exactly as recordReply
+ * does in src/app/messaging/replyActions.ts.
+ */
+async function recordInboundReply(
+  lineId: string,
+  message: NormalizedMessage,
+  agent: HandleAgent
+): Promise<boolean> {
+  const windowStart = new Date(message.sentAt.getTime() - 10 * 60 * 1000);
+  const prefix = inboundNotePrefix(message.handle);
+
+  const [existing] = await db
+    .select({ id: agentInteractions.id, note: agentInteractions.note })
+    .from(agentInteractions)
+    .where(
+      and(
+        eq(agentInteractions.agentId, agent.id),
+        eq(agentInteractions.channel, "text"),
+        eq(agentInteractions.direction, "inbound"),
+        gte(agentInteractions.occurredAt, windowStart),
+        lte(agentInteractions.occurredAt, message.sentAt),
+        sql`left(coalesce(${agentInteractions.note}, ''), ${prefix.length}) = ${prefix}`
+      )
+    )
+    .orderBy(desc(agentInteractions.occurredAt))
+    .limit(1);
+
+  const body = message.body?.trim();
+
+  if (existing) {
+    if (!body) return false;
+    await db
+      .update(agentInteractions)
+      .set({ note: `${existing.note ?? prefix}\n${body}`.slice(0, 4000) })
+      .where(eq(agentInteractions.id, existing.id));
+    return false;
+  }
+
+  // Everything already stored for this handle in the same window, so a burst
+  // that arrived over several bridge polls is still one interaction with all
+  // its bubbles joined.
+  const burst = await db
+    .select({ body: imessageMessages.body })
+    .from(imessageMessages)
+    .where(
+      and(
+        eq(imessageMessages.lineId, lineId),
+        eq(imessageMessages.handle, message.handle),
+        eq(imessageMessages.direction, "in"),
+        gte(imessageMessages.sentAt, windowStart),
+        lte(imessageMessages.sentAt, message.sentAt)
+      )
+    )
+    .orderBy(imessageMessages.sentAt);
+  const joined = burst
+    .map((row) => row.body?.trim())
+    .filter((value): value is string => !!value)
+    .join("\n");
+
+  // recordReply credits the send the reply answers and carries its listing
+  // onto the interaction, so the property the conversation was about moves to
+  // "replied" too. The latest send before the bubble is that send.
+  const [send] = await db
+    .select({ id: messageSends.id, listingId: messageSends.listingId })
+    .from(messageSends)
+    .where(and(eq(messageSends.agentId, agent.id), lte(messageSends.sentAt, message.sentAt)))
+    .orderBy(desc(messageSends.sentAt))
+    .limit(1);
+
+  await db.insert(agentInteractions).values({
+    agentId: agent.id,
+    listingId: send?.listingId ?? null,
+    channel: "text",
+    direction: "inbound",
+    note: `${prefix}${joined || "(no text)"}`.slice(0, 4000),
+    occurredAt: message.sentAt,
+    source: "app",
+  });
+
+  // Same two effects as recordReply: credit the latest unresponded send, and
+  // treat a reply from a cold/declined/ignored agent as a warm conversation.
+  await markLatestSendResponded(agent.id, message.sentAt);
+  if (send?.listingId) {
+    await db
+      .update(listings)
+      .set({ status: "replied", statusChangedAt: message.sentAt })
+      .where(and(eq(listings.id, send.listingId), inArray(listings.status, ["new", "saved", "contacted"])));
+  }
+  if (
+    agent.relationshipStatus === "cold" ||
+    agent.relationshipStatus === "declined" ||
+    agent.relationshipStatus === "ignored"
+  ) {
+    await setAgentRelationshipStatus(agent.id, "warm");
+  }
+  return true;
+}
+
+/**
+ * Stores a batch of bridge-reported messages for one line.
+ *
+ * Upserts on Apple's guid (re-sends only refresh deliveredAt/error), links
+ * outbound rows to the outbox row that produced them, and logs the messages
+ * that happened outside the outbox: texts Lukas typed on the phone, and
+ * inbound replies. Nothing here sends anything.
+ */
+export async function ingestBridgeMessages(
+  line: ImessageLine,
+  messages: BridgeIncomingMessage[]
+): Promise<IngestBridgeResult> {
+  // Apple can repeat a row in one poll; the last copy is the freshest.
+  const byGuid = new Map<string, NormalizedMessage>();
+  for (const message of messages) {
+    const normalized = normalizeMessage(message);
+    byGuid.set(normalized.guid, normalized);
+  }
+  const rows = [...byGuid.values()];
+  if (rows.length === 0) {
+    return { stored: 0, inserted: 0, linkedOutbox: 0, loggedOutbound: 0, loggedInbound: 0 };
+  }
+
+  const existingRows = await db
+    .select({ guid: imessageMessages.guid })
+    .from(imessageMessages)
+    .where(inArray(imessageMessages.guid, rows.map((row) => row.guid)));
+  const alreadyStored = new Set(existingRows.map((row) => row.guid));
+
+  const agentByHandle = await findAgentsByHandle([...new Set(rows.map((row) => row.handle))]);
+
+  const written = await db
+    .insert(imessageMessages)
+    .values(
+      rows.map((row) => ({
+        lineId: line.id,
+        guid: row.guid,
+        handle: row.handle,
+        agentId: agentByHandle.get(row.handle)?.id ?? null,
+        direction: row.direction,
+        body: row.body,
+        service: row.service,
+        hasAttachments: row.hasAttachments,
+        sentAt: row.sentAt,
+        deliveredAt: row.deliveredAt,
+        error: row.error,
+      }))
+    )
+    // A re-sent row can carry a later delivery timestamp or an error that
+    // wasn't there before. Everything else about it is immutable.
+    .onConflictDoUpdate({
+      target: imessageMessages.guid,
+      set: { deliveredAt: sql`excluded.delivered_at`, error: sql`excluded.error` },
+    })
+    .returning({ id: imessageMessages.id, guid: imessageMessages.guid });
+  const idByGuid = new Map(written.map((row) => [row.guid, row.id]));
+
+  let linkedOutbox = 0;
+  let loggedOutbound = 0;
+  let loggedInbound = 0;
+
+  // --- Outbound: link what an outbox row sent, log what Lukas typed himself ---
+  const outbound = rows.filter((row) => row.direction === "out");
+  if (outbound.length > 0) {
+    const cutoff = new Date(Date.now() - OUTBOX_LINK_WINDOW_MS);
+    const candidates = await db
+      .select({
+        id: imessageOutbox.id,
+        kind: imessageOutbox.kind,
+        recipientPhone: imessageOutbox.recipientPhone,
+        parts: imessageOutbox.parts,
+        agentId: imessageOutbox.agentId,
+      })
+      .from(imessageOutbox)
+      .where(
+        and(
+          eq(imessageOutbox.lineId, line.id),
+          inArray(imessageOutbox.status, ["sending", "sent"]),
+          gte(imessageOutbox.createdAt, cutoff)
+        )
+      )
+      .orderBy(desc(imessageOutbox.createdAt));
+
+    const links = new Map<string, { messageIds: string[]; agentId: string | null }>();
+    const manualLog: { message: NormalizedMessage; agentId: string }[] = [];
+
+    for (const message of outbound) {
+      const messageId = idByGuid.get(message.guid);
+      if (!messageId) continue;
+      const body = message.body?.trim();
+      const matched = body
+        ? candidates.find(
+            (row) =>
+              normalizeHandle(row.recipientPhone) === message.handle &&
+              row.parts.some((part) => part === message.body || part.trim() === body)
+          )
+        : undefined;
+      if (matched) {
+        const link = links.get(matched.id) ?? { messageIds: [], agentId: matched.agentId };
+        link.messageIds.push(messageId);
+        links.set(matched.id, link);
+        // A linked auto_cold row is worker A's confirmed send
+        // (lib/autoOutreach/record.ts); a linked manual row is ours, because
+        // nothing else records a text queued from the inbox.
+        const agentId = matched.agentId ?? agentByHandle.get(message.handle)?.id ?? null;
+        if (matched.kind !== "auto_cold" && agentId && !alreadyStored.has(message.guid) && isLive(message.sentAt)) {
+          manualLog.push({ message, agentId });
+        }
+      } else {
+        const agentId = agentByHandle.get(message.handle)?.id ?? null;
+        if (agentId && !alreadyStored.has(message.guid) && isLive(message.sentAt)) manualLog.push({ message, agentId });
+      }
+    }
+
+    for (const [outboxId, link] of links) {
+      await db
+        .update(imessageMessages)
+        .set({
+          outboxId,
+          // An outbox row knows its agent even when the number doesn't match
+          // the agents table as stored; use it for the message too.
+          ...(link.agentId ? { agentId: link.agentId } : {}),
+        })
+        .where(inArray(imessageMessages.id, link.messageIds));
+    }
+    linkedOutbox = [...links.values()].reduce((sum, link) => sum + link.messageIds.length, 0);
+
+    // A row linked to an auto_cold outbox is worker A's bookkeeping
+    // (lib/autoOutreach/record.ts). Everything else is a text Lukas wrote —
+    // from the inbox or by hand on the line's iPhone — which nobody else
+    // would ever record.
+    for (const entry of manualLog) {
+      try {
+        await logManualOutbound(entry.agentId, entry.message.body, entry.message.sentAt);
+        loggedOutbound++;
+      } catch (err) {
+        console.error("iMessage outbound log failed", line.id, entry.message.guid, err);
+      }
+    }
+  }
+
+  // --- Inbound: one interaction per burst, then a push ---
+  const inboundNew = rows
+    .filter((row) => row.direction === "in" && !alreadyStored.has(row.guid) && isLive(row.sentAt))
+    .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
+  const inboxUrl = (handle: string) => `/inbox?line=${line.id}&h=${encodeURIComponent(handle)}`;
+
+  for (const message of inboundNew) {
+    const agent = agentByHandle.get(message.handle);
+    if (agent) {
+      try {
+        if (await recordInboundReply(line.id, message, agent)) loggedInbound++;
+      } catch (err) {
+        console.error("iMessage reply log failed", line.id, message.guid, err);
+      }
+    }
+
+    try {
+      await notifyImessageReply(
+        agent?.name || maskedHandle(message.handle),
+        pushBody(message.body, message.hasAttachments),
+        inboxUrl(message.handle)
+      );
+    } catch (err) {
+      // A missing VAPID key or a dead subscription must not fail the ingest:
+      // the message is already stored and the bridge would only resend it.
+      console.error("iMessage reply push failed", line.id, message.guid, err);
+    }
+  }
+
+  return {
+    stored: rows.length,
+    inserted: rows.length - alreadyStored.size,
+    linkedOutbox,
+    loggedOutbound,
+    loggedInbound,
+  };
+}
+
+// ── Inbox reads and manual texts ────────────────────────────────────────────
+
+export interface ColdConversation {
+  /** Present so a cold row can open its thread even when /inbox isn't line-filtered. */
+  lineId: string;
+  linePhone: string;
+  handle: string;
+  agentId: string | null;
+  agentName: string | null;
+  lastSentAt: Date;
+  /** First 80 characters of the last message. */
+  lastBody: string | null;
+}
+
+export interface InboxConversation {
+  lineId: string;
+  linePhone: string;
+  handle: string;
+  agentId: string | null;
+  agentName: string | null;
+  lastAt: Date;
+  /** First 80 characters of the last message. */
+  lastBody: string | null;
+  lastDirection: string;
+  unread: number;
+}
+
+export interface InboxConversations {
+  cold: {
+    /** Every texted-but-never-replied conversation, not just the recent 50. */
+    count: number;
+    recent: ColdConversation[];
+  };
+  conversations: InboxConversation[];
+}
+
+interface LatestRow {
+  line_id: string;
+  phone: string;
+  handle: string;
+  sent_at: string | Date;
+  last_body: string | null;
+  direction: string;
+}
+
+interface CountRow {
+  line_id: string;
+  handle: string;
+  inbound_count: number | string;
+  unread: number | string;
+  agent_id: string | null;
+  agent_name: string | null;
+}
+
+function toDate(value: string | Date): Date {
+  return value instanceof Date ? value : new Date(value);
+}
+
+function conversationKey(lineId: string, handle: string): string {
+  return `${lineId}\u0000${handle}`;
+}
+
+/**
+ * The inbox's two lists, in two aggregate queries rather than one row per
+ * message: a conversation is (line, handle), "cold" is one with no inbound
+ * message at all, and everything with a reply is a conversation. Body text is
+ * cut to 80 characters in SQL and only the latest row per conversation is
+ * fetched, so this never pulls a whole message history into memory.
+ */
+export async function listConversations(options: { lineId?: string } = {}): Promise<InboxConversations> {
+  const lineFilter = options.lineId ? sql`where m.line_id = ${options.lineId}` : sql``;
+
+  const [latestResult, countResult] = await Promise.all([
+    db.execute(sql`
+      select distinct on (m.line_id, m.handle)
+        m.line_id,
+        l.phone,
+        m.handle,
+        m.sent_at,
+        case when m.body is null or m.body = '' then null else left(m.body, 80) end as last_body,
+        m.direction
+      from imessage_messages m
+      join imessage_lines l on l.id = m.line_id
+      ${lineFilter}
+      order by m.line_id, m.handle, m.sent_at desc, m.id desc
+    `),
+    db.execute(sql`
+      select
+        c.line_id,
+        c.handle,
+        c.inbound_count,
+        c.unread,
+        c.agent_id,
+        a.name as agent_name
+      from (
+        select
+          m.line_id,
+          m.handle,
+          count(*) filter (where m.direction = 'in')::int as inbound_count,
+          count(*) filter (where m.direction = 'in' and m.seen_at is null)::int as unread,
+          (array_agg(m.agent_id order by m.sent_at desc) filter (where m.agent_id is not null))[1] as agent_id
+        from imessage_messages m
+        ${lineFilter}
+        group by m.line_id, m.handle
+      ) c
+      left join agents a on a.id = c.agent_id
+    `),
+  ]);
+
+  const latestByKey = new Map(
+    (latestResult.rows as unknown as LatestRow[]).map((row) => [conversationKey(row.line_id, row.handle), row] as const)
+  );
+
+  const cold: ColdConversation[] = [];
+  const conversations: InboxConversation[] = [];
+
+  for (const row of countResult.rows as unknown as CountRow[]) {
+    const latest = latestByKey.get(conversationKey(row.line_id, row.handle));
+    if (!latest) continue;
+    const lastAt = toDate(latest.sent_at);
+    const inboundCount = Number(row.inbound_count);
+
+    if (inboundCount === 0) {
+      cold.push({
+        lineId: row.line_id,
+        linePhone: latest.phone,
+        handle: row.handle,
+        agentId: row.agent_id,
+        agentName: row.agent_name,
+        lastSentAt: lastAt,
+        lastBody: latest.last_body,
+      });
+      continue;
+    }
+
+    conversations.push({
+      lineId: row.line_id,
+      linePhone: latest.phone,
+      handle: row.handle,
+      agentId: row.agent_id,
+      agentName: row.agent_name,
+      lastAt,
+      lastBody: latest.last_body,
+      lastDirection: latest.direction,
+      unread: Number(row.unread),
+    });
+  }
+
+  cold.sort((a, b) => b.lastSentAt.getTime() - a.lastSentAt.getTime());
+  conversations.sort((a, b) => b.lastAt.getTime() - a.lastAt.getTime());
+
+  return {
+    cold: { count: cold.length, recent: cold.slice(0, 50) },
+    conversations,
+  };
+}
+
+export interface ThreadBubble {
+  id: string;
+  direction: "in" | "out";
+  body: string | null;
+  sentAt: Date;
+  deliveredAt: Date | null;
+  /** chat.db's error code on a stored row; 0 on a pending outbox bubble. */
+  error: number;
+  hasAttachments: boolean;
+  pending: boolean;
+  /** Outbox status for a pending bubble: pending | sending | failed. */
+  status?: string;
+  /** The outbox row's error text when a pending bubble failed. */
+  sendError?: string | null;
+}
+
+export interface ThreadAgent {
+  id: string;
+  name: string | null;
+  brokerage: string | null;
+  relationshipStatus: AgentRelationshipStatus;
+}
+
+export interface InboxThread {
+  lineId: string;
+  linePhone: string;
+  handle: string;
+  messages: ThreadBubble[];
+  agent: ThreadAgent | null;
+}
+
+/**
+ * One conversation, oldest → newest. Includes the manual outbox rows that
+ * haven't produced a message yet, as pending bubbles, so a text queued from
+ * the inbox shows up before the bridge's next poll.
+ */
+export async function getThread(
+  lineId: string,
+  handle: string,
+  options: { before?: string | Date; limit?: number } = {}
+): Promise<InboxThread> {
+  const normalized = normalizeHandle(handle);
+  if (!normalized) throw new InboxError("handle is required");
+
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? 100), 1), 500);
+  let before: Date | null = null;
+  if (options.before) {
+    before = options.before instanceof Date ? options.before : new Date(options.before);
+    if (Number.isNaN(before.getTime())) throw new InboxError("before must be an ISO date");
+  }
+
+  const [line] = await db.select({ id: imessageLines.id, phone: imessageLines.phone }).from(imessageLines).where(eq(imessageLines.id, lineId));
+  if (!line) throw new InboxError("line not found", 404);
+
+  const stored = await db
+    .select({
+      id: imessageMessages.id,
+      agentId: imessageMessages.agentId,
+      direction: imessageMessages.direction,
+      body: imessageMessages.body,
+      sentAt: imessageMessages.sentAt,
+      deliveredAt: imessageMessages.deliveredAt,
+      error: imessageMessages.error,
+      hasAttachments: imessageMessages.hasAttachments,
+    })
+    .from(imessageMessages)
+    .where(
+      and(
+        eq(imessageMessages.lineId, lineId),
+        eq(imessageMessages.handle, normalized),
+        before ? lt(imessageMessages.sentAt, before) : undefined
+      )
+    )
+    .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
+    .limit(limit);
+
+  const pendingRows = await db
+    .select({
+      id: imessageOutbox.id,
+      parts: imessageOutbox.parts,
+      status: imessageOutbox.status,
+      error: imessageOutbox.error,
+      createdAt: imessageOutbox.createdAt,
+      sentAt: imessageOutbox.sentAt,
+    })
+    .from(imessageOutbox)
+    .where(
+      and(
+        eq(imessageOutbox.lineId, lineId),
+        eq(imessageOutbox.recipientPhone, normalized),
+        eq(imessageOutbox.kind, "manual"),
+        inArray(imessageOutbox.status, ["pending", "sending", "failed"]),
+        sql`not exists (select 1 from imessage_messages m where m.outbox_id = ${imessageOutbox.id})`
+      )
+    )
+    .orderBy(imessageOutbox.createdAt);
+
+  const messages: ThreadBubble[] = [
+    ...stored.map((row) => ({
+      id: row.id,
+      direction: row.direction === "in" ? ("in" as const) : ("out" as const),
+      body: row.body,
+      sentAt: row.sentAt,
+      deliveredAt: row.deliveredAt,
+      error: row.error,
+      hasAttachments: row.hasAttachments,
+      pending: false,
+    })),
+    ...pendingRows.map((row) => ({
+      id: row.id,
+      direction: "out" as const,
+      body: row.parts.join("\n"),
+      sentAt: row.createdAt,
+      deliveredAt: row.sentAt,
+      error: 0,
+      hasAttachments: false,
+      pending: true,
+      status: row.status,
+      sendError: row.error,
+    })),
+  ].sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime() || a.id.localeCompare(b.id));
+
+  let agent = await findAgentForHandle(normalized);
+  if (!agent) {
+    // The agent's number may have been edited since the message was stored;
+    // the link on the message is still the truth for this conversation.
+    const agentId = stored.find((row) => row.agentId)?.agentId;
+    if (agentId) {
+      const [storedAgent] = await db.select(AGENT_COLUMNS).from(agents).where(eq(agents.id, agentId));
+      agent = storedAgent ?? null;
+    }
+  }
+  let summary: ThreadAgent | null = null;
+  if (agent) {
+    let brokerage = agent.brokerage;
+    if (!brokerage) {
+      // The hand-entered office is often blank; the newest listing's broker
+      // name is what the web and the app's agent list show instead.
+      const [broker] = await db
+        .select({ brokerName: listings.brokerName })
+        .from(listings)
+        .where(and(eq(listings.agentId, agent.id), sql`${listings.brokerName} is not null`))
+        .orderBy(desc(listings.foundAt))
+        .limit(1);
+      brokerage = broker?.brokerName ?? null;
+    }
+    summary = {
+      id: agent.id,
+      name: agent.name,
+      brokerage,
+      relationshipStatus: agent.relationshipStatus,
+    };
+  }
+
+  return { lineId, linePhone: line.phone, handle: normalized, messages, agent: summary };
+}
+
+/**
+ * Queues a text typed in the inbox. Manual texts skip cold-outreach pacing
+ * entirely: the line's bridge picks a pending manual row up on its next poll
+ * (~10 s). Returns the outbox row id.
+ */
+export async function queueManualText(lineId: string, handle: string, text: string, agentId?: string): Promise<string> {
+  const body = text.trim();
+  if (!body) throw new InboxError("text is required");
+  if (body.length > 2000) throw new InboxError("text must be 2000 characters or fewer");
+
+  const [line] = await db.select({ id: imessageLines.id }).from(imessageLines).where(eq(imessageLines.id, lineId));
+  if (!line) throw new InboxError("line not found", 404);
+
+  const recipient = normalizeHandle(handle);
+  if (!recipient) throw new InboxError("handle is required");
+
+  let toAgent = agentId ?? null;
+  if (toAgent) {
+    const [agent] = await db.select({ id: agents.id }).from(agents).where(eq(agents.id, toAgent));
+    if (!agent) throw new InboxError("agent not found", 404);
+  } else {
+    toAgent = (await findAgentForHandle(recipient))?.id ?? null;
+  }
+
+  const [row] = await db
+    .insert(imessageOutbox)
+    .values({
+      lineId,
+      kind: "manual",
+      agentId: toAgent,
+      recipientPhone: recipient,
+      parts: [body],
+      status: "pending",
+    })
+    .returning({ id: imessageOutbox.id });
+  return row.id;
+}
+
+/** Marks every inbound message in this conversation seen. Returns how many changed. */
+export async function markThreadSeen(lineId: string, handle: string): Promise<number> {
+  const normalized = normalizeHandle(handle);
+  if (!normalized) throw new InboxError("handle is required");
+
+  const result = await db.execute<{ n: number }>(sql`
+    with updated as (
+      update imessage_messages
+         set seen_at = now()
+       where line_id = ${lineId}
+         and handle = ${normalized}
+         and direction = 'in'
+         and seen_at is null
+      returning 1
+    )
+    select count(*)::int as n from updated
+  `);
+  return Number(result.rows[0]?.n ?? 0);
+}
