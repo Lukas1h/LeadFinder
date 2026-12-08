@@ -203,33 +203,79 @@ struct ConversationView: View {
 
     // MARK: - Bubbles
 
+    /// A bubble or a tracked note, in time order.
+    private enum ConversationItem: Identifiable {
+        case bubble(ThreadBubble)
+        case activity(ThreadActivity)
+
+        var id: String {
+            switch self {
+            case .bubble(let bubble): return "bubble-\(bubble.id)"
+            case .activity(let activity): return "activity-\(activity.id)"
+            }
+        }
+    }
+
+    /// One row of the merged conversation timeline.
+    private struct TimelineRow: Identifiable {
+        let item: ConversationItem
+        let date: Date
+
+        var id: String { item.id }
+    }
+
+    /// Bubbles and tracked notes in one oldest → newest list. A message wins a
+    /// tie, so a note that shares a timestamp with its text sits just below it.
+    private func timeline(_ thread: InboxThread) -> [TimelineRow] {
+        var rows: [(item: ConversationItem, date: Date, order: Int)] = []
+        for (order, bubble) in thread.messages.enumerated() {
+            rows.append((.bubble(bubble), bubble.sentDate ?? Date(), order))
+        }
+        for (offset, activity) in thread.activityLog.enumerated() {
+            guard let date = activity.date else { continue }
+            rows.append((.activity(activity), date, thread.messages.count + offset))
+        }
+        return rows
+            .sorted { $0.date == $1.date ? $0.order < $1.order : $0.date < $1.date }
+            .map { TimelineRow(item: $0.item, date: $0.date) }
+    }
+
     private func messages(_ thread: InboxThread) -> some View {
-        let bubbles = thread.messages
-        let lastOutgoing = bubbles.lastIndex { !$0.isInbound }
+        let rows = timeline(thread)
+        let lastOutgoingID = rows.last { row in
+            if case .bubble(let bubble) = row.item { return !bubble.isInbound }
+            return false
+        }?.id
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if bubbles.isEmpty {
+                    if rows.isEmpty {
                         EmptyStateView(icon: "bubble.left", title: "No messages yet")
                     }
-                    ForEach(Array(bubbles.enumerated()), id: \.element.id) { index, bubble in
-                        let previous = index > 0 ? bubbles[index - 1] : nil
-                        if let separator = separator(bubble, previous: previous) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        let previous = index > 0 ? rows[index - 1] : nil
+                        if let separator = separator(row.date, previous: previous?.date) {
                             Text(separator)
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(Theme.tertiaryText)
                                 .padding(.top, 14)
                                 .padding(.bottom, 6)
                         }
-                        if bubble.sentBy?.isAuto == true, previous?.sentBy?.isAuto != true {
-                            autoCaption(bubble.sentBy)
-                        }
-                        BubbleView(
-                            bubble: bubble,
-                            tightTop: previous.map { $0.direction == bubble.direction } ?? false
-                        )
-                        if index == lastOutgoing {
-                            deliveryStatus(bubble)
+                        switch row.item {
+                        case .activity(let activity):
+                            activityNote(activity)
+                        case .bubble(let bubble):
+                            let earlier = previousBubble(before: index, in: rows)
+                            if bubble.sentBy?.isAuto == true, earlier?.sentBy?.isAuto != true {
+                                autoCaption(bubble.sentBy)
+                            }
+                            BubbleView(
+                                bubble: bubble,
+                                tightTop: tightTop(index, in: rows, bubble: bubble)
+                            )
+                            if row.id == lastOutgoingID {
+                                deliveryStatus(bubble)
+                            }
                         }
                     }
                     Color.clear.frame(height: 1).id(Self.bottomID)
@@ -240,7 +286,7 @@ struct ConversationView: View {
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await store.refresh() }
-            .onChange(of: bubbles.last?.id) {
+            .onChange(of: rows.last?.id) {
                 withAnimation(.snappy) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }
             .onChange(of: composerFocused) {
@@ -253,10 +299,37 @@ struct ConversationView: View {
 
     private static let bottomID = "bottom"
 
-    /// A day/time line before the first bubble and after any gap over an hour.
-    private func separator(_ bubble: ThreadBubble, previous: ThreadBubble?) -> String? {
-        guard let date = bubble.sentDate else { return nil }
-        if let previous, let before = previous.sentDate, date.timeIntervalSince(before) < 3600 { return nil }
+    /// The latest bubble above this row, ignoring any notes in between (the
+    /// automated-send caption reads across them).
+    private func previousBubble(before index: Int, in rows: [TimelineRow]) -> ThreadBubble? {
+        guard index > 0 else { return nil }
+        for row in rows[..<index].reversed() {
+            if case .bubble(let bubble) = row.item { return bubble }
+        }
+        return nil
+    }
+
+    /// The row right above is a bubble from the same sender: sit closer to it.
+    private func tightTop(_ index: Int, in rows: [TimelineRow], bubble: ThreadBubble) -> Bool {
+        guard index > 0, case .bubble(let previous) = rows[index - 1].item else { return false }
+        return previous.direction == bubble.direction
+    }
+
+    /// A tracked thing the agent did, like iMessage's own centered system lines.
+    private func activityNote(_ activity: ThreadActivity) -> some View {
+        Text(activity.text)
+            .font(.caption2)
+            .foregroundStyle(Theme.tertiaryText)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 32)
+            .padding(.top, 10)
+            .padding(.bottom, 2)
+    }
+
+    /// A day/time line before the first row and after any gap over an hour.
+    private func separator(_ date: Date, previous: Date?) -> String? {
+        if let previous, date.timeIntervalSince(previous) < 3600 { return nil }
         let calendar = Calendar.current
         let time = DateFormatting.time.string(from: date)
         if calendar.isDateInToday(date) { return "Today \(time)" }

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, MessageCircle, Paperclip, Send, Snowflake, Sparkles, Zap } from "lucide-react";
 import { toast } from "sonner";
-import type { InboxConversations, InboxThread, ThreadBubble } from "@/lib/imessageInbox";
+import type { InboxConversations, InboxThread, ThreadActivity, ThreadBubble } from "@/lib/imessageInbox";
 import type { ThreadQuickAction } from "@/lib/inboxActions";
 import { formatPhone } from "@/lib/format";
 import { normalizePhone } from "@/lib/normalize";
@@ -230,6 +230,11 @@ function deliveryState(m: ThreadBubble): { text: string; failed: boolean } {
   return { text: "Sent", failed: false };
 }
 
+/** A bubble or a tracked activity note, merged in time order. */
+type ThreadRow =
+  | { kind: "message"; id: string; at: Date; message: ThreadBubble; messageIndex: number }
+  | { kind: "activity"; id: string; at: Date; activity: ThreadActivity };
+
 function ThreadPane({
   thread,
   backHref,
@@ -287,6 +292,25 @@ function ThreadPane({
 
   const lastOutIndex = messages.findLastIndex((m) => m.direction === "out");
   const name = who(thread.agent?.name ?? null, thread.handle);
+
+  // Bubbles and the agent's tracked activity (portfolio opens, contact saves,
+  // gallery views…) in one oldest → newest list, so each note sits where it
+  // happened. Dates survive the server → client boundary.
+  const rows: ThreadRow[] = [
+    ...messages.map((m, messageIndex) => ({
+      kind: "message" as const,
+      id: `m-${m.id}`,
+      at: m.sentAt,
+      message: m,
+      messageIndex,
+    })),
+    ...thread.activities.map((a) => ({
+      kind: "activity" as const,
+      id: `a-${a.id}`,
+      at: a.at,
+      activity: a,
+    })),
+  ].sort((a, b) => a.at.getTime() - b.at.getTime());
 
   function send() {
     const body = text.trim();
@@ -349,23 +373,39 @@ function ThreadPane({
       </header>
 
       <div className="flex-1 overflow-y-auto px-4 py-3">
-        {messages.map((m, i) => {
-          const prev = messages[i - 1];
-          const newDay = mounted && (!prev || prev.sentAt.toDateString() !== m.sentAt.toDateString());
-          const out = m.direction === "out";
-          const state = out && i === lastOutIndex ? deliveryState(m) : null;
-          return (
-            <Fragment key={m.id}>
-              {newDay && (
-                <p className="my-3 text-center text-[11px] font-medium text-muted-foreground">
-                  {dayLabel(m.sentAt)}{" "}
-                  <span className="font-normal">
-                    {m.sentAt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
-                  </span>
+        {rows.map((row, index) => {
+          const prev = rows[index - 1];
+          const newDay = mounted && (!prev || prev.at.toDateString() !== row.at.toDateString());
+          const day = newDay && (
+            <p className="my-3 text-center text-[11px] font-medium text-muted-foreground">
+              {dayLabel(row.at)}{" "}
+              <span className="font-normal">
+                {row.at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+              </span>
+            </p>
+          );
+
+          if (row.kind === "activity") {
+            return (
+              <Fragment key={row.id}>
+                {day}
+                {/* A tracked thing the agent did outside the texts, like iMessage's own centered notes. */}
+                <p className="my-2 px-6 text-center text-[11px] leading-snug text-muted-foreground/80">
+                  {row.activity.text}
                 </p>
-              )}
+              </Fragment>
+            );
+          }
+
+          const m = row.message;
+          const prevMessage = row.messageIndex > 0 ? messages[row.messageIndex - 1] : undefined;
+          const out = m.direction === "out";
+          const state = out && row.messageIndex === lastOutIndex ? deliveryState(m) : null;
+          return (
+            <Fragment key={row.id}>
+              {day}
               {/* Who sent it, once per automated text (its second part follows straight on). */}
-              {out && m.sentBy?.kind === "auto" && prev?.sentBy?.kind !== "auto" && (
+              {out && m.sentBy?.kind === "auto" && prevMessage?.sentBy?.kind !== "auto" && (
                 <p className="mt-3 text-right text-[11px] text-muted-foreground">
                   Sent automatically
                   {m.sentBy.template ? ` · ${m.sentBy.template}` : ""}

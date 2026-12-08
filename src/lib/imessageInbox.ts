@@ -23,6 +23,9 @@ import { toE164 } from "@/lib/phoneLineType";
 import { notifyImessageReply } from "@/lib/push";
 import { LUKAS_PHONES } from "@/lib/lukasPhones";
 import type { ThreadReplyTools } from "@/lib/inboxActions";
+import { getThreadActivities, type ThreadActivity } from "@/lib/threadActivity";
+
+export type { ThreadActivity };
 
 /**
  * The server side of the iMessage bridges' inbox.
@@ -1077,6 +1080,12 @@ export interface InboxThread {
   linePhone: string;
   handle: string;
   messages: ThreadBubble[];
+  /**
+   * Tracked things the agent did outside the texts (opened a portfolio link,
+   * saved the contact, opened a gallery), oldest → newest, for the centered
+   * notes between bubbles. Same timespan as `messages`.
+   */
+  activities: ThreadActivity[];
   agent: ThreadAgent | null;
   /**
    * The reply automation's view of this conversation: the latest send's quick
@@ -1247,12 +1256,20 @@ export async function getThread(
     };
   }
 
+  // The notes share the bubbles' timespan, so paging back pages them too. With
+  // no stored messages (a fresh outbox-only thread) fall back to 90 days.
+  const oldest = stored.length ? stored[stored.length - 1].sentAt : null;
+  const activitySince = oldest ?? new Date((before?.getTime() ?? Date.now()) - 90 * 24 * 60 * 60 * 1000);
+  const activities = summary
+    ? await getThreadActivities(summary.id, { since: activitySince, before })
+    : [];
+
   // Imported lazily: inboxActions reads agents/sends through this module, and
   // a static import here would make the two files load each other.
   const { threadReplyTools } = await import("@/lib/inboxActions");
   const replyTools = await threadReplyTools(lineId, normalized);
 
-  return { lineId, linePhone: line.phone, handle: normalized, messages, agent: summary, replyTools };
+  return { lineId, linePhone: line.phone, handle: normalized, messages, activities, agent: summary, replyTools };
 }
 
 /** A file uploaded with a text from the iPhone's LeadFinder compose sheet (base64). */

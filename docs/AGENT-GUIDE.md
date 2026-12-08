@@ -880,6 +880,20 @@ or test-send to an agent without his explicit ask).
   {template} · {variant}" above it (`ThreadBubble.sentBy`, from the outbox
   row the message links to). iPhone API: `GET /inbox`,
   `GET /inbox/thread?line=&h=`, `POST /inbox/send`, `POST /inbox/seen`.
+- **In-thread activity notes** (since 2026-12-08): `GET /inbox/thread` also
+  returns `activities` — the agent's tracked portfolio visits
+  (`portfolio_sessions.started_at`), the portfolio taps worth knowing
+  (`save_contact` → "Saved your contact", `book_shoot` → "Opened the booking
+  form"), and client-gallery events on bookings where they're the contact
+  (`view`/`share_view` → "Opened gallery for {address}", downloads, invoice
+  views, staging requests). The web inbox and the iPhone Messages tab merge
+  them with the bubbles by time and draw each as a small centered note, the
+  way iMessage shows its own system lines (`lib/threadActivity.ts`). Linked by
+  the thread's agent (`portfolio_links.agent_id`,
+  `bookings.contact_agent_id`), windowed to the loaded bubbles' span,
+  link-preview fetches filtered out (`parseUserAgent`), and repeats of the
+  same event within 30 minutes merged so a gallery reload doesn't flood the
+  conversation.
 - **Reply intents** (`lib/replyIntent.ts`, since 2026-12-08): every live
   inbound burst is read as email | yes | decline | complex (rules fitted on
   491 of Lukas's first replies; `exports/send-timing/reply-history.mts`),

@@ -286,6 +286,11 @@ struct InboxThread: Codable, Sendable {
     var linePhone: String
     var handle: String
     var messages: [ThreadBubble]
+    /// Tracked things the agent did outside the texts — opened a portfolio
+    /// link, saved Lukas's contact, opened a gallery — interleaved with the
+    /// bubbles by the conversation view. Optional so an older server (which
+    /// sends no field) still decodes.
+    var activities: [ThreadActivity]?
     var agent: ThreadAgent?
     /// The reply bar's data: the latest send's quick actions and, when the
     /// newest bubble is an inbound yes or an address, a suggested answer.
@@ -295,12 +300,30 @@ struct InboxThread: Codable, Sendable {
     /// The next text is still waiting to go out.
     var hasPending: Bool { messages.contains(where: \.pending) }
 
+    /// The tracked notes to show, empty on an older server.
+    var activityLog: [ThreadActivity] { activities ?? [] }
+
     /// The quick actions to offer, empty when there are none to offer.
     var quickActions: [ThreadQuickAction] { replyTools?.quickActions ?? [] }
 
     /// The suggested answer, when the server read the newest reply as a yes or
     /// an address.
     var suggestion: ThreadReplySuggestion? { replyTools?.suggestion }
+}
+
+// MARK: - Tracked activity
+
+/// One thing the agent did outside the texts, as a centered note between the
+/// bubbles — "Opened portfolio link", "Opened gallery for 123 Main St". The
+/// server renders `text`; `kind` is there for styling a future note.
+struct ThreadActivity: Codable, Sendable, Identifiable {
+    var id: String
+    var kind: String
+    /// ISO-8601, like every other timestamp on the wire.
+    var at: String
+    var text: String
+
+    var date: Date? { DateFormatting.parse(at) }
 }
 
 // MARK: Reply tools
