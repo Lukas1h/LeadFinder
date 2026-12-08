@@ -45,7 +45,7 @@ import { getSmsAccountCount, sendImessage, sendSms } from "./lib/send.mjs";
 import { VERSION } from "./lib/version.mjs";
 
 const HEARTBEAT_MS = 60_000;
-const NEXT_MS = 10_000;
+const NEXT_MS = 3_000;
 const INGEST_MS = 5_000;
 
 const PART_ONE_TIMEOUT_MS = 20_000;

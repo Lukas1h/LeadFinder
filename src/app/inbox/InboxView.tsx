@@ -20,15 +20,18 @@ const threadHref = (lineId: string, handle: string) =>
 
 const who = (name: string | null, handle: string) => name || formatPhone(handle) || handle;
 
-/** Re-fetches the server data every 10 s while the inbox is open. */
-function usePoll() {
+/**
+ * Re-fetches the server data while the inbox is open: every 2.5 s while a
+ * text is still on its way (so the bubble flips to sent promptly), else 10 s.
+ */
+function usePoll(fast = false) {
   const router = useRouter();
   useEffect(() => {
     const id = setInterval(() => {
       if (document.visibilityState === "visible") router.refresh();
-    }, 10_000);
+    }, fast ? 2_500 : 10_000);
     return () => clearInterval(id);
-  }, [router]);
+  }, [router, fast]);
 }
 
 export function InboxView({
@@ -40,7 +43,7 @@ export function InboxView({
   thread: InboxThread | null;
   showCold: boolean;
 }) {
-  usePoll();
+  usePoll(!!thread?.messages.some((m) => m.pending));
   const now = useNow(30_000);
   const selected = thread ? `${thread.lineId}\u0000${thread.handle}` : null;
 
@@ -250,7 +253,16 @@ function ThreadPane({ thread, backHref }: { thread: InboxThread; backHref: strin
         </Link>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate font-semibold text-foreground">{name}</span>
+            {thread.agent ? (
+              <Link
+                href={`/agents?agent=${encodeURIComponent(normalizePhone(thread.handle))}`}
+                className="truncate font-semibold text-foreground hover:underline"
+              >
+                {name}
+              </Link>
+            ) : (
+              <span className="truncate font-semibold text-foreground">{name}</span>
+            )}
             {thread.agent && <RelationshipBadge status={thread.agent.relationshipStatus} agentName={thread.agent.name} />}
           </div>
           <p className="truncate text-xs text-muted-foreground">

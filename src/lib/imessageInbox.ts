@@ -769,9 +769,10 @@ export async function getThread(
   const [line] = await db.select({ id: imessageLines.id, phone: imessageLines.phone }).from(imessageLines).where(eq(imessageLines.id, lineId));
   if (!line) throw new InboxError("line not found", 404);
 
-  const stored = await db
+  const storedRows = await db
     .select({
       id: imessageMessages.id,
+      outboxId: imessageMessages.outboxId,
       agentId: imessageMessages.agentId,
       direction: imessageMessages.direction,
       body: imessageMessages.body,
@@ -790,6 +791,16 @@ export async function getThread(
     )
     .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
     .limit(limit);
+
+  // The bridge tries iMessage first; for a non-iMessage number that attempt
+  // fails (error 22) and the same text goes again as SMS. Both rows link to
+  // one outbox row — show only the one that went out.
+  const deliveredOutbox = new Set(
+    storedRows.filter((row) => row.outboxId && row.error === 0).map((row) => row.outboxId)
+  );
+  const stored = storedRows.filter(
+    (row) => !(row.error !== 0 && row.outboxId && deliveredOutbox.has(row.outboxId))
+  );
 
   const pendingRows = await db
     .select({
@@ -816,7 +827,8 @@ export async function getThread(
     ...stored.map((row) => ({
       id: row.id,
       direction: row.direction === "in" ? ("in" as const) : ("out" as const),
-      body: row.body,
+      // U+FFFC is Messages' placeholder where an attachment sits in the text.
+      body: row.body?.replace(/\uFFFC/g, "").trim() || null,
       sentAt: row.sentAt,
       deliveredAt: row.deliveredAt,
       error: row.error,
