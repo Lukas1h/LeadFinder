@@ -104,7 +104,9 @@ struct InboxView: View {
                                     title: conversation.displayName,
                                     preview: conversation.sentLast ? "You: \(conversation.preview)" : conversation.preview,
                                     date: conversation.lastAt,
-                                    unread: conversation.unread
+                                    unread: conversation.unread,
+                                    declined: conversation.isDeclined,
+                                    hint: hint(conversation)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -117,6 +119,15 @@ struct InboxView: View {
             .padding(.vertical, 12)
         }
         .refreshable { await appState.inbox.refresh() }
+    }
+}
+
+/// A short green note for a reply the classifier read as a yes or an address.
+private func hint(_ conversation: InboxConversations.Conversation) -> String? {
+    switch conversation.lastInboundIntent {
+    case "yes": return "Said yes"
+    case "email": return "Sent email"
+    default: return nil
     }
 }
 
@@ -180,6 +191,8 @@ struct ConversationRow: View {
     let preview: String
     let date: String
     let unread: Int
+    var declined = false
+    var hint: String?
 
     private var isUnread: Bool { unread > 0 }
 
@@ -192,10 +205,19 @@ struct ConversationRow: View {
                         .font(.subheadline.weight(isUnread ? .bold : .medium))
                         .foregroundStyle(Theme.primaryText)
                         .lineLimit(1)
+                    if declined {
+                        BadgeChip(text: "Declined", tint: Theme.danger)
+                    }
                     Spacer(minLength: 0)
                     Text(DateFormatting.relative(date))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(isUnread ? Theme.accent : Theme.tertiaryText)
+                }
+                if let hint {
+                    Label(hint, systemImage: "checkmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.positive)
+                        .lineLimit(1)
                 }
                 HStack(alignment: .top, spacing: 6) {
                     Text(preview)

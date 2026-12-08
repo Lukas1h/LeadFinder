@@ -222,6 +222,13 @@ struct InboxConversations: Codable, Sendable {
         var lastDirection: String
         /// Inbound messages nobody has opened.
         var unread: Int
+        /// "cold", "warm", "declined", "ignored", "worked_once", "regular" or
+        /// nil. Optional because an older server doesn't send it.
+        var relationshipStatus: String?
+        /// What the classifier read the newest inbound burst as: "email",
+        /// "yes", "decline", "complex" or nil (nothing read yet, or an older
+        /// server). A hint for the reply bar, not a decision.
+        var lastInboundIntent: String?
 
         var id: String { "\(lineId)/\(handle)" }
 
@@ -229,6 +236,9 @@ struct InboxConversations: Codable, Sendable {
         var preview: String { lastBody?.nilIfBlank ?? "No text" }
         var sentLast: Bool { lastDirection == "out" }
         var lastDate: Date? { DateFormatting.parse(lastAt) }
+
+        /// They turned the offer down; the server won't suggest a reply.
+        var isDeclined: Bool { relationshipStatus == "declined" }
     }
 
     /// One conversation that never had an inbound message: the automated
@@ -242,6 +252,9 @@ struct InboxConversations: Codable, Sendable {
         var agentName: String?
         var lastSentAt: String
         var lastBody: String?
+        /// Same union as `Conversation.relationshipStatus`; optional for older
+        /// servers.
+        var relationshipStatus: String?
 
         var id: String { "\(lineId)/\(handle)" }
 
@@ -267,9 +280,148 @@ struct InboxThread: Codable, Sendable {
     var handle: String
     var messages: [ThreadBubble]
     var agent: ThreadAgent?
+    /// The reply bar's data: the latest send's quick actions and, when the
+    /// newest bubble is an inbound yes or an address, a suggested answer.
+    /// Nil from an older server, which just means no reply bar.
+    var replyTools: ThreadReplyTools?
 
     /// The next text is still waiting to go out.
     var hasPending: Bool { messages.contains(where: \.pending) }
+
+    /// The quick actions to offer, empty when there are none to offer.
+    var quickActions: [ThreadQuickAction] { replyTools?.quickActions ?? [] }
+
+    /// The suggested answer, when the server read the newest reply as a yes or
+    /// an address.
+    var suggestion: ThreadReplySuggestion? { replyTools?.suggestion }
+}
+
+// MARK: Reply tools
+
+/// What the thread's latest send offers by way of an answer
+/// (`replyTools` on GET inbox/thread).
+struct ThreadReplyTools: Codable, Sendable {
+    /// The agent's latest message_sends row; nil when nothing has been sent.
+    var sendId: String?
+    /// Exactly the quick actions the web's message dialog shows.
+    var quickActions: [ThreadQuickAction]
+    /// Only when the newest stored message is inbound and read as "yes" or
+    /// "email".
+    var suggestion: ThreadReplySuggestion?
+
+    private enum CodingKeys: String, CodingKey {
+        case sendId, quickActions, suggestion
+    }
+
+    init(sendId: String? = nil, quickActions: [ThreadQuickAction] = [], suggestion: ThreadReplySuggestion? = nil) {
+        self.sendId = sendId
+        self.quickActions = quickActions
+        self.suggestion = suggestion
+    }
+
+    /// A server that predates the reply bar sends no `replyTools` at all, and
+    /// one mid-upgrade may send the object without the list: an absent
+    /// `quickActions` is an empty list, not a decode failure.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sendId = try container.decodeIfPresent(String.self, forKey: .sendId)
+        quickActions = try container.decodeIfPresent([ThreadQuickAction].self, forKey: .quickActions) ?? []
+        suggestion = try container.decodeIfPresent(ThreadReplySuggestion.self, forKey: .suggestion)
+    }
+}
+
+/// One preset the thread can answer with, already rendered for this agent and
+/// listing. No bytes: `attachments` are filenames.
+struct ThreadQuickAction: Codable, Sendable, Identifiable {
+    var presetId: String
+    var name: String
+    /// "sms" or "email".
+    var channel: String
+    /// The text as it reads for this agent; for an email, the body.
+    var text: String
+    /// Nil for a text.
+    var subject: String?
+    /// Filenames of the preset's files for this send's market.
+    var attachments: [String]
+    /// An email whose {{portfolioLink}} is filled in when it is sent.
+    var usesPortfolioLink: Bool
+    /// The "Portfolio link" text: send it through the portfolio builder path.
+    var isPortfolioLink: Bool
+
+    var id: String { presetId }
+
+    var isEmail: Bool { channel == "email" }
+    var isText: Bool { channel == "sms" }
+}
+
+/// "They said yes" or "they gave an email": the reply the classifier's read
+/// makes worth offering, with a one-tap action. A hint only — the button is
+/// the confirm step, and an email action really sends.
+struct ThreadReplySuggestion: Codable, Sendable {
+    struct Action: Codable, Sendable {
+        /// "portfolio_link" or "quick_action".
+        var kind: String
+        var presetId: String?
+        /// The address found in the reply, for an email action.
+        var email: String?
+    }
+
+    /// "yes" or "email".
+    var intent: String
+    var label: String?
+    var action: Action?
+
+    var isYes: Bool { intent == "yes" }
+    var isEmail: Bool { intent == "email" }
+
+    /// The preset to pass to `sendInboxQuickAction`. A portfolio-link
+    /// suggestion carries no preset id of its own: it is the thread's
+    /// "Portfolio link" action (`isPortfolioLink`) that gets sent.
+    func resolvedPresetId(in quickActions: [ThreadQuickAction]) -> String? {
+        switch action?.kind {
+        case "quick_action":
+            return action?.presetId?.nilIfBlank
+        case "portfolio_link":
+            return quickActions.first(where: \.isPortfolioLink)?.presetId
+        default:
+            // An action kind this build doesn't know; a yes can still be
+            // answered with the portfolio link if the thread offers one.
+            return isYes ? quickActions.first(where: \.isPortfolioLink)?.presetId : nil
+        }
+    }
+}
+
+// MARK: - GET inbox?phone=
+
+/// Which bridge line already talks to a number, for the compose sheet
+/// (`GET /api/app/v1/inbox?phone=`). The server answers `{ lineId: null }` for
+/// a number no line has texted; `APIClient.conversationRoute` turns that into
+/// nil.
+struct ConversationRoute: Codable, Sendable {
+    var lineId: String?
+    var linePhone: String?
+    /// The server's normalized handle ("+15551234567") to send to.
+    var handle: String?
+
+    var isKnown: Bool { lineId?.nilIfBlank != nil }
+}
+
+// MARK: - POST inbox/send body
+
+/// One file in the inbox send body: `{ name, contentType, data }`, base64.
+/// `contentType` is optional on the wire.
+struct UploadAttachment: Codable, Sendable {
+    var name: String
+    var contentType: String?
+    /// Standard base64 of the file's bytes.
+    var data: String
+
+    /// The bytes this stands for, for the 3 MB budget: base64 is 4 bytes per
+    /// 3, and each "=" pads one.
+    var decodedSize: Int {
+        let padding = data.hasSuffix("==") ? 2 : (data.hasSuffix("=") ? 1 : 0)
+        return max(0, data.count / 4 * 3 - padding)
+    }
 }
 
 struct ThreadBubble: Codable, Sendable, Identifiable {
@@ -320,7 +472,7 @@ struct ThreadBubble: Codable, Sendable, Identifiable {
 
     /// A bubble to show before the server has answered: the same shape the
     /// server sends for an outbox row it hasn't seen delivered yet.
-    static func optimistic(_ text: String, at date: Date = Date()) -> ThreadBubble {
+    static func optimistic(_ text: String, hasAttachments: Bool = false, at date: Date = Date()) -> ThreadBubble {
         ThreadBubble(
             id: "optimistic-\(UUID().uuidString)",
             direction: "out",
@@ -328,7 +480,7 @@ struct ThreadBubble: Codable, Sendable, Identifiable {
             sentAt: date.formatted(.iso8601),
             deliveredAt: nil,
             error: 0,
-            hasAttachments: false,
+            hasAttachments: hasAttachments,
             pending: true,
             status: "pending",
             sendError: nil,
@@ -340,6 +492,8 @@ struct ThreadBubble: Codable, Sendable, Identifiable {
 struct ThreadAgent: Codable, Sendable, Identifiable {
     var id: String
     var name: String?
+    /// The address on file (newer servers), for prefilling an email quick action.
+    var email: String?
     var brokerage: String?
     var relationshipStatus: String?
 

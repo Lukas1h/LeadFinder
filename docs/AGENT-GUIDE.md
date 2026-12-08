@@ -890,6 +890,15 @@ or test-send to an agent without his explicit ask).
   records a cold follow-up's send). Ingest logs one outbound interaction per
   outbox row and none for rows booked elsewhere (`after_send`, or
   `caller_records` — the iPhone compose sheet's caller books it).
+- **iPhone compose routing**: `MessageComposer.present` (every text in the
+  app) first asks `ConversationRouter.route(for:)`; a number already in a
+  LeadFinder conversation gets `LeadFinderComposeSheet` (the thread, an
+  editable draft, file chips, "from (916)…") which sends through
+  `/inbox/send` with `callerRecords: true` and reports `.sent` to the caller
+  like the Messages sheet; anything else opens the Messages sheet as before.
+  Files are shrunk to ≤3 MB (`prepareAttachments`), else "Send from my iPhone
+  instead". The thread has the bolt Quick actions button, the suggestion card
+  and Declined pills (`QuickActionSheets.swift`).
 - **Compose routing**: `GET /inbox?phone=` → the line already talking to
   that number (`conversationRouteForPhone`), so the iPhone/web send it from
   that conversation instead of the phone. `POST /inbox/send` takes up to 3 MB

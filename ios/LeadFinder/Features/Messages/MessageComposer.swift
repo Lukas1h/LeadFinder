@@ -49,7 +49,7 @@ enum MessageComposer {
         onFinish: @escaping (Outcome) -> Void
     ) {
         #if os(iOS)
-        checkMarket(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+        routeThroughLine(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
         #else
         MessageComposerMac.present(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
         #endif
@@ -85,6 +85,41 @@ enum MessageComposer {
     /// last ten digits. "Text anyway" puts one here, so a preset's second text
     /// to the same agent doesn't ask again.
     private static var confirmedRecipients: Set<String> = []
+
+    /// A single recipient some LeadFinder line already talks to gets the
+    /// LeadFinder compose sheet, so the text lands in that conversation;
+    /// everyone else goes through the market check and the phone's composer.
+    /// Each sheet reports only once it is fully dismissed, so a preset's second
+    /// text (presented from the first one's `onFinish`) opens cleanly.
+    private static func routeThroughLine(
+        recipients: [String],
+        body: String,
+        attachments: [Attachment],
+        onFinish: @escaping (Outcome) -> Void
+    ) {
+        guard recipients.count == 1, let recipient = recipients.first else {
+            checkMarket(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+            return
+        }
+        let callback = Callback(onFinish)
+        Task { @MainActor in
+            if let route = await ConversationRouter.route(for: recipient),
+               let lineId = route.lineId?.nilIfBlank,
+               let handle = route.handle?.nilIfBlank,
+               LeadFinderComposePresenter.present(
+                   route: route,
+                   lineId: lineId,
+                   handle: handle,
+                   recipients: recipients,
+                   body: body,
+                   attachments: attachments,
+                   onFinish: callback.body
+               ) {
+                return
+            }
+            checkMarket(recipients: recipients, body: body, attachments: attachments, onFinish: callback.body)
+        }
+    }
 
     /// How long to wait for the server before treating the market as unknown.
     /// The composer has to open promptly; a check that doesn't answer is a

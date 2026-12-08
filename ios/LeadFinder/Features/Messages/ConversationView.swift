@@ -12,6 +12,10 @@ struct ConversationView: View {
     @Environment(AppState.self) private var appState
     @State private var draft = ""
     @State private var openAgent: AgentsResponse.Row?
+    @State private var quickSheet: QuickActionSheetRoute?
+    /// The suggestion card was dismissed for this reply (session only).
+    @State private var dismissedSuggestionFor: String?
+    @State private var toast: String?
     @FocusState private var composerFocused: Bool
 
     private var store: InboxStore { appState.inbox }
@@ -44,6 +48,13 @@ struct ConversationView: View {
         .titleDisplay(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { principal }
+            if let thread, !thread.quickActions.isEmpty {
+                ToolbarItem(placement: .trailingBar) {
+                    Button { quickSheet = .list } label: {
+                        Label("Quick actions", systemImage: "bolt")
+                    }
+                }
+            }
             if let agent = thread?.agent {
                 ToolbarItem(placement: .trailingBar) {
                     Button { open(agent) } label: {
@@ -53,11 +64,106 @@ struct ConversationView: View {
             }
         }
         .sheet(item: $openAgent) { AgentDirectoryDetail(agent: $0) }
+        .sheet(item: $quickSheet) { route in
+            if let thread {
+                QuickActionsSheet(thread: thread, route: route) { note in
+                    showToast(note)
+                }
+            }
+        }
+        .overlay(alignment: .top) {
+            if let toast {
+                Label(toast, systemImage: "checkmark.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.primaryText)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Theme.cardRaised, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 0.5))
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
         .task {
             await store.thread(line: line, handle: handle)
             await store.markSeen()
         }
         .onDisappear { store.closeThread() }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.snappy) { toast = text }
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            withAnimation(.snappy) { if toast == text { toast = nil } }
+        }
+    }
+
+    // MARK: - Suggestion
+
+    /// The suggested answer, when there's a preset to send it with and it
+    /// hasn't been dismissed. Keyed on the newest inbound bubble.
+    private var activeSuggestion: (suggestion: ThreadReplySuggestion, presetId: String, quote: String?, key: String)? {
+        guard let thread, let suggestion = thread.suggestion,
+              let presetId = suggestion.resolvedPresetId(in: thread.quickActions),
+              thread.quickActions.contains(where: { $0.presetId == presetId })
+        else { return nil }
+        let inbound = thread.messages.last(where: \.isInbound)
+        let key = inbound?.id ?? presetId
+        guard dismissedSuggestionFor != key else { return nil }
+        return (suggestion, presetId, inbound?.body?.nilIfBlank, key)
+    }
+
+    @ViewBuilder
+    private var suggestionCard: some View {
+        if let active = activeSuggestion {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: active.suggestion.isEmail ? "envelope.fill" : "hand.thumbsup.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.accent)
+                    Text(active.suggestion.label?.nilIfBlank
+                         ?? (active.suggestion.isEmail ? "They sent an email address" : "They said yes"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.primaryText)
+                        .lineLimit(2)
+                }
+                if let quote = active.quote {
+                    Text("\u{201C}\(quote)\u{201D}")
+                        .font(.caption)
+                        .italic()
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(3)
+                        .padding(.leading, 8)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(Theme.border).frame(width: 2)
+                        }
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        quickSheet = .confirm(presetId: active.presetId, email: active.suggestion.action?.email?.nilIfBlank)
+                    } label: {
+                        Text(thread?.quickActions.first { $0.presetId == active.presetId }?.name ?? "Reply")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.background)
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Theme.accent, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Button("Dismiss") {
+                        withAnimation(.snappy) { dismissedSuggestionFor = active.key }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+        }
     }
 
     private func open(_ agent: ThreadAgent) {
@@ -76,10 +182,15 @@ struct ConversationView: View {
             if let agent = thread?.agent { open(agent) }
         } label: {
             VStack(spacing: 1) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.primaryText)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.primaryText)
+                        .lineLimit(1)
+                    if thread?.agent?.relationshipStatus == "declined" {
+                        BadgeChip(text: "Declined", tint: Theme.danger)
+                    }
+                }
                 Text(subtitle)
                     .font(.caption2)
                     .foregroundStyle(Theme.tertiaryText)
@@ -203,6 +314,7 @@ struct ConversationView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
+            suggestionCard
             if thread != nil, let error = store.threadError {
                 Text(error)
                     .font(.caption)
@@ -256,7 +368,7 @@ struct ConversationView: View {
 }
 
 /// One bubble: trailing accent for Lukas, leading neutral for the agent.
-private struct BubbleView: View {
+struct BubbleView: View {
     let bubble: ThreadBubble
     /// Same sender as the bubble above: sit closer to it.
     let tightTop: Bool

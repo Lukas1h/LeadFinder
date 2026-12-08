@@ -3,7 +3,29 @@ import Foundation
 // The inbox and automated-outreach endpoints (src/app/api/app/v1/inbox/**,
 // src/app/api/app/v1/auto-outreach/**). Nothing here texts a cold lead: the
 // switch only lets a line's Mac bridge send, and `sendInboxText` queues a text
-// Lukas typed himself.
+// Lukas typed himself. `sendInboxQuickAction` is the one call that can send
+// real email — it is only for a confirm button.
+
+/// What POST inbox/quick-action did. "text" and "portfolio_link" only queued a
+/// manual outbox row for the line's bridge; "email" has already gone out.
+struct InboxQuickActionSend: Decodable, Sendable {
+    enum Kind: String, Sendable {
+        case text
+        case email
+        case portfolioLink = "portfolio_link"
+    }
+
+    var ok: Bool
+    /// Raw, so a kind this build doesn't know still decodes. Read `phase`.
+    var kind: String
+    /// The queued outbox row; nil for an email.
+    var outboxId: String?
+    /// The server's note on an email send, if any.
+    var note: String?
+
+    var phase: Kind? { Kind(rawValue: kind) }
+    var didSendEmail: Bool { phase == .email }
+}
 
 extension APIClient {
     private struct OK: Decodable, Sendable { let ok: Bool }
@@ -39,6 +61,16 @@ extension APIClient {
         return try await read("api/app/v1/inbox", query: query)
     }
 
+    /// Which bridge line already talks to `phone`, so a text composed from the
+    /// phone goes out from that conversation rather than the phone's own
+    /// number. Nil when no line has texted them (the server's `lineId: null`).
+    /// `?phone=` takes precedence over `?line=`; the phone is normalized by the
+    /// server.
+    func conversationRoute(phone: String) async throws -> ConversationRoute? {
+        let route: ConversationRoute = try await get("api/app/v1/inbox", encodedQuery: [("phone", phone)])
+        return route.isKnown ? route : nil
+    }
+
     /// One conversation, oldest → newest. `before` is an ISO-8601 string (a
     /// bubble's `sentAt`) to page backwards through an older conversation.
     func inboxThread(line: String, handle: String, before: String? = nil) async throws -> InboxThread {
@@ -47,16 +79,60 @@ extension APIClient {
         return try await get("api/app/v1/inbox/thread", encodedQuery: query)
     }
 
-    /// Queues a text from this line. The line's Mac bridge picks the pending
-    /// row up on its next poll (about ten seconds); no cold-outreach pacing
-    /// applies to a text Lukas wrote himself.
-    func sendInboxText(line: String, handle: String, text: String) async throws {
+    /// Queues a text from this line with optional files. The line's Mac bridge
+    /// picks the pending row up on its next poll (about ten seconds); no
+    /// cold-outreach pacing applies to a text Lukas wrote himself.
+    ///
+    /// The server requires text whenever files are attached (the bridge can't
+    /// send a message of nothing but files), and caps a request at 5 files and
+    /// Vercel's ~4.5 MB body — hence `ConversationRouter.prepareAttachments`.
+    /// `callerRecords`: true from the LeadFinder compose sheet, whose caller
+    /// books the send itself once it reports `.sent` (like after the Messages
+    /// sheet), so the server doesn't log it a second time.
+    func sendInboxText(
+        line: String,
+        handle: String,
+        text: String,
+        attachments: [UploadAttachment]? = nil,
+        callerRecords: Bool = false
+    ) async throws {
         struct Body: Encodable, Sendable {
             let line: String
             let handle: String
             let text: String
+            let attachments: [UploadAttachment]?
+            let callerRecords: Bool
         }
-        _ = try await send("POST", "api/app/v1/inbox/send", body: Body(line: line, handle: handle, text: text), as: OK.self)
+        let files = (attachments?.isEmpty ?? true) ? nil : attachments
+        _ = try await send(
+            "POST",
+            "api/app/v1/inbox/send",
+            body: Body(line: line, handle: handle, text: text, attachments: files, callerRecords: callerRecords),
+            as: OK.self
+        )
+    }
+
+    /// Sends one of the thread's quick actions. **An email action sends real
+    /// email** — call it only from the confirm button. A text or the portfolio
+    /// link only queues an outbox row; the bridge sends it on its next poll.
+    ///
+    /// `presetId` must be one of `InboxThread.replyTools.quickActions`;
+    /// `email` overrides the address on file and is only used by an email
+    /// action.
+    @discardableResult
+    func sendInboxQuickAction(line: String, handle: String, presetId: String, email: String? = nil) async throws -> InboxQuickActionSend {
+        struct Body: Encodable, Sendable {
+            let line: String
+            let handle: String
+            let presetId: String
+            let email: String?
+        }
+        return try await send(
+            "POST",
+            "api/app/v1/inbox/quick-action",
+            body: Body(line: line, handle: handle, presetId: presetId, email: email),
+            as: InboxQuickActionSend.self
+        )
     }
 
     /// Opening a conversation clears its unread count.

@@ -23,6 +23,12 @@ final class InboxStore {
     /// A send or thread failure; the composer shows it inline.
     private(set) var threadError: String?
     private(set) var isSending = false
+    /// A quick action is in flight (an email can take a moment). The reply bar
+    /// disables its buttons while this is true.
+    private(set) var isSendingQuickAction = false
+    /// What the last quick action did — the email's `note`, or the queued
+    /// outbox id — for the screen's confirmation line.
+    private(set) var lastQuickAction: InboxQuickActionSend?
 
     @ObservationIgnored private let client: APIClient
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -77,6 +83,10 @@ final class InboxStore {
     /// caller can act on the value it just loaded.
     @discardableResult
     func thread(line: String, handle: String) async -> InboxThread? {
+        if openLineId != line || openHandle != handle {
+            lastQuickAction = nil
+            threadError = nil
+        }
         openLineId = line
         openHandle = handle
         return await loadThread(line: line, handle: handle, quiet: false)
@@ -89,19 +99,25 @@ final class InboxStore {
         openHandle = nil
         thread = nil
         threadError = nil
+        lastQuickAction = nil
     }
 
     // MARK: - Writing
 
-    /// Sends what Lukas typed. Shows it as a pending bubble at once, then
-    /// refreshes so the server's pending outbox row takes over. Returns false
-    /// (with `threadError` set) when queueing failed.
+    /// Sends what Lukas typed, with any files he picked. Shows it as a pending
+    /// bubble at once, then refreshes so the server's pending outbox row takes
+    /// over. Returns false (with `threadError` set) when queueing failed.
+    ///
+    /// The server needs text whenever files are attached, so an empty body is
+    /// still a no-op. Resize `attachments` with
+    /// `ConversationRouter.prepareAttachments` first: it keeps the request
+    /// under the size the API accepts.
     @discardableResult
-    func send(text: String) async -> Bool {
+    func send(text: String, attachments: [UploadAttachment] = []) async -> Bool {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, let line = openLineId, let handle = openHandle else { return false }
 
-        let bubble = ThreadBubble.optimistic(body)
+        let bubble = ThreadBubble.optimistic(body, hasAttachments: !attachments.isEmpty)
         if var open = thread {
             open.messages.append(bubble)
             thread = open
@@ -110,7 +126,12 @@ final class InboxStore {
         defer { isSending = false }
 
         do {
-            try await client.sendInboxText(line: line, handle: handle, text: body)
+            try await client.sendInboxText(
+                line: line,
+                handle: handle,
+                text: body,
+                attachments: attachments.isEmpty ? nil : attachments
+            )
             threadError = nil
             await refresh()
             return true
@@ -122,6 +143,40 @@ final class InboxStore {
         if var open = thread {
             open.messages.removeAll { $0.id == bubble.id }
             thread = open
+        }
+        return false
+    }
+
+    /// Sends one of the open thread's quick actions and refreshes so the queued
+    /// text shows up as a pending bubble. **An email quick action sends real
+    /// email**, so the caller must be the confirm button.
+    ///
+    /// `presetId` comes from `thread.quickActions` (or
+    /// `suggestion.resolvedPresetId(in:)`); `email` overrides the address on
+    /// file for an email action. Returns false, with `threadError` set, when the
+    /// send failed.
+    @discardableResult
+    func sendQuickAction(presetId: String, email: String? = nil) async -> Bool {
+        guard let line = openLineId, let handle = openHandle, !isSendingQuickAction else { return false }
+        isSendingQuickAction = true
+        lastQuickAction = nil
+        defer { isSendingQuickAction = false }
+
+        do {
+            let result = try await client.sendInboxQuickAction(
+                line: line,
+                handle: handle,
+                presetId: presetId,
+                email: email
+            )
+            lastQuickAction = result
+            threadError = nil
+            await refresh()
+            return true
+        } catch let apiError as APIError {
+            threadError = apiError.errorDescription
+        } catch {
+            threadError = error.localizedDescription
         }
         return false
     }
