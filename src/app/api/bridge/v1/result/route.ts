@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { imessageLines, imessageOutbox } from "@/db/schema";
 import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
@@ -90,8 +90,14 @@ export async function POST(req: Request) {
         and(
           eq(imessageOutbox.id, id),
           eq(imessageOutbox.lineId, line.id),
-          // Only a row this bridge was actually handed can be resolved.
-          eq(imessageOutbox.status, "sending")
+          // Only a row this bridge was actually handed can be resolved — or one
+          // the 10-minute sweep gave up on while the Mac was offline (in a
+          // backpack, off the hotspot): its late "sent" is the truth, and the
+          // text must still be recorded.
+          or(
+            eq(imessageOutbox.status, "sending"),
+            and(eq(imessageOutbox.status, "failed"), eq(imessageOutbox.error, "bridge timeout"))
+          )
         )
       )
       .returning();

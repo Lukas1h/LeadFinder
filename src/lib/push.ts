@@ -211,3 +211,14 @@ async function broadcast(payload: PushPayload): Promise<void> {
 export async function notifyImessageReply(name: string, body: string, url: string): Promise<void> {
   await broadcast({ title: `${name} replied`, body: body.slice(0, 120), url });
 }
+
+/** An automated line's Mac stopped checking in during sending hours (cron/imessage-lines). */
+export async function notifyLineOffline(phone: string, lastSeenAt: Date, timeZone: string): Promise<void> {
+  const area = phone.replace(/^\+1/, "").slice(0, 3);
+  const since = lastSeenAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
+  await broadcast({
+    title: `${area} Mac offline`,
+    body: `Automatic texting from the ${area} has stopped since ${since}. It resumes on its own when the Mac is back online.`,
+    url: "/",
+  });
+}

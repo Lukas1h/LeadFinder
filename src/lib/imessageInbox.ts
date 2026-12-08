@@ -263,11 +263,13 @@ async function logManualOutbound(agentId: string, body: string | null, at: Date)
 }
 
 /**
- * Only messages from the last two hours are logged or pushed. Older ones are a
- * bridge backfill or reinstall replaying history: stored for the thread, but
- * already on the agent's record (or not worth a 3-week-old notification).
+ * Only messages from the last three days are logged or pushed. A Mac that was
+ * offline (asleep in a backpack, off the hotspot) only receives a reply when
+ * it reconnects, still dated when it was sent, so this has to cover a long
+ * outage; anything older is a --backfill-days replay of history: stored for
+ * the thread, but already on the agent's record.
  */
-const LIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
+const LIVE_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 function isLive(sentAt: Date): boolean {
   return Date.now() - sentAt.getTime() <= LIVE_WINDOW_MS;
 }

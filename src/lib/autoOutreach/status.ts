@@ -4,7 +4,7 @@
  * would go out next. Also the two switches Lukas uses (auto send, clear pause).
  */
 
-import { and, asc, count, eq, gte, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import { imessageLines, imessageOutbox, type ImessageLine } from "@/db/schema";
 import {
@@ -121,7 +121,7 @@ export async function setAutoSend(lineId: string, on: boolean): Promise<void> {
     .update(imessageLines)
     .set(
       on
-        ? { autoSend: true, rampStartedAt: sql`coalesce(${imessageLines.rampStartedAt}, now())` }
+        ? { autoSend: true }
         : { autoSend: false }
     )
     .where(eq(imessageLines.id, lineId));

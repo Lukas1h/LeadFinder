@@ -1,0 +1,34 @@
+import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { imessageLines } from "@/db/schema";
+import { isInWindow } from "@/lib/autoOutreach/pacing";
+import { notifyLineOffline } from "@/lib/push";
+
+/** A Mac quiet this long is offline (it heartbeats every 60 s). */
+const OFFLINE_AFTER_MS = 15 * 60 * 1000;
+/** The cron runs every 5 min, so this band fires exactly once per outage. */
+const NOTIFY_BAND_MS = 5 * 60 * 1000;
+
+/**
+ * Every 5 minutes: push "916 Mac offline" when a line that's switched on,
+ * inside its sending hours, hasn't heard from its Mac for 15 minutes (asleep
+ * in a backpack, off the hotspot). Nothing sends while it's offline; the
+ * bridge picks back up on its own when it reconnects.
+ */
+export async function GET(request: NextRequest) {
+  if (request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  const now = new Date();
+  const lines = await db.select().from(imessageLines).where(eq(imessageLines.autoSend, true));
+  const notified: string[] = [];
+  for (const line of lines) {
+    if (line.pausedReason || !line.lastSeenAt || !isInWindow(line, now)) continue;
+    const quietMs = now.getTime() - line.lastSeenAt.getTime();
+    if (quietMs < OFFLINE_AFTER_MS || quietMs >= OFFLINE_AFTER_MS + NOTIFY_BAND_MS) continue;
+    await notifyLineOffline(line.phone, line.lastSeenAt, line.timeZone);
+    notified.push(line.phone);
+  }
+  return NextResponse.json({ checked: lines.length, notified });
+}

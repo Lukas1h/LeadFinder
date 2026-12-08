@@ -812,7 +812,18 @@ or test-send to an agent without his explicit ask).
   `ramp_started_at` (5/day week 1, 15 week 2 — set the first time it's
   switched on), a random `min_gap_seconds`–`max_gap_seconds` (60–300) gap
   (`next_send_at`). The numbers come from `exports/send-timing/REPORT.md`
-  (days with 26–50 sends replied 33%, 51+ days 15%). `paused_reason` stops it
+  (days with 26–50 sends replied 33%, 51+ days 15%). Since 2026-12-08 Lukas
+  set the caps to his recent daily volume instead, with no ramp: Portland 53,
+  Sacramento 88 (median of Nov 30–Dec 7; `exports/send-timing/daily-by-market.mts`).
+  Switching a line on no longer starts a ramp; set `ramp_started_at` by hand
+  for one.
+- **Mac offline** (asleep, off the hotspot): nothing sends and nothing piles
+  up; the bridge backs off and resumes alone, one text then normal gaps. A
+  text in flight when it dropped is failed as "bridge timeout" after 10 min,
+  but a late "sent" from the bridge still books it. Replies reach the Mac
+  only when it reconnects, so the inbox logs and pushes anything up to 3 days
+  old. `/api/cron/imessage-lines` (every 5 min) pushes "{area} Mac offline"
+  once when a switched-on line's Mac is quiet for 15 min in sending hours. `paused_reason` stops it
   until cleared: 3 failed sends in a row with a Mac-side error, 8 undelivered
   in a row, or the Mac signed into the wrong account.
 - **Bridge** (`bridge/imessage/`, Node, no deps, LaunchAgent): runs as the
