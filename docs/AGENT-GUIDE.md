@@ -855,6 +855,10 @@ or test-send to an agent without his explicit ask).
   {template} · {variant}" above it (`ThreadBubble.sentBy`, from the outbox
   row the message links to). iPhone API: `GET /inbox`,
   `GET /inbox/thread?line=&h=`, `POST /inbox/send`, `POST /inbox/seen`.
+- **iPhone API**: `GET /auto-outreach?market=` (the panel: line, sentToday,
+  cap, state, nextSendAt, nextWindowStart, queue; `line` null = not
+  automated), `POST /auto-outreach/switch {lineId, on}`,
+  `POST /auto-outreach/resume {lineId}`.
 - **Leads tab**: a market with a line shows its automation panel (sent today
   / cap, next send countdown or next window, on/off switch, pause banner, the
   queue) instead of the sections (`AutoOutreachPanel`,
