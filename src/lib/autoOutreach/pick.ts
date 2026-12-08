@@ -11,7 +11,7 @@
  * automated sends too.
  */
 
-import { and, eq, exists, inArray, ne, notExists, or, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, ne, not, notExists, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentInteractions,
@@ -32,6 +32,7 @@ import { AI_DRAFT_VARIANT_SENTINEL } from "@/lib/messageTemplate";
 import { normalizePhone } from "@/lib/normalize";
 import { toE164 } from "@/lib/phoneLineType";
 import { coldEligibility } from "./eligibility";
+import { RETRYABLE_COLD_FAILURES } from "./retry";
 
 export type ColdQueueBadge = "Photo" | "Video" | "Backup" | "Near shoot" | "New agent";
 
@@ -124,9 +125,19 @@ async function removeReached(candidates: ColdQueueEntry[]): Promise<ColdQueueEnt
       .select({ agentId: imessageOutbox.agentId, phone: imessageOutbox.recipientPhone })
       .from(imessageOutbox)
       .where(
-        or(
-          inArray(imessageOutbox.agentId, agentIds),
-          phones.length ? inArray(imessageOutbox.recipientPhone, phones) : sql`false`
+        and(
+          or(
+            inArray(imessageOutbox.agentId, agentIds),
+            phones.length ? inArray(imessageOutbox.recipientPhone, phones) : sql`false`
+          ),
+          // A send that never left the bridge is not contact; leave that lead
+          // free to be picked again once the line can send.
+          not(
+            and(
+              eq(imessageOutbox.status, "failed"),
+              inArray(imessageOutbox.error, [...RETRYABLE_COLD_FAILURES])
+            )!
+          )
         )
       ),
     db
@@ -162,7 +173,14 @@ async function removeReached(candidates: ColdQueueEntry[]): Promise<ColdQueueEnt
       ? db
           .select({ handle: imessageMessages.handle })
           .from(imessageMessages)
-          .where(inArray(imessageMessages.handle, phones))
+          .where(
+            and(
+              inArray(imessageMessages.handle, phones),
+              // An undelivered outbound attempt (our own failed send) is not a
+              // conversation; inbound messages and delivered texts still are.
+              or(eq(imessageMessages.direction, "in"), eq(imessageMessages.error, 0))
+            )
+          )
       : Promise.resolve([] as { handle: string }[]),
     db
       .select({ agentId: queuedMessages.agentId })
@@ -370,8 +388,12 @@ export async function claimNextCold(
         1
       where not exists (
         select 1 from ${imessageOutbox} o
-         where o.agent_id = ${entry.agentId}::uuid
-            or o.recipient_phone = ${to}
+         where (o.agent_id = ${entry.agentId}::uuid
+            or o.recipient_phone = ${to})
+           and not (o.status = 'failed' and o.error in (${sql.join(
+             RETRYABLE_COLD_FAILURES.map((error) => sql`${error}`),
+             sql`, `
+           )}))
       )
       returning id, recipient_phone, parts`);
 

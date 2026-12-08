@@ -507,4 +507,7 @@ its macOS user (`pdx`) sees everything. Its config adds:
 Every line: before an automated cold text (`job.kind == "auto_cold"`) the
 bridge refuses any number already in this user's Messages history, from any
 of the Apple ID's numbers ("not delivered (already in Messages history)",
-which never counts toward the auto-pause).
+which never counts toward the auto-pause). Inbound messages and delivered
+outbound rows count; an undelivered outbound attempt (error 22 / SMS code 4)
+does not, so a transport failure the line can now retry isn't mistaken for a
+previous conversation.

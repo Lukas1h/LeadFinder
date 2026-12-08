@@ -118,13 +118,19 @@ LIMIT ${safeLimit};`;
  * How many messages this user's Messages has with `phone`, from any of the
  * Apple ID's numbers. The last line of "never text someone twice": a user on
  * Lukas's main Apple ID sees his whole personal history.
+ *
+ * Undelivered outbound attempts don't count. A failed iMessage/SMS from a
+ * previous automated cold text (error 22, code 4) is not a conversation, so a
+ * transport failure the bridge can now retry must not be mistaken for history.
+ * Inbound messages and delivered outbound rows still count.
  */
 export async function countMessagesWithPhone(phone, { dbPath = DEFAULT_CHAT_DB } = {}) {
   const digits = String(phone ?? "").replace(/\D/g, "").slice(-10);
   if (digits.length !== 10) throw new Error("invalid phone for history check");
   const rows = await sqliteJson(
     `SELECT count(*) AS n FROM message m JOIN handle h ON m.handle_id = h.ROWID
-WHERE substr(replace(replace(replace(replace(replace(h.id,'+',''),'-',''),' ',''),'(',''),')',''), -10) = '${digits}';`,
+WHERE substr(replace(replace(replace(replace(replace(h.id,'+',''),'-',''),' ',''),'(',''),')',''), -10) = '${digits}'
+  AND (m.is_from_me = 0 OR m.error = 0);`,
     { dbPath },
   );
   return Number(rows?.[0]?.n ?? 0);

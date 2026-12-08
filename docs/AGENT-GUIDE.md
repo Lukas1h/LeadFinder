@@ -844,8 +844,9 @@ or test-send to an agent without his explicit ask).
   any number with a text, call or in-person touch: not cold, an outbound
   interaction on any channel except email, an SMS `message_sends` row (by
   agent or by listing phone), any `imessage_outbox` row for the agent or
-  number (any status — a failed one is never retried), any `imessage_messages`
-  thread, a queued message, a non-cell line, Lukas's own numbers, or a teammate
+  number (any status, except a transport failure that never left — see below),
+  any `imessage_messages` thread (inbound or delivered), a queued message, a
+  non-cell line, Lukas's own numbers, or a teammate
   on the same number who fails any of these. **Email doesn't count**: nearly every agent
   got the cold-email run, and a first text after it is the next touch, not a
   repeat — the same rule as "Texted before" (`leadSection()`). Treating an
@@ -858,12 +859,23 @@ or test-send to an agent without his explicit ask).
   a board read is ~3 MB of Neon transfer).
   Text = the Send dialog's recommended template and rotated variant plus its
   second text (`getMessageOptions` / `getAgentLeadOptions`).
+  **Retryable transport failures** (`lib/autoOutreach/retry.ts`): a failed
+  auto_cold row is normally a permanent block, but one whose message never
+  left — `not delivered (no iMessage; SMS off for this line)`, `not delivered
+  (no iMessage, SMS forwarding off)` or `not delivered (sms code 4)` — is not
+  contact, and the lead comes back once the line can send. "SMS send not
+  confirmed", "bridge timeout" and "already in Messages history" stay blocked,
+  since the text may have gone. The bridge's Messages-history guard ignores
+  undelivered outbound attempts for the same reason (`countMessagesWithPhone`).
+  This recovered 10 Portland leads skipped while its SMS fallback was off
+  (2026-12-08).
 - **Recording** (`lib/autoOutreach/record.ts`): a confirmed send is booked
   like a manual one — listing contacted/outreach, `message_sends`, a
   confirmed outbound text interaction, `last_contacted_at`.
 - **Outbox** (`imessage_outbox`): `kind` auto_cold | manual, `status`
   pending → sending → sent | failed (a `sending` row older than 10 min is
-  failed as "bridge timeout", never resent).
+  failed as "bridge timeout", never resent; a transport failure that never
+  reached the recipient is tried again — see "Retryable transport failures").
 - **Messages / Inbox** (`imessage_messages`, `lib/imessageInbox.ts`): every
   message the Mac sees, keyed by Apple's guid, including ones Lukas types on
   the line's iPhone. An inbound one from an agent logs one inbound

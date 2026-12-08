@@ -16,7 +16,7 @@
  * so the result is a discarded lead, not a thrown one.
  */
 
-import { and, eq, inArray, ne, or } from "drizzle-orm";
+import { and, eq, inArray, ne, not, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentInteractions,
@@ -31,6 +31,7 @@ import { isNotCellLine } from "@/lib/leadSections";
 import { isLukasPhone } from "@/lib/lukasPhones";
 import { normalizePhone } from "@/lib/normalize";
 import { toE164 } from "@/lib/phoneLineType";
+import { RETRYABLE_COLD_FAILURES } from "./retry";
 
 export type ColdEligibility = { ok: true } | { ok: false; reason: string };
 
@@ -104,14 +105,33 @@ async function agentProblems(facts: AgentFacts, forms: string[]): Promise<string
   const [outbox] = await db
     .select({ id: imessageOutbox.id })
     .from(imessageOutbox)
-    .where(or(eq(imessageOutbox.agentId, facts.id), inArray(imessageOutbox.recipientPhone, forms)))
+    .where(
+      and(
+        or(eq(imessageOutbox.agentId, facts.id), inArray(imessageOutbox.recipientPhone, forms)),
+        // A transport failure that never reached them isn't contact; it comes
+        // back once the line can send (see lib/autoOutreach/retry.ts).
+        not(
+          and(
+            eq(imessageOutbox.status, "failed"),
+            inArray(imessageOutbox.error, [...RETRYABLE_COLD_FAILURES])
+          )!
+        )
+      )
+    )
     .limit(1);
   if (outbox) return "agent or phone already has an outreach outbox row";
 
   const [message] = await db
     .select({ id: imessageMessages.id })
     .from(imessageMessages)
-    .where(inArray(imessageMessages.handle, forms))
+    .where(
+      and(
+        inArray(imessageMessages.handle, forms),
+        // Undelivered outbound attempts are our own failed sends, not a
+        // conversation; inbound and delivered rows still block.
+        or(eq(imessageMessages.direction, "in"), eq(imessageMessages.error, 0))
+      )
+    )
     .limit(1);
   if (message) return "phone already appears in the iMessage history";
 

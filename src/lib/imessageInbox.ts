@@ -712,7 +712,10 @@ export async function ingestBridgeMessages(
       .where(
         and(
           eq(imessageOutbox.lineId, line.id),
-          inArray(imessageOutbox.status, ["sending", "sent"]),
+          // Failed rows are candidates too: their undelivered iMessage/SMS
+          // bubble must link back to the attempt instead of looking like a
+          // text Lukas typed himself.
+          inArray(imessageOutbox.status, ["sending", "sent", "failed"]),
           gte(imessageOutbox.createdAt, cutoff)
         )
       )
@@ -751,6 +754,7 @@ export async function ingestBridgeMessages(
           !loggedOutbox.has(matched.id) &&
           agentId &&
           !alreadyStored.has(message.guid) &&
+          message.error === 0 &&
           isLive(message.sentAt)
         ) {
           loggedOutbox.add(matched.id);
@@ -758,7 +762,12 @@ export async function ingestBridgeMessages(
         }
       } else {
         const agentId = agentByHandle.get(message.handle)?.id ?? null;
-        if (agentId && !alreadyStored.has(message.guid) && isLive(message.sentAt)) manualLog.push({ message, agentId });
+        // A bubble Messages rejected (error 22, sms code 4) never reached
+        // anyone, so it must not stamp the agent as contacted. The retry rule
+        // (lib/autoOutreach/retry.ts) needs the lead to still look untouched.
+        if (agentId && message.error === 0 && !alreadyStored.has(message.guid) && isLive(message.sentAt)) {
+          manualLog.push({ message, agentId });
+        }
       }
     }
 
