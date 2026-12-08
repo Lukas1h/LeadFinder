@@ -115,6 +115,28 @@ LIMIT ${safeLimit};`;
 }
 
 /**
+ * The newest outbound row to `phone`: its Apple ID account and sending number.
+ * Used to recognise an inbound reply on a shared Apple ID when the reply row
+ * itself doesn't name the line (RCS records the iPhone's other number as
+ * `destination_caller_id`). If the line has outbound history with the handle,
+ * the inbound message belongs to its conversation.
+ */
+export async function fetchLatestOutboundTo(phone, { dbPath = DEFAULT_CHAT_DB } = {}) {
+  const digits = String(phone ?? "").replace(/\D/g, "").slice(-10);
+  if (digits.length !== 10) throw new Error("invalid phone for outbound check");
+  const rows = await sqliteJson(
+    `SELECT m.account AS account, m.destination_caller_id AS destinationCallerId
+FROM message m JOIN handle h ON m.handle_id = h.ROWID
+WHERE m.is_from_me = 1
+  AND substr(replace(replace(replace(replace(replace(h.id,'+',''),'-',''),' ',''),'(',''),')',''), -10) = '${digits}'
+ORDER BY m.ROWID DESC
+LIMIT 1;`,
+    { dbPath },
+  );
+  return rows?.[0] ?? null;
+}
+
+/**
  * How many messages this user's Messages has with `phone`, from any of the
  * Apple ID's numbers. The last line of "never text someone twice": a user on
  * Lukas's main Apple ID sees his whole personal history.

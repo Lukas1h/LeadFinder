@@ -31,6 +31,7 @@ import {
 import {
   DEFAULT_CHAT_DB,
   fetchOutboundAfter,
+  fetchLatestOutboundTo,
   fetchRowsAfter,
   getFirstRowIdSinceDays,
   getMaxRowId,
@@ -1272,17 +1273,45 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         const lastRowId = parsed.lastRowId;
         // On a shared Apple ID (Lukas's main one) this user sees every
         // personal text: upload only conversations on the line's own number.
-        const messages = parsed.messages
-          .filter(
-            (message) =>
-              !config.onlyLineMessages ||
-              sentFromLine(
-                { account: message.lineAccount, destinationCallerId: message.lineCallerId },
-                config.expectedPhone,
-                null,
-              ).ok,
-          )
-          .map(({ lineCallerId: _lineCallerId, lineAccount: _lineAccount, ...message }) => message);
+        // An inbound RCS reply can name the iPhone's other number in
+        // destination_caller_id even though the line texted the handle first,
+        // so for inbound rows also accept a handle the line has outbound
+        // history with (the 971 replies that never reached the app).
+        let selected = parsed.messages;
+        if (config.onlyLineMessages) {
+          const onLine = (message) =>
+            sentFromLine(
+              { account: message.lineAccount, destinationCallerId: message.lineCallerId },
+              config.expectedPhone,
+              null,
+            ).ok;
+          const inboundFromLineThread = new Set();
+          for (const message of parsed.messages) {
+            if (message.direction !== "in" || onLine(message)) continue;
+            if (inboundFromLineThread.has(message.handle)) continue;
+            try {
+              const latest = await fetchLatestOutboundTo(message.handle);
+              if (
+                latest &&
+                sentFromLine(
+                  { account: latest.account, destinationCallerId: latest.destinationCallerId },
+                  config.expectedPhone,
+                  null,
+                ).ok
+              ) {
+                inboundFromLineThread.add(message.handle);
+              }
+            } catch (err) {
+              logChatError(err);
+            }
+          }
+          selected = parsed.messages.filter(
+            (message) => onLine(message) || (message.direction === "in" && inboundFromLineThread.has(message.handle)),
+          );
+        }
+        const messages = selected.map(
+          ({ lineCallerId: _lineCallerId, lineAccount: _lineAccount, ...message }) => message,
+        );
         if (!Number.isSafeInteger(lastRowId) || lastRowId <= cursor) break;
 
         if (messages.length === 0) {

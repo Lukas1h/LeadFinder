@@ -837,7 +837,10 @@ or test-send to an agent without his explicit ask).
   really left from that number. Messages can upgrade the fallback to **RCS**
   for an Android recipient; RCS counts as the SMS family, so a delivered RCS
   row confirms the send instead of looking like a failure that pauses the line
-  (2026-12-08).
+  (2026-12-08). An inbound RCS reply on a shared Apple ID can name the iPhone's
+  other number in chat.db instead of the line's; the bridge accepts it when
+  the line has outbound history with that handle, so the reply reaches the
+  inbox (2026-12-08).
 - **Who gets a cold text** (`lib/autoOutreach/pick.ts`, `eligibility.ts`):
   the market's cold Photo → Video → Backup cards in board order, with a
   newly licensed agent every third slot. Never anyone already reached from
