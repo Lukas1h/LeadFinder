@@ -9,12 +9,15 @@ import { passFollowUpAgent } from "@/app/agents/actions";
 import { AgentCard } from "@/app/agents/AgentCard";
 import { AgentDetailDialog } from "@/app/agents/AgentDetailDialog";
 import { AgentSignalBadges, RelationshipBadge } from "@/app/badges";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatPhone } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ListingRow } from "@/app/ListingRow";
 import type { LeadListing } from "@/app/leads-data";
 import type { FollowUpStats, FollowUpUpcoming } from "./data";
 import type { FeedItem, FollowUpFeed } from "./feeds";
+
+/** The LeadFinder conversation an agent's phone already has (lib/imessageInbox conversationRouteForPhone). */
+export type InboxRoute = { lineId: string; linePhone: string; handle: string };
 
 const COMING_UP = "coming_up";
 const COLD_EXPLAINER = "Agents who never replied to your first text. One follow-up each.";
@@ -35,12 +38,14 @@ export function FollowUpList({
   stats,
   counts,
   dates,
+  routes = {},
 }: {
   feeds: FollowUpFeed[];
   upcoming: FollowUpUpcoming[];
   stats: FollowUpStats;
   counts: Record<string, number>;
   dates: Record<string, { listedAt: Date | null; foundAt: Date }[]>;
+  routes?: Record<string, InboxRoute>;
 }) {
   const [, startTransition] = useTransition();
   // Hidden right away on pass, rather than waiting for the refresh. Keyed by
@@ -85,6 +90,7 @@ export function FollowUpList({
       textBody={e.suggestion}
       textSecond={e.secondText}
       followUpFeed={feedKey}
+      inboxRoute={routes[e.agent.id]}
       lead={
         // The reason leads: it's what the text will be about. A plain check-in is the absence of one, so it's muted.
         <p
@@ -101,7 +107,14 @@ export function FollowUpList({
       {/* A text to start from. The Text button opens Messages with it; Copy is for a desktop that can't. */}
       <div className="mx-2 mb-2 rounded-md bg-muted/60 px-3 py-2">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">Suggested text</p>
+          <p className="text-xs text-muted-foreground">
+            Suggested text
+            {routes[e.agent.id] && (
+              <span className="ml-1.5 text-[11px]">
+                · via {formatPhone(routes[e.agent.id].linePhone) || routes[e.agent.id].linePhone}
+              </span>
+            )}
+          </p>
           <button
             type="button"
             onClick={() => copy(e.suggestion)}

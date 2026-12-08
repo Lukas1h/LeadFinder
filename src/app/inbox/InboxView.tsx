@@ -3,17 +3,27 @@
 import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, MessageCircle, Send, Snowflake } from "lucide-react";
+import { ChevronLeft, ChevronRight, MessageCircle, Paperclip, Send, Snowflake, Sparkles, Zap } from "lucide-react";
 import { toast } from "sonner";
 import type { InboxConversations, InboxThread, ThreadBubble } from "@/lib/imessageInbox";
+import type { ThreadQuickAction } from "@/lib/inboxActions";
 import { formatPhone } from "@/lib/format";
 import { normalizePhone } from "@/lib/normalize";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { RelationshipBadge } from "../badges";
 import { timeAgo, useNow } from "../useNow";
-import { markInboxThreadSeen, sendInboxText } from "./actions";
+import { markInboxThreadSeen, sendInboxQuickAction, sendInboxText } from "./actions";
 
 const threadHref = (lineId: string, handle: string) =>
   `/inbox?line=${encodeURIComponent(lineId)}&h=${encodeURIComponent(handle)}`;
@@ -38,10 +48,16 @@ export function InboxView({
   lists,
   thread,
   showCold,
+  draft = "",
+  feed = null,
 }: {
   lists: InboxConversations;
   thread: InboxThread | null;
   showCold: boolean;
+  /** ?draft= from a Follow Up Text button: prefills the composer, never sends. */
+  draft?: string;
+  /** ?feed= from that button: the Follow Up feed credited when the draft is sent. */
+  feed?: string | null;
 }) {
   usePoll(!!thread?.messages.some((m) => m.pending));
   const now = useNow(30_000);
@@ -76,6 +92,7 @@ export function InboxView({
                   at={c.lastSentAt}
                   now={now}
                   unread={0}
+                  declined={c.relationshipStatus === "declined"}
                   active={selected === `${c.lineId}\u0000${c.handle}`}
                 />
               ))}
@@ -109,6 +126,10 @@ export function InboxView({
                     at={c.lastAt}
                     now={now}
                     unread={c.unread}
+                    declined={c.relationshipStatus === "declined"}
+                    hint={
+                      c.lastInboundIntent === "yes" ? "Said yes" : c.lastInboundIntent === "email" ? "Sent email" : null
+                    }
                     active={selected === `${c.lineId}\u0000${c.handle}`}
                   />
                 ))
@@ -121,7 +142,7 @@ export function InboxView({
       {/* Thread: pushed view on mobile. */}
       <div className={cn("min-w-0 flex-1 flex-col", thread ? "flex" : "hidden md:flex")}>
         {thread ? (
-          <ThreadPane key={`${thread.lineId}-${thread.handle}`} thread={thread} backHref={showCold ? "/inbox?cold=1" : "/inbox"} />
+          <ThreadPane key={`${thread.lineId}-${thread.handle}`} thread={thread} draft={draft} feed={feed} backHref={showCold ? "/inbox?cold=1" : "/inbox"} />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
             <MessageCircle className="size-8" />
@@ -141,6 +162,8 @@ function ConversationRow({
   now,
   unread,
   active,
+  declined = false,
+  hint = null,
 }: {
   href: string;
   title: string;
@@ -149,6 +172,9 @@ function ConversationRow({
   now: number | null;
   unread: number;
   active: boolean;
+  declined?: boolean;
+  /** What the newest reply asks for ("Said yes", "Sent email"). */
+  hint?: string | null;
 }) {
   return (
     <Link
@@ -160,13 +186,21 @@ function ConversationRow({
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
-          <span className={cn("truncate text-sm text-foreground", unread > 0 ? "font-semibold" : "font-medium")}>
-            {title}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className={cn("truncate text-sm text-foreground", unread > 0 ? "font-semibold" : "font-medium")}>
+              {title}
+            </span>
+            {declined && <RelationshipBadge status="declined" className="shrink-0 px-1.5 py-0 text-[10px]" />}
           </span>
           <span className="shrink-0 text-xs text-muted-foreground">{now != null ? timeAgo(at, now) : ""}</span>
         </div>
         <div className="flex items-center justify-between gap-2">
-          <p className="line-clamp-2 text-xs text-muted-foreground">{snippet ?? "(attachment)"}</p>
+          <div className="min-w-0">
+            <p className="line-clamp-2 text-xs text-muted-foreground">{snippet ?? "(attachment)"}</p>
+            {hint && (
+              <p className="mt-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{hint}</p>
+            )}
+          </div>
           {unread > 1 && (
             <span className="shrink-0 rounded-full bg-primary px-1.5 text-[10px] font-semibold leading-4 text-primary-foreground">
               {unread}
@@ -194,9 +228,32 @@ function deliveryState(m: ThreadBubble): { text: string; failed: boolean } {
   return { text: "Sent", failed: false };
 }
 
-function ThreadPane({ thread, backHref }: { thread: InboxThread; backHref: string }) {
+function ThreadPane({
+  thread,
+  backHref,
+  draft,
+  feed,
+}: {
+  thread: InboxThread;
+  backHref: string;
+  draft: string;
+  feed: string | null;
+}) {
   const router = useRouter();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(draft);
+  const [confirming, setConfirming] = useState<{ action: ThreadQuickAction; email: string } | null>(null);
+  const [suggestionDismissed, setSuggestionDismissed] = useState(false);
+  const { quickActions, suggestion } = thread.replyTools;
+  const suggested = suggestion
+    ? suggestion.action.kind === "portfolio_link"
+      ? { action: quickActions.find((a) => a.isPortfolioLink), email: "", button: "Send portfolio link" }
+      : {
+          action: quickActions.find((a) => a.presetId === (suggestion.action as { presetId: string }).presetId),
+          email: (suggestion.action as { email: string | null }).email ?? "",
+          button: "Email samples + portfolio link",
+        }
+    : null;
+  const lastInbound = thread.messages.findLast((m) => m.direction === "in");
   const [sending, startTransition] = useTransition();
   const [messages, addOptimistic] = useOptimistic(thread.messages, (state, body: string) => [
     ...state,
@@ -236,7 +293,7 @@ function ThreadPane({ thread, backHref }: { thread: InboxThread; backHref: strin
     startTransition(async () => {
       addOptimistic(body);
       try {
-        await sendInboxText(thread.lineId, thread.handle, body, thread.agent?.id);
+        await sendInboxText(thread.lineId, thread.handle, body, thread.agent?.id, feed);
         router.refresh();
       } catch {
         setText(body);
@@ -275,6 +332,9 @@ function ThreadPane({ thread, backHref }: { thread: InboxThread; backHref: strin
               .join(" · ")}
           </p>
         </div>
+        {quickActions.length > 0 && (
+          <QuickActionsMenu actions={quickActions} onPick={(action) => setConfirming({ action, email: "" })} />
+        )}
         {thread.agent && (
           <Link
             // The Agents page deep-links on the stored "541-555-1234" form.
@@ -332,6 +392,47 @@ function ThreadPane({ thread, backHref }: { thread: InboxThread; backHref: strin
         <div ref={bottomRef} />
       </div>
 
+      {suggestion && suggested?.action && !suggestionDismissed && (
+        <div className="mx-3 mb-2 rounded-xl border bg-muted/40 p-3">
+          <div className="flex items-start justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+              <Sparkles className="size-4 shrink-0 text-primary" />
+              {suggestion.label}
+            </p>
+            <button
+              type="button"
+              onClick={() => setSuggestionDismissed(true)}
+              className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+            >
+              Dismiss
+            </button>
+          </div>
+          {lastInbound?.body && (
+            <blockquote className="mt-2 line-clamp-3 border-l-2 pl-2 text-xs text-muted-foreground">
+              {lastInbound.body}
+            </blockquote>
+          )}
+          <Button
+            size="sm"
+            className="mt-2"
+            onClick={() => setConfirming({ action: suggested.action!, email: suggested.email })}
+          >
+            {suggested.button}
+          </Button>
+        </div>
+      )}
+
+      <QuickActionConfirm
+        thread={thread}
+        pending={confirming}
+        onClose={() => setConfirming(null)}
+        onSent={() => {
+          setConfirming(null);
+          setSuggestionDismissed(true);
+          router.refresh();
+        }}
+      />
+
       <form
         className="flex items-end gap-2 border-t p-3"
         onSubmit={(e) => {
@@ -357,5 +458,157 @@ function ThreadPane({ thread, backHref }: { thread: InboxThread; backHref: strin
         </Button>
       </form>
     </>
+  );
+}
+
+function QuickActionsMenu({
+  actions,
+  onPick,
+}: {
+  actions: ThreadQuickAction[];
+  onPick: (action: ThreadQuickAction) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button variant="outline" size="sm" className="shrink-0" onClick={() => setOpen(true)}>
+        <Zap className="size-4" />
+        Quick actions
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Quick actions</DialogTitle>
+            <DialogDescription>Pick one to see exactly what goes out before it sends.</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-1">
+            {actions.map((a) => (
+              <button
+                key={a.presetId}
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onPick(a);
+                }}
+                className="flex flex-col items-start gap-0.5 rounded-md px-3 py-2 text-left hover:bg-muted"
+              >
+                <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                  {a.name}
+                  <span className="rounded border px-1 text-[10px] font-medium uppercase text-muted-foreground">
+                    {a.channel === "email" ? "Email" : "Text"}
+                  </span>
+                </span>
+                {a.attachments.length > 0 && (
+                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <Paperclip className="size-3" />
+                    {a.attachments.join(", ")}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** Shows exactly what a quick action sends; only the Send button here calls sendInboxQuickAction. */
+function QuickActionConfirm({
+  thread,
+  pending,
+  onClose,
+  onSent,
+}: {
+  thread: InboxThread;
+  pending: { action: ThreadQuickAction; email: string } | null;
+  onClose: () => void;
+  onSent: () => void;
+}) {
+  const [email, setEmail] = useState("");
+  const [shownFor, setShownFor] = useState<typeof pending>(null);
+  const [sending, startTransition] = useTransition();
+  // Reset the address each time a new action is opened.
+  if (pending !== shownFor) {
+    setShownFor(pending);
+    // The address in their reply, else the one on file.
+    setEmail(pending?.email || thread.agent?.email || "");
+  }
+  const action = pending?.action;
+  const isEmail = action?.channel === "email";
+
+  function confirm() {
+    if (!action) return;
+    startTransition(async () => {
+      const result = await sendInboxQuickAction(
+        thread.lineId,
+        thread.handle,
+        action.presetId,
+        isEmail && email.trim() ? email.trim() : undefined
+      ).catch(() => ({ error: "Couldn’t send. Try again." }));
+      if (result.error) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(isEmail ? "Email sent" : "Text queued");
+      onSent();
+    });
+  }
+
+  return (
+    <Dialog open={!!action} onOpenChange={(o) => !o && !sending && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        {action && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{action.name}</DialogTitle>
+              <DialogDescription>
+                {isEmail
+                  ? "Sends a real email."
+                  : `Sends from ${formatPhone(thread.linePhone) || thread.linePhone} in this conversation.`}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col gap-3 text-sm">
+              {isEmail && (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs text-muted-foreground">To</span>
+                    <Input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Address on file"
+                    />
+                  </label>
+                  {action.subject && (
+                    <p>
+                      <span className="text-xs text-muted-foreground">Subject </span>
+                      {action.subject}
+                    </p>
+                  )}
+                </>
+              )}
+              <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted/60 px-3 py-2 text-foreground">
+                {action.text}
+              </div>
+              {action.attachments.length > 0 && (
+                <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <Paperclip className="size-3" />
+                  {action.attachments.join(", ")}
+                </p>
+              )}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={onClose} disabled={sending}>
+                Cancel
+              </Button>
+              <Button onClick={confirm} disabled={sending}>
+                {sending ? "Sending…" : isEmail ? "Send email" : "Send text"}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

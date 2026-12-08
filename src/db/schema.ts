@@ -2047,6 +2047,14 @@ export const imessageOutbox = pgTable("imessage_outbox", {
   // attachments): { name, contentType } per preset attachment, fetched from
   // /api/bridge/v1/attachment.
   attachments: jsonb("attachments").$type<{ presetId?: string; fileId?: string; name: string; contentType: string | null }[]>(),
+  // A manual text sent from a Follow Up card (web: /inbox?...&feed=) carries
+  // its feed so the outbound interaction logged on ingest credits it, like
+  // the sms: path's startPendingInteraction does.
+  followUpFeed: text("follow_up_feed"),
+  // The caller books this send itself (the iPhone's LeadFinder compose sheet
+  // reports "sent" to whatever opened it, exactly like the Messages sheet), so
+  // ingest must not log a second outbound interaction for it.
+  callerRecords: boolean("caller_records").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   claimedAt: timestamp("claimed_at", { withTimezone: true }),
   sentAt: timestamp("sent_at", { withTimezone: true }),

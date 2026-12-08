@@ -3,7 +3,9 @@ import { listingCountsByAgent, listingDatesByAgent } from "@/app/agents/actions"
 import { AgentsSkeleton } from "@/app/agents/loading";
 import { getMarkets } from "@/lib/marketsData";
 import { withDriveLines } from "@/lib/driveLines";
+import { conversationRouteForPhone } from "@/lib/imessageInbox";
 import { getFollowUpBoard } from "./data";
+import type { InboxRoute } from "./FollowUpList";
 import { buildFeeds, getOfferFeeds } from "./feeds";
 import { FollowUpList } from "./FollowUpList";
 
@@ -44,6 +46,21 @@ async function FollowUpContent() {
     })),
   }));
 
+  // Agents already talking to a LeadFinder line get their Text button routed
+  // to that inbox conversation instead of an sms: link. One small lookup per
+  // distinct phone on the page; a failed lookup just keeps the sms: link.
+  const phoneByAgent = new Map<string, string>();
+  for (const feed of feeds)
+    for (const group of feed.groups)
+      for (const item of group.items) if (item.agent.phone) phoneByAgent.set(item.agent.id, item.agent.phone);
+  const routes: Record<string, InboxRoute> = {};
+  await Promise.all(
+    [...phoneByAgent].map(async ([agentId, phone]) => {
+      const route = await conversationRouteForPhone(phone).catch(() => ({ lineId: null }) as const);
+      if (route.lineId) routes[agentId] = route;
+    })
+  );
+
   return (
     <>
       <header className="mb-6">
@@ -53,7 +70,7 @@ async function FollowUpContent() {
           last text, and each follow-up that goes unanswered doubles the wait.
         </p>
       </header>
-      <FollowUpList feeds={feeds} upcoming={board.upcoming} stats={board.stats} counts={counts} dates={dates} />
+      <FollowUpList feeds={feeds} upcoming={board.upcoming} stats={board.stats} counts={counts} dates={dates} routes={routes} />
     </>
   );
 }

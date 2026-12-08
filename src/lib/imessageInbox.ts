@@ -14,7 +14,7 @@ import {
   type AgentRelationshipStatus,
   type ImessageLine,
 } from "@/db/schema";
-import { logInteraction } from "@/app/agents/interactionActions";
+import { logInteraction, resolvePendingInteraction, startPendingInteraction } from "@/app/agents/interactionActions";
 import { markSendReply } from "@/app/messaging/replyActions";
 import { markLatestSendResponded, setAgentRelationshipStatus } from "@/lib/agentIdentity";
 import { EMAIL_RE, normalizeEmail, normalizePhone } from "@/lib/normalize";
@@ -290,13 +290,23 @@ const OUTBOX_LINK_WINDOW_MS = 30 * 60 * 1000;
  * outbound text interaction (which also stops the agent reading as
  * never-contacted); the app's own equivalent is logInteraction.
  */
-async function logManualOutbound(agentId: string, body: string | null, at: Date): Promise<void> {
+async function logManualOutbound(agentId: string, body: string | null, at: Date, followUpFeed: string | null = null): Promise<void> {
   const text = body?.trim();
+  const note = text ? `iMessage: ${text.slice(0, 500)}` : "iMessage (attachment)";
+  if (followUpFeed) {
+    // Sent from a Follow Up card through the inbox: book it exactly as the
+    // card's sms: Text button does (startPendingInteraction records a cold
+    // follow-up's send and credits the feed), confirmed at once since the
+    // bridge has already seen it go out.
+    const id = await startPendingInteraction({ agentId, channel: "text", followUpFeed });
+    if (id) await resolvePendingInteraction(id, "sent", note);
+    return;
+  }
   await logInteraction({
     agentId,
     channel: "text",
     direction: "outbound",
-    note: text ? `iMessage: ${text.slice(0, 500)}` : "iMessage (attachment)",
+    note,
     occurredAt: at,
   });
 }
@@ -663,6 +673,9 @@ export async function ingestBridgeMessages(
         recipientPhone: imessageOutbox.recipientPhone,
         parts: imessageOutbox.parts,
         agentId: imessageOutbox.agentId,
+        afterSend: imessageOutbox.afterSend,
+        callerRecords: imessageOutbox.callerRecords,
+        followUpFeed: imessageOutbox.followUpFeed,
       })
       .from(imessageOutbox)
       .where(
@@ -675,8 +688,9 @@ export async function ingestBridgeMessages(
       .orderBy(desc(imessageOutbox.createdAt));
 
     const links = new Map<string, { messageIds: string[]; agentId: string | null }>();
-    const manualLog: { message: NormalizedMessage; agentId: string }[] = [];
+    const manualLog: { message: NormalizedMessage; agentId: string; followUpFeed?: string | null }[] = [];
 
+    const loggedOutbox = new Set<string>();
     for (const message of outbound) {
       const messageId = idByGuid.get(message.guid);
       if (!messageId) continue;
@@ -696,8 +710,20 @@ export async function ingestBridgeMessages(
         // (lib/autoOutreach/record.ts); a linked manual row is ours, because
         // nothing else records a text queued from the inbox.
         const agentId = matched.agentId ?? agentByHandle.get(message.handle)?.id ?? null;
-        if (matched.kind !== "auto_cold" && agentId && !alreadyStored.has(message.guid) && isLive(message.sentAt)) {
-          manualLog.push({ message, agentId });
+        // Already booked elsewhere: a quick action's after_send (on the
+        // bridge's result) or the iPhone compose sheet's caller. Otherwise one
+        // interaction per outbox row, however many bubbles it went out as.
+        const bookedElsewhere = matched.afterSend != null || matched.callerRecords;
+        if (
+          matched.kind !== "auto_cold" &&
+          !bookedElsewhere &&
+          !loggedOutbox.has(matched.id) &&
+          agentId &&
+          !alreadyStored.has(message.guid) &&
+          isLive(message.sentAt)
+        ) {
+          loggedOutbox.add(matched.id);
+          manualLog.push({ message, agentId, followUpFeed: matched.followUpFeed });
         }
       } else {
         const agentId = agentByHandle.get(message.handle)?.id ?? null;
@@ -724,7 +750,7 @@ export async function ingestBridgeMessages(
     // would ever record.
     for (const entry of manualLog) {
       try {
-        await logManualOutbound(entry.agentId, entry.message.body, entry.message.sentAt);
+        await logManualOutbound(entry.agentId, entry.message.body, entry.message.sentAt, entry.followUpFeed ?? null);
         loggedOutbound++;
       } catch (err) {
         console.error("iMessage outbound log failed", line.id, entry.message.guid, err);
@@ -998,6 +1024,8 @@ export interface ThreadBubble {
 export interface ThreadAgent {
   id: string;
   name: string | null;
+  /** On file, for prefilling an email quick action's address. */
+  email: string | null;
   brokerage: string | null;
   relationshipStatus: AgentRelationshipStatus;
 }
@@ -1167,9 +1195,11 @@ export async function getThread(
         .limit(1);
       brokerage = broker?.brokerName ?? null;
     }
+    const [onFile] = await db.select({ email: agents.email }).from(agents).where(eq(agents.id, agent.id));
     summary = {
       id: agent.id,
       name: agent.name,
+      email: onFile?.email ?? null,
       brokerage,
       relationshipStatus: agent.relationshipStatus,
     };
@@ -1225,7 +1255,8 @@ export async function queueManualText(
   handle: string,
   text: string,
   agentId?: string,
-  attachments: ManualTextAttachmentInput[] = []
+  attachments: ManualTextAttachmentInput[] = [],
+  options: { followUpFeed?: string | null; callerRecords?: boolean } = {}
 ): Promise<string> {
   const body = text.trim();
   if (body.length > 2000) throw new InboxError("text must be 2000 characters or fewer");
@@ -1288,6 +1319,8 @@ export async function queueManualText(
       recipientPhone: recipient,
       parts: [body],
       status: "pending",
+      followUpFeed: options.followUpFeed?.trim() || null,
+      callerRecords: options.callerRecords === true,
     })
     .returning({ id: imessageOutbox.id });
 

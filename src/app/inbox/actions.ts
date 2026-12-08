@@ -5,8 +5,14 @@ import { sendThreadQuickAction, type ThreadQuickActionSend } from "@/lib/inboxAc
 import { InboxError, markThreadSeen, queueManualText } from "@/lib/imessageInbox";
 
 /** Queues a text typed in the inbox composer; the line's bridge sends it on its next poll. */
-export async function sendInboxText(lineId: string, handle: string, text: string, agentId?: string): Promise<void> {
-  await queueManualText(lineId, handle, text, agentId);
+export async function sendInboxText(
+  lineId: string,
+  handle: string,
+  text: string,
+  agentId?: string,
+  followUpFeed?: string | null
+): Promise<void> {
+  await queueManualText(lineId, handle, text, agentId, [], { followUpFeed });
   revalidatePath("/inbox");
 }
 

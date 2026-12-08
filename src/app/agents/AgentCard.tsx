@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { Phone, MessageCircle, Mail, StickyNote, X } from "lucide-react";
 import type { Agent } from "@/db/schema";
 import { resolveAvgDaysBetweenListings } from "./stats";
@@ -25,6 +26,7 @@ export function AgentCard({
   textBody,
   textSecond,
   followUpFeed,
+  inboxRoute,
   children,
 }: {
   agent: Agent;
@@ -45,6 +47,12 @@ export function AgentCard({
   textSecond?: string | null;
   /** The Follow up feed this card is in, recorded with a call or text so each feed's reply rate can be measured. */
   followUpFeed?: string;
+  /**
+   * The LeadFinder line already talking to this phone: the Text button opens
+   * that inbox conversation with textBody as a draft instead of an sms: link.
+   * Nothing is logged on the tap — the inbox send records the text itself.
+   */
+  inboxRoute?: { lineId: string; linePhone: string; handle: string };
   /** Full-width extra row under the card, e.g. the listing they just put up. */
   children?: ReactNode;
 }) {
@@ -141,7 +149,22 @@ export function AgentCard({
             </a>
           </Button>
         )}
-        {agent.phone && (
+        {agent.phone && inboxRoute && (
+          <Button variant="outline" size="icon" asChild>
+            <Link
+              href={`/inbox?line=${encodeURIComponent(inboxRoute.lineId)}&h=${encodeURIComponent(inboxRoute.handle)}${
+                textBody ? `&draft=${encodeURIComponent(textBody)}` : ""
+              }${
+                followUpFeed ? `&feed=${encodeURIComponent(followUpFeed)}` : ""
+              }`}
+              onClick={() => copyInTap(textSecond)}
+              aria-label={`Text ${agent.name ?? agent.phone}`}
+            >
+              <MessageCircle />
+            </Link>
+          </Button>
+        )}
+        {agent.phone && !inboxRoute && (
           <Button variant="outline" size="icon" asChild>
             <a
               href={smsUrl(agent.phone, "")}

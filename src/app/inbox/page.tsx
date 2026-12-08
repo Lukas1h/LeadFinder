@@ -3,7 +3,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getThread, listConversations, type InboxThread } from "@/lib/imessageInbox";
 import { InboxView } from "./InboxView";
 
-type InboxSearchParams = Promise<{ line?: string | string[]; h?: string | string[]; cold?: string | string[] }>;
+type InboxSearchParams = Promise<{ line?: string | string[]; h?: string | string[]; cold?: string | string[]; draft?: string | string[]; feed?: string | string[] }>;
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
@@ -37,5 +37,5 @@ async function InboxContent({ searchParams }: { searchParams: InboxSearchParams 
     lineId && handle ? getThread(lineId, handle).catch((): InboxThread | null => null) : Promise.resolve(null),
   ]);
 
-  return <InboxView lists={lists} thread={thread} showCold={showCold} />;
+  return <InboxView lists={lists} thread={thread} showCold={showCold} draft={first(params.draft) ?? ""} feed={first(params.feed) ?? null} />;
 }

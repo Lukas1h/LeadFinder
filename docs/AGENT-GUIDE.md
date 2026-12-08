@@ -880,6 +880,16 @@ or test-send to an agent without his explicit ask).
   an email one at once, or queues a text one through the line with its
   preset files and `after_send`, booked like the phone's composer once the
   bridge confirms it (`lib/inboxActions.ts`).
+- **Web inbox reply tools**: the thread header's Quick actions (confirm
+  dialog shows exactly what goes out; email prefills the reply's address,
+  else the one on file), a suggestion card above the composer, Declined pills
+  and "Said yes" / "Sent email" hints in the list. Follow Up cards whose agent
+  has a LeadFinder conversation link to `/inbox?line=&h=&draft=&feed=`
+  instead of sms:; the draft's send is booked on ingest through
+  `startPendingInteraction` + resolve with that feed (credits the feed,
+  records a cold follow-up's send). Ingest logs one outbound interaction per
+  outbox row and none for rows booked elsewhere (`after_send`, or
+  `caller_records` — the iPhone compose sheet's caller books it).
 - **Compose routing**: `GET /inbox?phone=` → the line already talking to
   that number (`conversationRouteForPhone`), so the iPhone/web send it from
   that conversation instead of the phone. `POST /inbox/send` takes up to 3 MB

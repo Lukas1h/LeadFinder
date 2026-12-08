@@ -37,7 +37,7 @@ function parseAttachments(value: unknown): ManualTextAttachmentInput[] {
 /**
  * POST /api/app/v1/inbox/send — type a text from a bridge line.
  *
- * Body `{ line, handle, text, attachments? }` where each attachment is
+ * Body `{ line, handle, text, attachments?, followUpFeed?, callerRecords? }` where each attachment is
  * `{ name, contentType?, data }` (base64). Queueing is all this does: the
  * line's Mac bridge picks the pending manual row up on its next poll (about
  * 10 s), then fetches any files one at a time from
@@ -59,7 +59,13 @@ export const POST = withErrors(async (req: Request) => {
   if (!text && attachments.length === 0) return badRequest("text is required");
 
   try {
-    const id = await queueManualText(line, handle, text, undefined, attachments);
+    // `callerRecords`: the iPhone compose sheet's caller books the send itself
+    // (like after the Messages sheet), so ingest won't log it again.
+    // `followUpFeed`: the Follow Up feed it came from, credited on ingest.
+    const id = await queueManualText(line, handle, text, undefined, attachments, {
+      followUpFeed: optionalString(body.followUpFeed, "followUpFeed"),
+      callerRecords: body.callerRecords === true,
+    });
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     if (err instanceof InboxError) return NextResponse.json({ error: err.message }, { status: err.status });
