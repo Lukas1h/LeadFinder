@@ -866,6 +866,25 @@ or test-send to an agent without his explicit ask).
   {template} · {variant}" above it (`ThreadBubble.sentBy`, from the outbox
   row the message links to). iPhone API: `GET /inbox`,
   `GET /inbox/thread?line=&h=`, `POST /inbox/send`, `POST /inbox/seen`.
+- **Reply intents** (`lib/replyIntent.ts`, since 2026-12-08): every live
+  inbound burst is read as email | yes | decline | complex (rules fitted on
+  491 of Lukas's first replies; `exports/send-timing/reply-history.mts`),
+  stored on its newest bubble (`imessage_messages.intent`, `intent_email`).
+  A **decline from a cold/ignored agent** is recorded automatically like the
+  app's Declined button (`markSendReply`, interaction "Auto-declined: …");
+  a warm agent's "no" is left to Lukas. yes / email only become a suggestion
+  in the thread (`replyTools.suggestion`: Send portfolio link / the
+  "Samples + portfolio link" email to the given address) — nothing replies
+  on its own yet. `replyTools.quickActions` are the latest send's quick
+  actions; `POST /inbox/quick-action {line, handle, presetId, email?}` sends
+  an email one at once, or queues a text one through the line with its
+  preset files and `after_send`, booked like the phone's composer once the
+  bridge confirms it (`lib/inboxActions.ts`).
+- **Compose routing**: `GET /inbox?phone=` → the line already talking to
+  that number (`conversationRouteForPhone`), so the iPhone/web send it from
+  that conversation instead of the phone. `POST /inbox/send` takes up to 3 MB
+  of base64 files (`imessage_files`, deleted once the bridge reports back;
+  the bridge fetches each once via `/api/bridge/v1/attachment`).
 - **iPhone app**: an automated market's Leads tab shows `AutoOutreachPanel`
   (same as the web); the Messages tab is the inbox (`InboxView` → Cold
   agents, conversations; `ConversationView` thread, tap the name for the

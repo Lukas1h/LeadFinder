@@ -15,7 +15,22 @@ interface ClaimedJob {
   id: string;
   recipient_phone: string;
   parts: string[];
+  /** jsonb in Postgres; the Neon driver normally parses it, but tolerate a string. */
+  attachments?: unknown;
   [key: string]: unknown;
+}
+
+function claimedAttachments(value: unknown): { name?: unknown; contentType?: unknown }[] {
+  if (Array.isArray(value)) return value as { name?: unknown; contentType?: unknown }[];
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return Array.isArray(parsed) ? (parsed as { name?: unknown; contentType?: unknown }[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
 }
 
 /**
@@ -55,12 +70,28 @@ export async function POST(req: Request) {
           limit 1
           for update skip locked
        )
-      returning id, recipient_phone, parts`);
+      returning id, recipient_phone, parts, attachments`);
 
     const manualRow = manual.rows[0];
     if (manualRow) {
+      // Files a quick action carries. The bridge downloads each one from this
+      // server (never from the database directly) one at a time. `i` is the
+      // row's own index, so a malformed entry can't shift the others.
+      const files = claimedAttachments(manualRow.attachments);
+      const origin = new URL(req.url).origin;
+      const attachments = files.flatMap((file, index) =>
+        typeof file?.name === "string" && file.name
+          ? [{ url: `${origin}/api/bridge/v1/attachment?outbox=${manualRow.id}&i=${index}`, name: file.name }]
+          : []
+      );
       return NextResponse.json({
-        job: { id: manualRow.id, kind: "manual", to: manualRow.recipient_phone, parts: manualRow.parts },
+        job: {
+          id: manualRow.id,
+          kind: "manual",
+          to: manualRow.recipient_phone,
+          parts: manualRow.parts,
+          ...(attachments.length > 0 ? { attachments } : {}),
+        },
       });
     }
 

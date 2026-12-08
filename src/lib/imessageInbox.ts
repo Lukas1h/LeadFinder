@@ -1,8 +1,9 @@
-import { and, desc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentInteractions,
   agents,
+  imessageFiles,
   imessageLines,
   imessageMessages,
   imessageOutbox,
@@ -14,11 +15,14 @@ import {
   type ImessageLine,
 } from "@/db/schema";
 import { logInteraction } from "@/app/agents/interactionActions";
+import { markSendReply } from "@/app/messaging/replyActions";
 import { markLatestSendResponded, setAgentRelationshipStatus } from "@/lib/agentIdentity";
 import { EMAIL_RE, normalizeEmail, normalizePhone } from "@/lib/normalize";
+import { classifyReply, type ReplyClassification, type ReplyIntent } from "@/lib/replyIntent";
 import { toE164 } from "@/lib/phoneLineType";
 import { notifyImessageReply } from "@/lib/push";
 import { LUKAS_PHONES } from "@/lib/lukasPhones";
+import type { ThreadReplyTools } from "@/lib/inboxActions";
 
 /**
  * The server side of the iMessage bridges' inbox.
@@ -180,6 +184,41 @@ export async function findAgentForHandle(handle: string): Promise<HandleAgent | 
   return (await findAgentsByHandle([handle])).get(handle) ?? null;
 }
 
+export type ConversationRoute =
+  | { lineId: string; linePhone: string; handle: string }
+  | { lineId: null };
+
+/**
+ * The bridge line a phone number already talks to LeadFinder from: if
+ * imessage_messages has any message with that handle, a text to them has to go
+ * out from that conversation's line (the iPhone compose sheet calls this
+ * before opening Messages). Newest conversation wins when the number has been
+ * on several lines. Lukas's own numbers never match, and neither does an email.
+ *
+ * One indexed-ish exact lookup on (handle), no bodies: cheap on Neon transfer.
+ */
+export async function conversationRouteForPhone(phone: string): Promise<ConversationRoute> {
+  const normalized = normalizeHandle(phone ?? "");
+  const digits = tenDigits(normalized);
+  if (!normalized || normalized.includes("@") || !digits) return { lineId: null };
+  const own = new Set(LUKAS_PHONES.map((p) => tenDigits(p.e164)));
+  if (own.has(digits)) return { lineId: null };
+
+  const [row] = await db
+    .select({
+      lineId: imessageMessages.lineId,
+      linePhone: imessageLines.phone,
+      handle: imessageMessages.handle,
+    })
+    .from(imessageMessages)
+    .innerJoin(imessageLines, eq(imessageLines.id, imessageMessages.lineId))
+    .where(eq(imessageMessages.handle, normalized))
+    .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
+    .limit(1);
+  if (!row) return { lineId: null };
+  return { lineId: row.lineId, linePhone: row.linePhone, handle: row.handle };
+}
+
 function parseDate(value: string | null | undefined, what: string): Date | null {
   if (value == null || value === "") return null;
   const date = new Date(value);
@@ -279,6 +318,135 @@ function inboundNotePrefix(handle: string): string {
   return `iMessage ${handle}: `;
 }
 
+const BURST_WINDOW_MS = 10 * 60 * 1000;
+/** The note an auto-declined burst gets (step 1 of the reply automation). */
+const AUTO_DECLINED_PREFIX = "Auto-declined:";
+/** Past clients keep their status whatever one reply says (same guard as replyActions.recordReply). */
+const CLIENT_STATUSES: AgentRelationshipStatus[] = ["worked_once", "regular"];
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * What the joined burst says (lib/replyIntent.ts), and whether the agent
+ * answered yes / gave an address / declined. The burst is every inbound body
+ * since Lukas's last outbound text to the handle, capped at 24 hours, so a
+ * three-bubble "sure" / "here's my email" / "thanks" reads as one reply.
+ *
+ * The result is stored on the newest inbound row of the burst; a later bubble
+ * re-runs this and overwrites it, which is how the intent stays current.
+ */
+async function classifyInboundBurst(
+  lineId: string,
+  handle: string,
+  at: Date
+): Promise<{ text: string; classification: ReplyClassification }> {
+  const [lastOutbound] = await db
+    .select({ sentAt: imessageMessages.sentAt })
+    .from(imessageMessages)
+    .where(
+      and(
+        eq(imessageMessages.lineId, lineId),
+        eq(imessageMessages.handle, handle),
+        eq(imessageMessages.direction, "out"),
+        lte(imessageMessages.sentAt, at)
+      )
+    )
+    .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
+    .limit(1);
+
+  // A day at most: an answer to a text from last week isn't the same burst.
+  const dayAgo = at.getTime() - 24 * 60 * 60 * 1000;
+  const windowStart = new Date(Math.max(dayAgo, lastOutbound?.sentAt.getTime() ?? dayAgo));
+
+  const rows = await db
+    .select({ id: imessageMessages.id, body: imessageMessages.body })
+    .from(imessageMessages)
+    .where(
+      and(
+        eq(imessageMessages.lineId, lineId),
+        eq(imessageMessages.handle, handle),
+        eq(imessageMessages.direction, "in"),
+        gte(imessageMessages.sentAt, windowStart),
+        lte(imessageMessages.sentAt, at)
+      )
+    )
+    .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id));
+
+  const text = rows
+    .map((row) => row.body?.trim())
+    .filter((value): value is string => !!value)
+    .reverse()
+    .join("\n");
+  const classification = classifyReply(text);
+
+  // The newest row ends the burst; that's where the inbox reads it from.
+  if (rows[0]) {
+    await db
+      .update(imessageMessages)
+      .set({ intent: classification.intent, intentEmail: classification.email })
+      .where(eq(imessageMessages.id, rows[0].id));
+  }
+  return { text, classification };
+}
+
+/**
+ * The interaction a bubble belongs to: the normal iMessage note, or an
+ * auto-declined one. `declinedOnly` asks whether this burst was already
+ * auto-declined, so a decline that lands after an earlier bubble was logged
+ * normally is still recorded once.
+ */
+async function findBurstInteraction(agentId: string, handle: string, sentAt: Date, declinedOnly = false) {
+  const windowStart = new Date(sentAt.getTime() - BURST_WINDOW_MS);
+  const prefix = inboundNotePrefix(handle);
+  const noteMatches = declinedOnly
+    ? sql`left(coalesce(${agentInteractions.note}, ''), ${AUTO_DECLINED_PREFIX.length}) = ${AUTO_DECLINED_PREFIX}`
+    : or(
+        sql`left(coalesce(${agentInteractions.note}, ''), ${prefix.length}) = ${prefix}`,
+        sql`left(coalesce(${agentInteractions.note}, ''), ${AUTO_DECLINED_PREFIX.length}) = ${AUTO_DECLINED_PREFIX}`
+      );
+  const [existing] = await db
+    .select({ id: agentInteractions.id, note: agentInteractions.note })
+    .from(agentInteractions)
+    .where(
+      and(
+        eq(agentInteractions.agentId, agentId),
+        eq(agentInteractions.channel, "text"),
+        eq(agentInteractions.direction, "inbound"),
+        gte(agentInteractions.occurredAt, windowStart),
+        lte(agentInteractions.occurredAt, sentAt),
+        noteMatches
+      )
+    )
+    .orderBy(desc(agentInteractions.occurredAt))
+    .limit(1);
+  return existing ?? null;
+}
+
+async function appendToBurst(
+  existing: { id: string; note: string | null },
+  body: string | null,
+  fallbackNote: string
+): Promise<void> {
+  if (!body) return;
+  await db
+    .update(agentInteractions)
+    .set({ note: `${existing.note ?? fallbackNote}\n${body}`.slice(0, 4000) })
+    .where(eq(agentInteractions.id, existing.id));
+}
+
+/** The send a bubble answers: the agent's latest send before it. */
+async function latestSendBefore(agentId: string, at: Date) {
+  const [send] = await db
+    .select({ id: messageSends.id, listingId: messageSends.listingId })
+    .from(messageSends)
+    .where(and(eq(messageSends.agentId, agentId), lte(messageSends.sentAt, at)))
+    .orderBy(desc(messageSends.sentAt))
+    .limit(1);
+  return send ?? null;
+}
+
 /**
  * One interaction per burst. A phone number's Messages app delivers a
  * multi-line reply as several rows; logging one inbound interaction per bubble
@@ -293,33 +461,10 @@ async function recordInboundReply(
   message: NormalizedMessage,
   agent: HandleAgent
 ): Promise<boolean> {
-  const windowStart = new Date(message.sentAt.getTime() - 10 * 60 * 1000);
+  const existing = await findBurstInteraction(agent.id, message.handle, message.sentAt);
   const prefix = inboundNotePrefix(message.handle);
-
-  const [existing] = await db
-    .select({ id: agentInteractions.id, note: agentInteractions.note })
-    .from(agentInteractions)
-    .where(
-      and(
-        eq(agentInteractions.agentId, agent.id),
-        eq(agentInteractions.channel, "text"),
-        eq(agentInteractions.direction, "inbound"),
-        gte(agentInteractions.occurredAt, windowStart),
-        lte(agentInteractions.occurredAt, message.sentAt),
-        sql`left(coalesce(${agentInteractions.note}, ''), ${prefix.length}) = ${prefix}`
-      )
-    )
-    .orderBy(desc(agentInteractions.occurredAt))
-    .limit(1);
-
-  const body = message.body?.trim();
-
   if (existing) {
-    if (!body) return false;
-    await db
-      .update(agentInteractions)
-      .set({ note: `${existing.note ?? prefix}\n${body}`.slice(0, 4000) })
-      .where(eq(agentInteractions.id, existing.id));
+    await appendToBurst(existing, message.body?.trim() ?? null, prefix);
     return false;
   }
 
@@ -334,7 +479,7 @@ async function recordInboundReply(
         eq(imessageMessages.lineId, lineId),
         eq(imessageMessages.handle, message.handle),
         eq(imessageMessages.direction, "in"),
-        gte(imessageMessages.sentAt, windowStart),
+        gte(imessageMessages.sentAt, new Date(message.sentAt.getTime() - BURST_WINDOW_MS)),
         lte(imessageMessages.sentAt, message.sentAt)
       )
     )
@@ -347,12 +492,7 @@ async function recordInboundReply(
   // recordReply credits the send the reply answers and carries its listing
   // onto the interaction, so the property the conversation was about moves to
   // "replied" too. The latest send before the bubble is that send.
-  const [send] = await db
-    .select({ id: messageSends.id, listingId: messageSends.listingId })
-    .from(messageSends)
-    .where(and(eq(messageSends.agentId, agent.id), lte(messageSends.sentAt, message.sentAt)))
-    .orderBy(desc(messageSends.sentAt))
-    .limit(1);
+  const send = await latestSendBefore(agent.id, message.sentAt);
 
   await db.insert(agentInteractions).values({
     agentId: agent.id,
@@ -379,6 +519,74 @@ async function recordInboundReply(
     agent.relationshipStatus === "ignored"
   ) {
     await setAgentRelationshipStatus(agent.id, "warm");
+  }
+  return true;
+}
+
+/**
+ * A reply classified "decline" (lib/replyIntent.ts): mark the agent and their
+ * latest send exactly as the app's "Declined" button does — markSendReply, so
+ * worked_once/regular clients are not downgraded — but log the interaction as
+ * "Auto-declined: <first 80 chars>" rather than a warmed-up conversation.
+ */
+async function recordDeclinedReply(
+  message: NormalizedMessage,
+  agent: HandleAgent,
+  burstText: string
+): Promise<boolean> {
+  const existing = await findBurstInteraction(agent.id, message.handle, message.sentAt, true);
+  if (existing) {
+    await appendToBurst(existing, message.body?.trim() ?? null, AUTO_DECLINED_PREFIX);
+    return false;
+  }
+
+  const note = `${AUTO_DECLINED_PREFIX} ${oneLine(burstText).slice(0, 80) || "(no text)"}`;
+  const send = await latestSendBefore(agent.id, message.sentAt);
+
+  if (send) {
+    const started = new Date();
+    const result = await markSendReply(send.id, "declined");
+    if (!result.error) {
+      // markSendReply's own interaction is the one to keep; rename it to the
+      // automated note and date it when the reply arrived, so the next bubble
+      // of this burst joins it.
+      const [logged] = await db
+        .select({ id: agentInteractions.id })
+        .from(agentInteractions)
+        .where(
+          and(
+            eq(agentInteractions.agentId, agent.id),
+            eq(agentInteractions.channel, "text"),
+            eq(agentInteractions.direction, "inbound"),
+            eq(agentInteractions.note, "Replied: not interested."),
+            gte(agentInteractions.occurredAt, started)
+          )
+        )
+        .orderBy(desc(agentInteractions.occurredAt))
+        .limit(1);
+      if (logged) {
+        await db
+          .update(agentInteractions)
+          .set({ note, occurredAt: message.sentAt })
+          .where(eq(agentInteractions.id, logged.id));
+      }
+      return true;
+    }
+  }
+
+  // No send to credit (or no agent on it): still record the decline.
+  await db.insert(agentInteractions).values({
+    agentId: agent.id,
+    listingId: send?.listingId ?? null,
+    channel: "text",
+    direction: "inbound",
+    note,
+    occurredAt: message.sentAt,
+    source: "app",
+  });
+  await markLatestSendResponded(agent.id, message.sentAt);
+  if (!CLIENT_STATUSES.includes(agent.relationshipStatus)) {
+    await setAgentRelationshipStatus(agent.id, "declined");
   }
   return true;
 }
@@ -534,7 +742,19 @@ export async function ingestBridgeMessages(
     const agent = agentByHandle.get(message.handle);
     if (agent) {
       try {
-        if (await recordInboundReply(line.id, message, agent)) loggedInbound++;
+        // What the whole burst says (not just this bubble) decides the
+        // bookkeeping: a decline is auto-recorded, a yes/address is only a UI
+        // suggestion in the inbox.
+        const burst = await classifyInboundBurst(line.id, message.handle, message.sentAt);
+        // Auto-decline only answers to cold outreach: the rules were fitted on
+        // first replies, and inside a live conversation "I'm good with that
+        // price" would read as a decline. A warm agent's "no" is Lukas's call.
+        const coldReply = agent.relationshipStatus === "cold" || agent.relationshipStatus === "ignored";
+        const logged =
+          burst.classification.intent === "decline" && coldReply
+            ? await recordDeclinedReply(message, agent, burst.text)
+            : await recordInboundReply(line.id, message, agent);
+        if (logged) loggedInbound++;
       } catch (err) {
         console.error("iMessage reply log failed", line.id, message.guid, err);
       }
@@ -571,6 +791,8 @@ export interface ColdConversation {
   handle: string;
   agentId: string | null;
   agentName: string | null;
+  /** The linked agent's relationship status, for the inbox badge. */
+  relationshipStatus: AgentRelationshipStatus | null;
   lastSentAt: Date;
   /** First 80 characters of the last message. */
   lastBody: string | null;
@@ -582,11 +804,15 @@ export interface InboxConversation {
   handle: string;
   agentId: string | null;
   agentName: string | null;
+  /** The linked agent's relationship status, for the inbox badge. */
+  relationshipStatus: AgentRelationshipStatus | null;
   lastAt: Date;
   /** First 80 characters of the last message. */
   lastBody: string | null;
   lastDirection: string;
   unread: number;
+  /** lib/replyIntent.ts's read of the newest inbound burst (null before the classifier ran). */
+  lastInboundIntent: ReplyIntent | null;
 }
 
 export interface InboxConversations {
@@ -614,6 +840,13 @@ interface CountRow {
   unread: number | string;
   agent_id: string | null;
   agent_name: string | null;
+  relationship_status: AgentRelationshipStatus | null;
+}
+
+interface IntentRow {
+  line_id: string;
+  handle: string;
+  intent: string | null;
 }
 
 function toDate(value: string | Date): Date {
@@ -625,7 +858,7 @@ function conversationKey(lineId: string, handle: string): string {
 }
 
 /**
- * The inbox's two lists, in two aggregate queries rather than one row per
+ * The inbox's two lists, in three aggregate queries rather than one row per
  * message: a conversation is (line, handle), "cold" is one with no inbound
  * message at all, and everything with a reply is a conversation. Body text is
  * cut to 80 characters in SQL and only the latest row per conversation is
@@ -633,8 +866,11 @@ function conversationKey(lineId: string, handle: string): string {
  */
 export async function listConversations(options: { lineId?: string } = {}): Promise<InboxConversations> {
   const lineFilter = options.lineId ? sql`where m.line_id = ${options.lineId}` : sql``;
+  const intentFilter = options.lineId
+    ? sql`where m.line_id = ${options.lineId} and m.direction = 'in'`
+    : sql`where m.direction = 'in'`;
 
-  const [latestResult, countResult] = await Promise.all([
+  const [latestResult, countResult, intentResult] = await Promise.all([
     db.execute(sql`
       select distinct on (m.line_id, m.handle)
         m.line_id,
@@ -655,7 +891,8 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
         c.inbound_count,
         c.unread,
         c.agent_id,
-        a.name as agent_name
+        a.name as agent_name,
+        a.relationship_status
       from (
         select
           m.line_id,
@@ -669,10 +906,24 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
       ) c
       left join agents a on a.id = c.agent_id
     `),
+    // One row per conversation: the intent on its newest inbound bubble (the
+    // ingest writes it there, lib/replyIntent.ts).
+    db.execute(sql`
+      select distinct on (m.line_id, m.handle)
+        m.line_id,
+        m.handle,
+        m.intent
+      from imessage_messages m
+      ${intentFilter}
+      order by m.line_id, m.handle, m.sent_at desc, m.id desc
+    `),
   ]);
 
   const latestByKey = new Map(
     (latestResult.rows as unknown as LatestRow[]).map((row) => [conversationKey(row.line_id, row.handle), row] as const)
+  );
+  const intentByKey = new Map(
+    (intentResult.rows as unknown as IntentRow[]).map((row) => [conversationKey(row.line_id, row.handle), row.intent] as const)
   );
 
   const cold: ColdConversation[] = [];
@@ -691,6 +942,7 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
         handle: row.handle,
         agentId: row.agent_id,
         agentName: row.agent_name,
+        relationshipStatus: row.relationship_status,
         lastSentAt: lastAt,
         lastBody: latest.last_body,
       });
@@ -703,10 +955,12 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
       handle: row.handle,
       agentId: row.agent_id,
       agentName: row.agent_name,
+      relationshipStatus: row.relationship_status,
       lastAt,
       lastBody: latest.last_body,
       lastDirection: latest.direction,
       unread: Number(row.unread),
+      lastInboundIntent: (intentByKey.get(conversationKey(row.line_id, row.handle)) ?? null) as ReplyIntent | null,
     });
   }
 
@@ -754,6 +1008,11 @@ export interface InboxThread {
   handle: string;
   messages: ThreadBubble[];
   agent: ThreadAgent | null;
+  /**
+   * The reply automation's view of this conversation: the latest send's quick
+   * actions, and what the newest inbound bubble suggests doing (lib/inboxActions.ts).
+   */
+  replyTools: ThreadReplyTools;
 }
 
 /**
@@ -916,18 +1175,95 @@ export async function getThread(
     };
   }
 
-  return { lineId, linePhone: line.phone, handle: normalized, messages, agent: summary };
+  // Imported lazily: inboxActions reads agents/sends through this module, and
+  // a static import here would make the two files load each other.
+  const { threadReplyTools } = await import("@/lib/inboxActions");
+  const replyTools = await threadReplyTools(lineId, normalized);
+
+  return { lineId, linePhone: line.phone, handle: normalized, messages, agent: summary, replyTools };
+}
+
+/** A file uploaded with a text from the iPhone's LeadFinder compose sheet (base64). */
+export interface ManualTextAttachmentInput {
+  name: string;
+  contentType?: string | null;
+  data: string;
+}
+
+const MAX_MANUAL_ATTACHMENT_FILES = 5;
+// Vercel caps a request body at ~4.5 MB and base64 adds a third, so the files
+// together must stay near 3 MB; the iPhone sheet downsizes photos to fit.
+const MAX_MANUAL_ATTACHMENT_BYTES = 3 * 1024 * 1024;
+const MAX_MANUAL_ATTACHMENT_TOTAL_BYTES = 3 * 1024 * 1024;
+
+/** Standard base64 (whitespace tolerated) → bytes, or null when it isn't base64. */
+function decodeAttachmentBase64(value: string): Buffer | null {
+  const cleaned = value.replace(/\s+/g, "");
+  if (!cleaned || cleaned.length % 4 === 1) return null;
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) return null;
+  const padded = cleaned.length % 4 === 0 ? cleaned : `${cleaned}${"=".repeat(4 - (cleaned.length % 4))}`;
+  try {
+    const bytes = Buffer.from(padded, "base64");
+    return bytes.length > 0 ? bytes : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Queues a text typed in the inbox. Manual texts skip cold-outreach pacing
  * entirely: the line's bridge picks a pending manual row up on its next poll
- * (~10 s). Returns the outbox row id.
+ * (~10 s). Files the iPhone attached are stored in imessage_files and fetched
+ * by the bridge one at a time through /api/bridge/v1/attachment. Returns the
+ * outbox row id.
+ *
+ * The bridge requires at least one non-empty text part (isValidJob in
+ * bridge/imessage/bridge.mjs), so a files-only upload is rejected here.
  */
-export async function queueManualText(lineId: string, handle: string, text: string, agentId?: string): Promise<string> {
+export async function queueManualText(
+  lineId: string,
+  handle: string,
+  text: string,
+  agentId?: string,
+  attachments: ManualTextAttachmentInput[] = []
+): Promise<string> {
   const body = text.trim();
-  if (!body) throw new InboxError("text is required");
   if (body.length > 2000) throw new InboxError("text must be 2000 characters or fewer");
+  if (!body && attachments.length === 0) throw new InboxError("text is required");
+  if (!body) {
+    throw new InboxError("text is required when files are attached — the Mac bridge needs at least one text part");
+  }
+  if (attachments.length > MAX_MANUAL_ATTACHMENT_FILES) {
+    throw new InboxError(`at most ${MAX_MANUAL_ATTACHMENT_FILES} files per text`);
+  }
+
+  let totalBytes = 0;
+  const files = attachments.map((file, index) => {
+    const name = typeof file.name === "string" ? file.name.trim() : "";
+    if (!name) throw new InboxError(`attachments[${index}].name is required`);
+    if (name.length > 200) throw new InboxError(`attachments[${index}].name must be 200 characters or fewer`);
+    const contentType =
+      typeof file.contentType === "string" && file.contentType.trim()
+        ? file.contentType.trim().slice(0, 200)
+        : null;
+    const bytes = typeof file.data === "string" ? decodeAttachmentBase64(file.data) : null;
+    if (!bytes) throw new InboxError(`attachments[${index}].data must be base64`);
+    if (bytes.length > MAX_MANUAL_ATTACHMENT_BYTES) {
+      throw new InboxError(`attachments[${index}] is larger than 15 MB`);
+    }
+    totalBytes += bytes.length;
+    if (totalBytes > MAX_MANUAL_ATTACHMENT_TOTAL_BYTES) {
+      throw new InboxError("attachments are larger than 25 MB in total");
+    }
+    return {
+      // Explicit ids let the outbox's jsonb point at them without a second read.
+      id: crypto.randomUUID(),
+      name,
+      contentType,
+      size: bytes.length,
+      data: bytes,
+    };
+  });
 
   const [line] = await db.select({ id: imessageLines.id }).from(imessageLines).where(eq(imessageLines.id, lineId));
   if (!line) throw new InboxError("line not found", 404);
@@ -954,6 +1290,40 @@ export async function queueManualText(lineId: string, handle: string, text: stri
       status: "pending",
     })
     .returning({ id: imessageOutbox.id });
+
+  if (files.length > 0) {
+    try {
+      await db.insert(imessageFiles).values(
+        files.map((file) => ({
+          id: file.id,
+          outboxId: row.id,
+          name: file.name,
+          contentType: file.contentType,
+          size: file.size,
+          data: file.data,
+        }))
+      );
+      await db
+        .update(imessageOutbox)
+        .set({
+          attachments: files.map((file) => ({
+            fileId: file.id,
+            name: file.name,
+            contentType: file.contentType,
+          })),
+        })
+        .where(eq(imessageOutbox.id, row.id));
+    } catch (err) {
+      // No transaction on the HTTP driver: remove the queued row (cascading to
+      // any files already inserted) so the bridge never claims half a message.
+      try {
+        await db.delete(imessageOutbox).where(eq(imessageOutbox.id, row.id));
+      } catch (cleanupError) {
+        console.error("manual attachment cleanup failed", row.id, cleanupError);
+      }
+      throw err;
+    }
+  }
   return row.id;
 }
 

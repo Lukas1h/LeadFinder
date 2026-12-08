@@ -2046,7 +2046,7 @@ export const imessageOutbox = pgTable("imessage_outbox", {
   // Files the bridge sends after the text parts (quick actions with
   // attachments): { name, contentType } per preset attachment, fetched from
   // /api/bridge/v1/attachment.
-  attachments: jsonb("attachments").$type<{ presetId: string; name: string; contentType: string | null }[]>(),
+  attachments: jsonb("attachments").$type<{ presetId?: string; fileId?: string; name: string; contentType: string | null }[]>(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   claimedAt: timestamp("claimed_at", { withTimezone: true }),
   sentAt: timestamp("sent_at", { withTimezone: true }),
@@ -2085,3 +2085,19 @@ export const imessageMessages = pgTable("imessage_messages", {
 });
 
 export type ImessageMessage = typeof imessageMessages.$inferSelect;
+
+// A file Lukas attached to a text sent through a LeadFinder conversation (the
+// iPhone's LeadFinder compose sheet: a vCard, a photo from a shoot). Stored
+// only until its bridge has sent it; the bridge fetches it once through
+// /api/bridge/v1/attachment, so it's read exactly once from Neon. An outbox
+// row's `attachments` entry points here with `fileId` (preset files use
+// `presetId` instead).
+export const imessageFiles = pgTable("imessage_files", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  outboxId: uuid("outbox_id").references(() => imessageOutbox.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  contentType: text("content_type"),
+  size: integer("size").notNull(),
+  data: bytea("data").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
-import { imessageLines, imessageOutbox } from "@/db/schema";
+import { imessageFiles, imessageLines, imessageOutbox } from "@/db/schema";
+import { recordPortfolioLinkText, recordQuickActionText } from "@/app/messaging/replyActions";
 import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
 import { recordColdFailed, recordColdSent } from "@/lib/autoOutreach/record";
 
@@ -56,8 +57,10 @@ async function pauseAfterConsecutiveFailures(lineId: string): Promise<void> {
 /**
  * The bridge reporting how a claimed row went. The status transition is a
  * single conditional UPDATE (`sending` → `sent`/`failed`), so a retried or
- * duplicated result can't book the same send twice. Only auto_cold rows do
- * bookkeeping; a manual text just gets its status.
+ * duplicated result can't book the same send twice. Auto_cold rows do the cold
+ * bookkeeping; a manual row with an `after_send` (a quick action sent from the
+ * inbox) records that quick action on the same transition. A plain manual text
+ * just gets its status.
  */
 export async function POST(req: Request) {
   const auth = await requireBridgeLine(req);
@@ -130,6 +133,37 @@ export async function POST(req: Request) {
             .where(and(eq(imessageOutbox.id, row.id), eq(imessageOutbox.status, "sent")));
         }
         throw bookkeepingError;
+      }
+    } else if (row.kind === "manual" && ok && row.afterSend) {
+      // Only a real transition reaches here (the conditional UPDATE above),
+      // so a retried/duplicated result can't record the quick action twice.
+      // A bookkeeping failure must not turn a sent text into a failure: the
+      // message already went out and the row is already "sent".
+      try {
+        if (row.afterSend.type === "quick_action_text") {
+          const result = await recordQuickActionText(
+            row.afterSend.sendId,
+            row.afterSend.presetId,
+            row.afterSend.variantId,
+            true
+          );
+          if (result.error) console.error("bridge result: quick action text not recorded", row.id, result.error);
+        } else if (row.afterSend.type === "portfolio_link") {
+          const result = await recordPortfolioLinkText(row.afterSend.agentId, row.afterSend.url, true);
+          if (result.error) console.error("bridge result: portfolio link text not recorded", row.id, result.error);
+        }
+      } catch (bookkeepingError) {
+        console.error("bridge result: quick action bookkeeping failed", row.id, bookkeepingError);
+      }
+    }
+
+    // Files uploaded from the iPhone are single-use: the bridge has fetched
+    // them (or the row failed for good), so don't keep their bytes in Neon.
+    if (row.kind === "manual" && row.attachments?.some((file) => file.fileId)) {
+      try {
+        await db.delete(imessageFiles).where(eq(imessageFiles.outboxId, row.id));
+      } catch (cleanupError) {
+        console.error("bridge result: attachment cleanup failed", row.id, cleanupError);
       }
     }
 
