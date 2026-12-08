@@ -97,10 +97,14 @@ export function checkSmsSender({
   };
 }
 
-/** Case-insensitive chat.db service comparison ("iMessage" / "SMS"). */
+/** Case-insensitive chat.db service comparison ("iMessage" / "SMS" / "RCS"). */
 export function isServiceRow(row, service) {
-  return (
-    String(row?.service ?? "").trim().toLowerCase() ===
-    String(service ?? "").trim().toLowerCase()
-  );
+  const actual = String(row?.service ?? "").trim().toLowerCase();
+  const wanted = String(service ?? "").trim().toLowerCase();
+  // The fallback asks for "sms", but Messages can upgrade that send to RCS.
+  // A delivered RCS row (error 0) is the same message leaving on the same
+  // phone account, so it has to confirm the fallback too — otherwise every
+  // RCS-capable recipient looks like a failed send and pauses the line.
+  if (wanted === "sms") return actual === "sms" || actual === "rcs";
+  return actual === wanted;
 }

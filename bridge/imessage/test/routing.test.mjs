@@ -120,3 +120,10 @@ test("service rows compare case-insensitively", () => {
   assert.equal(isServiceRow({ service: "iMessage" }, "SMS"), false);
   assert.equal(isServiceRow({ service: null }, "SMS"), false);
 });
+
+test("an RCS upgrade confirms the SMS fallback", () => {
+  assert.equal(isServiceRow({ service: "RCS" }, "sms"), true);
+  assert.equal(isServiceRow({ service: "rcs" }, "SMS"), true);
+  // It is still not an iMessage row for the part-1 probe.
+  assert.equal(isServiceRow({ service: "RCS" }, "iMessage"), false);
+});

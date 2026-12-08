@@ -356,14 +356,16 @@ Sending:
   fails with `result { ok:false, error:"not delivered (no iMessage, SMS
   forwarding off)" }`.
 - After an SMS job, the bridge polls `chat.db` for up to 45 s for SMS rows to
-  that handle with matching text:
+  that handle with matching text. Messages can upgrade an SMS send to **RCS**
+  (Android recipients), so an RCS row counts as the SMS family here — a
+  delivered RCS row is the same message leaving on the same phone account:
   - a non-zero row `error` → `ok:false, error:"not delivered (sms code N)"`;
   - the row's `account` and `destination_caller_id` must contain the line's
     number (`expectedPhone`), otherwise `ok:false,
     error:"SMS sent from wrong number"` — deliberately **not** starting with
     `not delivered`, because this is a Mac/forwarding failure, not a
     recipient miss;
-  - no confirmed SMS row → `ok:false, error:"SMS send not confirmed in
+  - no confirmed SMS/RCS row → `ok:false, error:"SMS send not confirmed in
     chat.db"`.
 - iMessage confirmation polls `chat.db` for up to 45 s for outbound rows to
   that handle with matching text. A non-zero `error` becomes
@@ -445,7 +447,7 @@ startup error, `2` bad arguments.
 | `not delivered (no iMessage, SMS forwarding off)` | The fallback found no SMS account. Turn on Text Message Forwarding as above; `--check` should then say `SMS relay: yes`. |
 | `not delivered (sms code N)` | The SMS carrier/recipient rejected the text. Check the number; this is not a Mac problem. |
 | `SMS sent from wrong number` | chat.db shows an SMS row whose `account`/`destination_caller_id` is not the line's number. Fix the iPhone's SMS line/Apple ID, then retry. This is intentionally not a `not delivered` error. |
-| `SMS send not confirmed in chat.db` | Messages accepted the script but no matching SMS row appeared. Check Text Message Forwarding, the iPhone connection, and chat.db access. |
+| `SMS send not confirmed in chat.db` | Messages accepted the script but no matching SMS/RCS row appeared. Check Text Message Forwarding, the iPhone connection, and chat.db access. |
 | `attachment download failed` (with `partial`) | The text went, the file did not. The server's attachment URL was unreachable, not on the bridge's own server, or over 25 MB. Check the job's file in LeadFinder; do not resend the text. |
 | `attachment not confirmed` (with `partial`) | Messages accepted the file but no outbound `cache_has_attachments = 1` row appeared within 45 s. Check that Messages is signed in and the file opened once by hand; the job folder is deleted when the job ends, so rely on the log lines. |
 | `osascript timed out` | Messages is hung or not signed in. Open Messages manually, sign in, restart the agent. |

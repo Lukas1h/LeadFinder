@@ -834,7 +834,10 @@ or test-send to an agent without his explicit ask).
   text when pacing allows), `result`, `messages` (5 s; every new chat.db row,
   either direction). It tries iMessage first and falls back to SMS from the
   same number (Text Message Forwarding on the line's iPhone), checking the SMS
-  really left from that number.
+  really left from that number. Messages can upgrade the fallback to **RCS**
+  for an Android recipient; RCS counts as the SMS family, so a delivered RCS
+  row confirms the send instead of looking like a failure that pauses the line
+  (2026-12-08).
 - **Who gets a cold text** (`lib/autoOutreach/pick.ts`, `eligibility.ts`):
   the market's cold Photo → Video → Backup cards in board order, with a
   newly licensed agent every third slot. Never anyone already reached from
