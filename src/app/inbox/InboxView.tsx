@@ -10,6 +10,7 @@ import type { ThreadQuickAction } from "@/lib/inboxActions";
 import { formatPhone } from "@/lib/format";
 import { normalizePhone } from "@/lib/normalize";
 import { cn } from "@/lib/utils";
+import type { AgentRelationshipStatus } from "@/db/schema";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -81,7 +82,7 @@ export function InboxView({
           {showCold ? (
             <>
               <p className="px-4 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Cold agents · {lists.cold.count}
+                Cold &amp; declined agents · {lists.cold.count}
               </p>
               {lists.cold.recent.map((c) => (
                 <ConversationRow
@@ -91,8 +92,8 @@ export function InboxView({
                   snippet={c.lastBody}
                   at={c.lastSentAt}
                   now={now}
-                  unread={0}
-                  declined={c.relationshipStatus === "declined"}
+                  unread={c.unread}
+                  status={c.relationshipStatus === "cold" ? null : c.relationshipStatus}
                   active={selected === `${c.lineId}\u0000${c.handle}`}
                 />
               ))}
@@ -111,7 +112,7 @@ export function InboxView({
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
                   <Snowflake className="size-4" />
                 </span>
-                <span className="flex-1 font-medium text-foreground">Cold agents · {lists.cold.count}</span>
+                <span className="flex-1 font-medium text-foreground">Cold &amp; declined agents · {lists.cold.count}</span>
                 <ChevronRight className="size-4 text-muted-foreground" />
               </Link>
               {lists.conversations.length === 0 ? (
@@ -126,7 +127,7 @@ export function InboxView({
                     at={c.lastAt}
                     now={now}
                     unread={c.unread}
-                    declined={c.relationshipStatus === "declined"}
+                    status={c.relationshipStatus}
                     hint={
                       c.lastInboundIntent === "yes" ? "Said yes" : c.lastInboundIntent === "email" ? "Sent email" : null
                     }
@@ -162,7 +163,7 @@ function ConversationRow({
   now,
   unread,
   active,
-  declined = false,
+  status = null,
   hint = null,
 }: {
   href: string;
@@ -172,7 +173,8 @@ function ConversationRow({
   now: number | null;
   unread: number;
   active: boolean;
-  declined?: boolean;
+  /** The agent's relationship status, shown as the same badge everywhere (none for an unknown number). */
+  status?: AgentRelationshipStatus | null;
   /** What the newest reply asks for ("Said yes", "Sent email"). */
   hint?: string | null;
 }) {
@@ -190,7 +192,7 @@ function ConversationRow({
             <span className={cn("truncate text-sm text-foreground", unread > 0 ? "font-semibold" : "font-medium")}>
               {title}
             </span>
-            {declined && <RelationshipBadge status="declined" className="shrink-0 px-1.5 py-0 text-[10px]" />}
+            {status && <RelationshipBadge status={status} className="shrink-0 px-1.5 py-0 text-[10px]" />}
           </span>
           <span className="shrink-0 text-xs text-muted-foreground">{now != null ? timeAgo(at, now) : ""}</span>
         </div>

@@ -48,13 +48,6 @@ struct ConversationView: View {
         .titleDisplay(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { principal }
-            if let thread, !thread.quickActions.isEmpty {
-                ToolbarItem(placement: .trailingBar) {
-                    Button { quickSheet = .list } label: {
-                        Label("Quick actions", systemImage: "bolt")
-                    }
-                }
-            }
             if let agent = thread?.agent {
                 ToolbarItem(placement: .trailingBar) {
                     Button { open(agent) } label: {
@@ -322,6 +315,21 @@ struct ConversationView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(alignment: .bottom, spacing: 8) {
+                if let thread, thread.agent != nil {
+                    // Quick actions live here, like iMessage's apps button, so
+                    // they're always one tap away; the sheet explains an empty list.
+                    Button { quickSheet = .list } label: {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(thread.quickActions.isEmpty ? Theme.tertiaryText : Theme.accent)
+                            .frame(width: 34, height: 34)
+                            .background(Theme.card, in: Circle())
+                            .overlay(Circle().strokeBorder(Theme.border, lineWidth: 0.5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Quick actions")
+                    .padding(.bottom, 1)
+                }
                 TextField("Text message", text: $draft, axis: .vertical)
                     .font(.body)
                     .foregroundStyle(Theme.primaryText)

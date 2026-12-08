@@ -1,41 +1,48 @@
 import SwiftUI
 
-/// The iPhone's tab bar contents: Home, Leads, Follow up, Schedule, Messages.
+/// The iPhone's tab bar: Home, Messages, Follow up, Schedule, Menu.
 ///
 /// iOS only — the Mac app has a sidebar (`Mac/RootView.swift`) rather than tabs,
 /// and a `TabView` is not what a Mac window wants.
 ///
-/// Follow up became a tab on 2026-11-10: it's as much of the work as new
-/// leads. Five is the most a phone's tab bar holds before "More", so the agent
-/// directory moved under Follow up's header (it used to be the other way
-/// round); bookings hang off Schedule's. Home (added 2026-10-14) gathers the
-/// stat cards that used to be split across Messages and Bookings.
+/// Trimmed 2026-12-08 (Lukas: the app had got chaotic). Home is a calm
+/// three-card dashboard; the old stat-heavy one lives on as "Classic dashboard"
+/// under Menu, along with Leads and every page that used to hang off a tab's
+/// toolbar. `-tab N` follows this order (0 = Home … 4 = Menu).
 enum AppTab: Int, Hashable, CaseIterable {
     case home
-    case leads
+    case messages
     case followUp
     case schedule
-    case messages
+    case menu
 
     var title: String {
         switch self {
         case .home: "Home"
-        case .leads: "Leads"
+        case .messages: "Messages"
         case .followUp: "Follow up"
         case .schedule: "Schedule"
-        case .messages: "Messages"
+        case .menu: "Menu"
         }
     }
 
     var icon: String {
         switch self {
         case .home: "square.grid.2x2"
-        case .leads: "sparkles"
+        case .messages: "paperplane"
         case .followUp: "arrow.triangle.2.circlepath"
         case .schedule: "calendar"
-        case .messages: "paperplane"
+        case .menu: "line.3.horizontal"
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Switches the iPhone's tab bar. A no-op outside RootTabView.
+    @Entry var selectTab: @MainActor (AppTab) -> Void = { _ in }
+    /// Pushes a route onto the enclosing screen's NavigationStack path. A
+    /// no-op where the stack has no path to append to.
+    @Entry var openRoute: @MainActor (AnyHashable) -> Void = { _ in }
 }
 
 #if os(iOS)
@@ -46,13 +53,14 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            HomeView(selection: $selection)
+            DashboardTab()
                 .tabItem { Label(AppTab.home.title, systemImage: AppTab.home.icon) }
                 .tag(AppTab.home)
 
-            LeadsView()
-                .tabItem { Label(AppTab.leads.title, systemImage: AppTab.leads.icon) }
-                .tag(AppTab.leads)
+            InboxView()
+                .tabItem { Label(AppTab.messages.title, systemImage: AppTab.messages.icon) }
+                .badge(appState.inbox.totalUnread)
+                .tag(AppTab.messages)
 
             FollowUpTab()
                 .tabItem { Label(AppTab.followUp.title, systemImage: AppTab.followUp.icon) }
@@ -62,12 +70,12 @@ struct RootTabView: View {
                 .tabItem { Label(AppTab.schedule.title, systemImage: AppTab.schedule.icon) }
                 .tag(AppTab.schedule)
 
-            InboxView()
-                .tabItem { Label(AppTab.messages.title, systemImage: AppTab.messages.icon) }
-                .badge(appState.inbox.totalUnread)
-                .tag(AppTab.messages)
+            MenuView()
+                .tabItem { Label(AppTab.menu.title, systemImage: AppTab.menu.icon) }
+                .tag(AppTab.menu)
         }
         .tint(Theme.accent)
+        .environment(\.selectTab) { selection = $0 }
         // Whenever the schedule or the bookings reload, re-plan the alerts.
         .onChange(of: appState.schedule.fetchedAt) { Task { await appState.syncNotifications() } }
         .onChange(of: appState.bookings.fetchedAt) { Task { await appState.syncNotifications() } }
@@ -82,6 +90,72 @@ struct RootTabView: View {
             }
             #endif
         }
+    }
+}
+
+/// The Home tab: the new dashboard in its own stack.
+struct DashboardTab: View {
+    @State private var path = NavigationPath()
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            DashboardView()
+                .appDestinations()
+        }
+        .environment(\.openRoute) { path.append($0) }
+    }
+}
+
+// MARK: - Routes shared by Home and Menu
+
+/// Leads, pushed (it left the tab bar on 2026-12-08). With a market, that
+/// market is picked first.
+struct LeadsRoute: Hashable {
+    var market: String?
+    init(market: String? = nil) { self.market = market }
+}
+
+/// The old Home, kept under Menu.
+struct ClassicDashboardRoute: Hashable {
+    init() {}
+}
+
+struct PhotoEditorRoute: Hashable {
+    init() {}
+}
+
+struct SentMessagesRoute: Hashable {
+    init() {}
+}
+
+/// Pushes Leads after picking the route's market.
+private struct LeadsDestination: View {
+    @Environment(AppState.self) private var appState
+    let route: LeadsRoute
+
+    var body: some View {
+        LeadsView(embedded: true)
+            .onAppear {
+                if let market = route.market { appState.leadsMarket = market }
+            }
+    }
+}
+
+extension View {
+    /// Every page Home, the classic dashboard and Menu can push. Register once
+    /// per stack, at its root.
+    func appDestinations() -> some View {
+        self
+            .navigationDestination(for: LeadsRoute.self) { LeadsDestination(route: $0) }
+            .navigationDestination(for: ClassicDashboardRoute.self) { _ in HomeView() }
+            .navigationDestination(for: AgentsRoute.self) { _ in AgentsView(embedded: true) }
+            .navigationDestination(for: PortfolioLinksRoute.self) { _ in PortfolioLinksView() }
+            .navigationDestination(for: BookingsRoute.self) { _ in BookingsView() }
+            .navigationDestination(for: FinancesRoute.self) { FinancesView(tab: $0.tab) }
+            .navigationDestination(for: FollowUpRoute.self) { _ in FollowUpView() }
+            .navigationDestination(for: FlambientRoute.self) { _ in FlambientView() }
+            .navigationDestination(for: PhotoEditorRoute.self) { _ in PhotoEditorView() }
+            .navigationDestination(for: SentMessagesRoute.self) { _ in MessagesView(embedded: true) }
     }
 }
 

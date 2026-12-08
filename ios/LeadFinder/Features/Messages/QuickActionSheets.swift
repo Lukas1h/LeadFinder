@@ -28,7 +28,19 @@ struct QuickActionsSheet: View {
             Group {
                 switch route {
                 case .list:
-                    list
+                    if thread.quickActions.isEmpty {
+                        EmptyStateView(
+                            icon: "bolt.slash",
+                            title: "No quick actions yet",
+                            message: "Quick actions appear once something templated has been sent to this agent."
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Theme.background)
+                        .navigationTitle("Quick actions")
+                        .titleDisplay(.inline)
+                    } else {
+                        list
+                    }
                 case let .confirm(presetId, email):
                     if let action = thread.quickActions.first(where: { $0.presetId == presetId }) {
                         QuickActionConfirmView(thread: thread, action: action, suggestedEmail: email, onSent: onSent)

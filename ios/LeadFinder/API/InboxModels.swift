@@ -243,6 +243,8 @@ struct InboxConversations: Codable, Sendable {
 
     /// One conversation that never had an inbound message: the automated
     /// texts and one-off sends that went unanswered.
+    /// A row of "Cold & declined agents": a thread with no reply, or any thread
+    /// whose agent is declined. `lastSentAt` is the newest message either way.
     struct ColdConversation: Codable, Sendable, Identifiable {
         /// Present so a cold row can open its thread even when /inbox isn't line-filtered.
         var lineId: String
@@ -255,11 +257,16 @@ struct InboxConversations: Codable, Sendable {
         /// Same union as `Conversation.relationshipStatus`; optional for older
         /// servers.
         var relationshipStatus: String?
+        /// True when the agent answered at some point (a declined agent's row).
+        /// Optional for older servers, which only listed unanswered threads.
+        var replied: Bool?
+        /// Inbound messages nobody has opened; optional for older servers.
+        var unread: Int?
 
         var id: String { "\(lineId)/\(handle)" }
 
         var displayName: String { agentName?.nilIfBlank ?? formattedHandle(handle) }
-        var preview: String { lastBody?.nilIfBlank ?? "No reply" }
+        var preview: String { lastBody?.nilIfBlank ?? (replied == true ? "" : "No reply") }
         var lastDate: Date? { DateFormatting.parse(lastSentAt) }
     }
 

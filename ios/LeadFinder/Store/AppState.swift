@@ -97,6 +97,8 @@ final class AppState {
     /// The iMessage inbox (Messages tab) and the Leads tab's automation panel.
     let inbox = InboxStore()
     let autoOutreach = AutoOutreachStore()
+    /// The new Home's Markets card (GET dashboard).
+    let dashboard = DashboardStore()
 
     /// The Leads tab, one board per market, each cached on its own so switching
     /// markets is instant. Markets live in the server's database now, so the

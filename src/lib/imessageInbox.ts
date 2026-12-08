@@ -602,6 +602,34 @@ async function recordDeclinedReply(
 }
 
 /**
+ * An agent who texts their email address back gets it saved when they have
+ * none on file (2026-12-08). Never overwrites an address, and skips one that's
+ * already another agent's (agents.email is unique). Returns whether it saved.
+ */
+export async function saveReplyEmail(agentId: string, email: string): Promise<boolean> {
+  const address = email.trim().toLowerCase();
+  if (!address.includes("@")) return false;
+  try {
+    const saved = await db
+      .update(agents)
+      .set({ email: address })
+      .where(
+        and(
+          eq(agents.id, agentId),
+          sql`(${agents.email} is null or ${agents.email} = '')`,
+          sql`not exists (select 1 from agents other where lower(other.email) = ${address})`
+        )
+      )
+      .returning({ id: agents.id });
+    return saved.length > 0;
+  } catch (err) {
+    // A race with another write of the same address: leave it to Lukas.
+    console.error("Saving reply email failed", agentId, err);
+    return false;
+  }
+}
+
+/**
  * Stores a batch of bridge-reported messages for one line.
  *
  * Upserts on Apple's guid (re-sends only refresh deliveredAt/error), links
@@ -772,6 +800,7 @@ export async function ingestBridgeMessages(
         // bookkeeping: a decline is auto-recorded, a yes/address is only a UI
         // suggestion in the inbox.
         const burst = await classifyInboundBurst(line.id, message.handle, message.sentAt);
+        if (burst.classification.email) await saveReplyEmail(agent.id, burst.classification.email);
         // Auto-decline only answers to cold outreach: the rules were fitted on
         // first replies, and inside a live conversation "I'm good with that
         // price" would read as a decline. A warm agent's "no" is Lukas's call.
@@ -819,9 +848,14 @@ export interface ColdConversation {
   agentName: string | null;
   /** The linked agent's relationship status, for the inbox badge. */
   relationshipStatus: AgentRelationshipStatus | null;
+  /** The newest message either way (named for when this list was only texts nobody answered). */
   lastSentAt: Date;
   /** First 80 characters of the last message. */
   lastBody: string | null;
+  /** They answered at some point: a declined agent's conversation, filed here with the cold ones. */
+  replied: boolean;
+  /** Unread inbound bubbles (only ever non-zero on a declined conversation). */
+  unread: number;
 }
 
 export interface InboxConversation {
@@ -842,8 +876,13 @@ export interface InboxConversation {
 }
 
 export interface InboxConversations {
+  /**
+   * "Cold & declined agents": every texted-but-never-replied conversation, plus
+   * conversations whose agent is declined (since 2026-12-08, so a "no thanks"
+   * drops out of the main list once it's recorded).
+   */
   cold: {
-    /** Every texted-but-never-replied conversation, not just the recent 50. */
+    /** Every such conversation, not just the recent 50. */
     count: number;
     recent: ColdConversation[];
   };
@@ -886,7 +925,8 @@ function conversationKey(lineId: string, handle: string): string {
 /**
  * The inbox's two lists, in three aggregate queries rather than one row per
  * message: a conversation is (line, handle), "cold" is one with no inbound
- * message at all, and everything with a reply is a conversation. Body text is
+ * message at all or whose agent is declined, and everything else with a reply
+ * is a conversation. Body text is
  * cut to 80 characters in SQL and only the latest row per conversation is
  * fetched, so this never pulls a whole message history into memory.
  */
@@ -961,7 +1001,7 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
     const lastAt = toDate(latest.sent_at);
     const inboundCount = Number(row.inbound_count);
 
-    if (inboundCount === 0) {
+    if (inboundCount === 0 || row.relationship_status === "declined") {
       cold.push({
         lineId: row.line_id,
         linePhone: latest.phone,
@@ -971,6 +1011,8 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
         relationshipStatus: row.relationship_status,
         lastSentAt: lastAt,
         lastBody: latest.last_body,
+        replied: inboundCount > 0,
+        unread: Number(row.unread),
       });
       continue;
     }

@@ -6,9 +6,10 @@ import { badRequest, isUuid } from "../helpers";
 /**
  * GET /api/app/v1/inbox[?line=] — the iPhone inbox.
  *
- * `cold` is every conversation that has never had an inbound message (the
- * automated texts that got no reply, newest 50); `conversations` is everything
- * with at least one reply, newest first. Each row is one (line, handle),
+ * `cold` ("Cold & declined agents") is every conversation that has never had
+ * an inbound message (the automated texts that got no reply) plus every one
+ * whose agent is declined, newest 50; `conversations` is everything else with
+ * at least one reply, newest first. Each row is one (line, handle),
  * aggregated in SQL, with a 80-character preview rather than full bodies.
  *
  * `?phone=` answers a different question for the iPhone's compose sheet: which

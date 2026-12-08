@@ -19,9 +19,12 @@ struct LeadsView: View {
     /// The markets this phone texts (TextingLine.swift), read raw so changing
     /// them in Settings re-renders the tabs here. Empty = every market.
     @AppStorage(TextingLine.marketsKey) private var textingMarkets = ""
+    /// Pushed inside another stack (the iPhone's Menu or Home) rather than
+    /// standing as its own tab: no NavigationStack of its own.
+    var embedded = false
 
     var body: some View {
-        NavigationStack {
+        Group {
             Group {
                 if let auto = appState.autoOutreach.status(for: appState.leadsMarket), auto.isAutomated {
                     AutoOutreachPanel(
@@ -123,6 +126,7 @@ struct LeadsView: View {
                 )
             }
         }
+        .navigationStackIfNeeded(embedded)
     }
 
     private func leadsList(_ leads: LeadsResponse) -> some View {

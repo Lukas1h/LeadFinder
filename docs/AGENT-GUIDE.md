@@ -859,8 +859,11 @@ or test-send to an agent without his explicit ask).
   interaction per 10-minute burst, marks the latest send responded, moves its
   listing to replied, warms a cold agent, and pushes "{name} replied"
   (`notifyImessageReply`). Messages older than 2 hours (a backfill) are
-  stored but never logged or pushed. `/inbox` on the web: "Cold agents"
-  (threads with no reply) on top, then conversations; typing sends through
+  stored but never logged or pushed. `/inbox` on the web: "Cold & declined
+  agents" (threads with no reply, plus every thread whose agent is
+  `declined`, since 2026-12-08) behind a row on top, then conversations; every
+  row carries the agent's relationship badge (no "Cold" chip inside the cold
+  list); typing sends through
   the outbox (`queueManualText`). A thread's header says which line it's on
   ("from your (916) 820-4640"); each automated text has "Sent automatically ·
   {template} · {variant}" above it (`ThreadBubble.sentBy`, from the outbox
@@ -870,6 +873,8 @@ or test-send to an agent without his explicit ask).
   inbound burst is read as email | yes | decline | complex (rules fitted on
   491 of Lukas's first replies; `exports/send-timing/reply-history.mts`),
   stored on its newest bubble (`imessage_messages.intent`, `intent_email`).
+  An address in a reply is saved as the agent's email when they have none on
+  file and no other agent has it (`saveReplyEmail`, since 2026-12-08).
   A **decline from a cold/ignored agent** is recorded automatically like the
   app's Declined button (`markSendReply`, interaction "Auto-declined: …");
   a warm agent's "no" is left to Lukas. yes / email only become a suggestion
@@ -904,6 +909,15 @@ or test-send to an agent without his explicit ask).
   that conversation instead of the phone. `POST /inbox/send` takes up to 3 MB
   of base64 files (`imessage_files`, deleted once the bridge reports back;
   the bridge fetches each once via `/api/bridge/v1/attachment`).
+- **iPhone tabs (since 2026-12-08)**: Home, Messages, Follow up, Schedule,
+  Menu. Home is a three-card dashboard: Markets (`GET /api/app/v1/dashboard`,
+  `lib/marketPerformance.ts`: per market cold texts sent, reply rate over the
+  last 100 initial-outreach texts at least 12 h old, the same rate as it stood
+  a week ago for the up/down note, and an automated line's today/cap/next-send
+  status), Portfolio links activity, and To do. The old Home (goal, money,
+  funnel, bookings) is "Classic dashboard" in the Menu tab, which also holds
+  Leads and every screen that left the tab bar. A text's market is its
+  listing's, else the agent's (same as the funnel).
 - **iPhone app**: an automated market's Leads tab shows `AutoOutreachPanel`
   (same as the web); the Messages tab is the inbox (`InboxView` → Cold
   agents, conversations; `ConversationView` thread, tap the name for the

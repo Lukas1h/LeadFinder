@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The Messages tab: the iMessage inbox across the texting lines. Replies come
-/// first, newest on top; the texts nobody answered sit behind "Cold agents".
+/// first, newest on top; the texts nobody answered, and declined agents, sit behind "Cold & declined agents".
 /// The old send history, stats and templates (MessagesView) are a push away
 /// behind the toolbar button.
 struct InboxView: View {
@@ -61,10 +61,10 @@ struct InboxView: View {
                             .frame(width: 40, height: 40)
                             .background(Theme.cardRaised, in: Circle())
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Cold agents")
+                            Text("Cold & declined agents")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Theme.primaryText)
-                            Text("Texted, no reply yet")
+                            Text("No reply yet, or declined")
                                 .font(.caption)
                                 .foregroundStyle(Theme.tertiaryText)
                         }
@@ -105,7 +105,7 @@ struct InboxView: View {
                                     preview: conversation.sentLast ? "You: \(conversation.preview)" : conversation.preview,
                                     date: conversation.lastAt,
                                     unread: conversation.unread,
-                                    declined: conversation.isDeclined,
+                                    status: conversation.agentId == nil ? nil : conversation.relationshipStatus,
                                     hint: hint(conversation)
                                 )
                             }
@@ -137,7 +137,7 @@ enum InboxRoute: Hashable {
     case thread(line: String, handle: String, title: String)
 }
 
-/// The conversations nobody answered: newest 50, read-only previews.
+/// The conversations nobody answered plus declined agents' threads: newest 50.
 struct ColdConversationsView: View {
     @Environment(AppState.self) private var appState
 
@@ -158,7 +158,9 @@ struct ColdConversationsView: View {
                                     title: conversation.displayName,
                                     preview: conversation.preview,
                                     date: conversation.lastSentAt,
-                                    unread: 0
+                                    unread: conversation.replied == true ? (conversation.unread ?? 0) : 0,
+                                    status: conversation.agentId == nil || conversation.relationshipStatus == "cold"
+                                        ? nil : conversation.relationshipStatus
                                 )
                             }
                             .buttonStyle(.plain)
@@ -179,7 +181,7 @@ struct ColdConversationsView: View {
             .padding(.vertical, 12)
         }
         .background(Theme.background)
-        .navigationTitle(cold.map { "Cold agents · \($0.count)" } ?? "Cold agents")
+        .navigationTitle(cold.map { "Cold & declined · \($0.count)" } ?? "Cold & declined agents")
         .titleDisplay(.inline)
         .refreshable { await appState.inbox.refresh() }
     }
@@ -191,7 +193,8 @@ struct ConversationRow: View {
     let preview: String
     let date: String
     let unread: Int
-    var declined = false
+    /// The agent's relationshipStatus; nil shows no chip.
+    var status: String?
     var hint: String?
 
     private var isUnread: Bool { unread > 0 }
@@ -205,8 +208,8 @@ struct ConversationRow: View {
                         .font(.subheadline.weight(isUnread ? .bold : .medium))
                         .foregroundStyle(Theme.primaryText)
                         .lineLimit(1)
-                    if declined {
-                        BadgeChip(text: "Declined", tint: Theme.danger)
+                    if let status = status?.nilIfBlank {
+                        BadgeChip(text: status.relationshipLabel, tint: status.relationshipTint)
                     }
                     Spacer(minLength: 0)
                     Text(DateFormatting.relative(date))
