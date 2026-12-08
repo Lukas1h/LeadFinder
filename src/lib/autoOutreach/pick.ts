@@ -11,9 +11,20 @@
  * automated sends too.
  */
 
-import { and, eq, exists, inArray, isNotNull, notExists, or, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, ne, notExists, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { agents, bookings, imessageLines, imessageOutbox, listings, messageSends, type ImessageLine } from "@/db/schema";
+import {
+  agentInteractions,
+  agents,
+  bookings,
+  imessageLines,
+  imessageMessages,
+  imessageOutbox,
+  listings,
+  messageSends,
+  queuedMessages,
+  type ImessageLine,
+} from "@/db/schema";
 import { getMessageOptions } from "@/app/messageActions";
 import { getLeadsBoard } from "@/app/leads-data";
 import { getAgentLeadOptions, getNewAgentLeads } from "@/lib/newAgents";
@@ -89,10 +100,105 @@ async function renderNewAgentText(agentId: string): Promise<RenderedColdText | n
 }
 
 /**
+ * Drops the candidates a cold text can't go to because they were already
+ * reached: any outbox row (auto or manual, any status — a failed one is never
+ * retried), any SMS send, any outbound interaction that isn't an email, an
+ * iMessage thread with the number, still-queued message, or an agent who isn't
+ * cold any more.
+ *
+ * Emails don't count. Nearly every agent got the September cold-email run, and
+ * a first text after it is the next touch, not a repeat — the same rule that
+ * keeps an emailed-but-never-texted agent out of the Leads page's "Texted
+ * before" section (`leadSection()`). Treating the email as contact here is what
+ * emptied Portland: every one of its board leads had an email send.
+ */
+async function removeReached(candidates: ColdQueueEntry[]): Promise<ColdQueueEntry[]> {
+  if (candidates.length === 0) return [];
+  const agentIds = [...new Set(candidates.map((entry) => entry.agentId))];
+  const phones = [
+    ...new Set(candidates.map((entry) => toE164(entry.phone)).filter((phone): phone is string => !!phone)),
+  ];
+
+  const [taken, contacted, threads, queued] = await Promise.all([
+    db
+      .select({ agentId: imessageOutbox.agentId, phone: imessageOutbox.recipientPhone })
+      .from(imessageOutbox)
+      .where(
+        or(
+          inArray(imessageOutbox.agentId, agentIds),
+          phones.length ? inArray(imessageOutbox.recipientPhone, phones) : sql`false`
+        )
+      ),
+    db
+      .select({ id: agents.id })
+      .from(agents)
+      .where(
+        and(
+          inArray(agents.id, agentIds),
+          or(
+            sql`${agents.relationshipStatus} <> 'cold'`,
+            exists(
+              db
+                .select({ one: sql`1` })
+                .from(messageSends)
+                .where(and(eq(messageSends.agentId, agents.id), ne(messageSends.channel, "email")))
+            ),
+            exists(
+              db
+                .select({ one: sql`1` })
+                .from(agentInteractions)
+                .where(
+                  and(
+                    eq(agentInteractions.agentId, agents.id),
+                    eq(agentInteractions.direction, "outbound"),
+                    ne(agentInteractions.channel, "email")
+                  )
+                )
+            )
+          )
+        )
+      ),
+    phones.length
+      ? db
+          .select({ handle: imessageMessages.handle })
+          .from(imessageMessages)
+          .where(inArray(imessageMessages.handle, phones))
+      : Promise.resolve([] as { handle: string }[]),
+    db
+      .select({ agentId: queuedMessages.agentId })
+      .from(queuedMessages)
+      .where(and(inArray(queuedMessages.agentId, agentIds), eq(queuedMessages.status, "queued"))),
+  ]);
+
+  const takenAgents = new Set(taken.map((row) => row.agentId));
+  const takenPhones = new Set(taken.map((row) => row.phone));
+  const contactedIds = new Set(contacted.map((row) => row.id));
+  const threadPhones = new Set(threads.map((row) => row.handle));
+  const queuedIds = new Set(queued.map((row) => row.agentId));
+
+  return candidates.filter((entry) => {
+    const phone = toE164(entry.phone);
+    return (
+      !takenAgents.has(entry.agentId) &&
+      !(phone && takenPhones.has(phone)) &&
+      !contactedIds.has(entry.agentId) &&
+      !(phone && threadPhones.has(phone)) &&
+      !queuedIds.has(entry.agentId)
+    );
+  });
+}
+
+/**
  * The ordered candidate list for a market: cold Photo, Video and Backup cards
  * (never Agents you know, Texted before or Unlikely), merged with newly
  * licensed agents so every third slot is a new agent while both lists have
  * items. One entry per agent and per normalized phone.
+ *
+ * Already-reached agents are removed *before* the `limit` cut. The board still
+ * lists people who were only emailed, and it can briefly list someone texted
+ * since the last rebuild; cutting first let those names fill the saved queue,
+ * which `getColdQueue` then filtered away — leaving the line with nothing to
+ * send while real untexted leads sat just past slot 60.
  */
 export async function listColdQueue(marketKey: string, limit = 60): Promise<ColdQueueEntry[]> {
   const [board, newAgents] = await Promise.all([
@@ -146,7 +252,7 @@ export async function listColdQueue(marketKey: string, limit = 60): Promise<Cold
   let newAgentIndex = 0;
   let slot = 0;
 
-  while (queue.length < limit && (listingIndex < listings.length || newAgentIndex < freshAgents.length)) {
+  while (listingIndex < listings.length || newAgentIndex < freshAgents.length) {
     // Slots 3, 6, 9… (zero-based 2, 5, 8…) are new agents while both lists have
     // something left; then the remaining list fills in.
     const takeNewAgent =
@@ -163,7 +269,7 @@ export async function listColdQueue(marketKey: string, limit = 60): Promise<Cold
     slot++;
   }
 
-  return queue;
+  return (await removeReached(queue)).slice(0, limit);
 }
 
 /** Rebuild a line's saved queue once it's this old (the board read is ~3 MB). */
@@ -171,10 +277,10 @@ const SNAPSHOT_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
  * The line's cold queue, from its saved snapshot when that's under an hour
- * old, else rebuilt from the leads board and saved. Entries that already have
- * an outbox row (texted, failed or in flight) are dropped with one query, so
- * a stale snapshot never offers the same person twice and dead entries don't
- * block the head of the queue.
+ * old, else rebuilt from the leads board and saved. Already-reached entries
+ * (texted or called, never emailed) are dropped, so a stale snapshot never
+ * offers the same person twice and dead entries don't block the head of the
+ * queue.
  */
 export async function getColdQueue(
   line: ImessageLine,
@@ -194,48 +300,7 @@ export async function getColdQueue(
   }
   if (!queue || queue.length === 0) return [];
 
-  const phones = queue.map((entry) => toE164(entry.phone)).filter((p): p is string => !!p);
-  const taken = await db
-    .select({ agentId: imessageOutbox.agentId, phone: imessageOutbox.recipientPhone })
-    .from(imessageOutbox)
-    .where(
-      or(
-        inArray(
-          imessageOutbox.agentId,
-          queue.map((entry) => entry.agentId)
-        ),
-        phones.length ? inArray(imessageOutbox.recipientPhone, phones) : sql`false`
-      )
-    );
-  const takenAgents = new Set(taken.map((row) => row.agentId));
-  const takenPhones = new Set(taken.map((row) => row.phone));
-
-  // The board can still file an agent who was already texted (e.g. a
-  // September send) as a Photo lead; the per-send eligibility check would
-  // skip them, but the queue Lukas sees shouldn't list them either. One
-  // cheap batch read of the agents' own contact markers.
-  const agentIds = queue.map((entry) => entry.agentId);
-  const contacted = await db
-    .select({ id: agents.id })
-    .from(agents)
-    .where(
-      and(
-        inArray(agents.id, agentIds),
-        or(
-          sql`${agents.relationshipStatus} <> 'cold'`,
-          isNotNull(agents.lastContactedAt),
-          exists(db.select({ one: sql`1` }).from(messageSends).where(eq(messageSends.agentId, agents.id)))
-        )
-      )
-    );
-  const contactedIds = new Set(contacted.map((row) => row.id));
-
-  return queue.filter(
-    (entry) =>
-      !takenAgents.has(entry.agentId) &&
-      !takenPhones.has(toE164(entry.phone) ?? "") &&
-      !contactedIds.has(entry.agentId)
-  );
+  return removeReached(queue);
 }
 
 /** The listing is still an open lead: status "new" and not booked. */

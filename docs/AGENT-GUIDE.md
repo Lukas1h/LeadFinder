@@ -838,13 +838,21 @@ or test-send to an agent without his explicit ask).
 - **Who gets a cold text** (`lib/autoOutreach/pick.ts`, `eligibility.ts`):
   the market's cold Photo → Video → Backup cards in board order, with a
   newly licensed agent every third slot. Never anyone already reached from
-  any number: not cold, `last_contacted_at`, any outbound interaction, any
-  `message_sends` (by agent or by listing phone), any `imessage_outbox` row
-  for the agent or number (any status — a failed one is never retried), any
-  `imessage_messages` thread, a queued message, a non-cell line, Lukas's own
-  numbers, or a teammate on the same number who fails any of these. Rechecked
-  right before each send. The queue is saved on the line
-  (`queue_snapshot`, rebuilt hourly — a board read is ~3 MB of Neon transfer).
+  any number with a text, call or in-person touch: not cold, an outbound
+  interaction on any channel except email, an SMS `message_sends` row (by
+  agent or by listing phone), any `imessage_outbox` row for the agent or
+  number (any status — a failed one is never retried), any `imessage_messages`
+  thread, a queued message, a non-cell line, Lukas's own numbers, or a teammate
+  on the same number who fails any of these. **Email doesn't count**: nearly every agent
+  got the cold-email run, and a first text after it is the next touch, not a
+  repeat — the same rule as "Texted before" (`leadSection()`). Treating an
+  email send (`message_sends.channel = 'email'`) or an email-stamped
+  `last_contacted_at` as contact is what emptied Portland's queue on
+  2026-12-08, when all 60 board leads had only the September email. Rechecked
+  right before each send. Already-reached agents are removed **before** the
+  list is cut to 60, so a snapshot can't fill up with people who can never be
+  texted. The queue is saved on the line (`queue_snapshot`, rebuilt hourly —
+  a board read is ~3 MB of Neon transfer).
   Text = the Send dialog's recommended template and rotated variant plus its
   second text (`getMessageOptions` / `getAgentLeadOptions`).
 - **Recording** (`lib/autoOutreach/record.ts`): a confirmed send is booked

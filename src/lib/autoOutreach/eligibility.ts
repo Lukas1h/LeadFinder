@@ -5,6 +5,13 @@
  * had from the 541, the 971 and the 916), so every possible trace of prior
  * contact is checked before a cold text is claimed.
  *
+ * Email is the exception: nearly every agent got the cold-email run, and it
+ * doesn't count against a text (the Leads page keeps emailed agents in its
+ * cold sections, and `leadSection()` only sends texted/called agents to
+ * "Texted before"). An outbound email — or a `last_contacted_at` stamped by
+ * one — is therefore not a rejection here; any outbound text, call, in-person
+ * or other interaction is.
+ *
  * A rejection is not an error — it's the common case for most of the queue —
  * so the result is a discarded lead, not a thrown one.
  */
@@ -31,7 +38,6 @@ interface AgentFacts {
   id: string;
   phone: string | null;
   relationshipStatus: string;
-  lastContactedAt: Date | null;
   phoneLineType: string | null;
 }
 
@@ -58,9 +64,6 @@ async function agentProblems(facts: AgentFacts, forms: string[]): Promise<string
   if (facts.relationshipStatus !== "cold") {
     return `agent is ${facts.relationshipStatus}`;
   }
-  if (facts.lastContactedAt) {
-    return "agent has been contacted before";
-  }
   if (isNotCellLine(facts.phoneLineType)) {
     return "phone is not a cell line";
   }
@@ -71,16 +74,22 @@ async function agentProblems(facts: AgentFacts, forms: string[]): Promise<string
   const [outbound] = await db
     .select({ id: agentInteractions.id })
     .from(agentInteractions)
-    .where(and(eq(agentInteractions.agentId, facts.id), eq(agentInteractions.direction, "outbound")))
+    .where(
+      and(
+        eq(agentInteractions.agentId, facts.id),
+        eq(agentInteractions.direction, "outbound"),
+        ne(agentInteractions.channel, "email")
+      )
+    )
     .limit(1);
-  if (outbound) return "agent has an outbound interaction";
+  if (outbound) return "agent has an outbound interaction that isn't an email";
 
   const [send] = await db
     .select({ id: messageSends.id })
     .from(messageSends)
-    .where(eq(messageSends.agentId, facts.id))
+    .where(and(eq(messageSends.agentId, facts.id), ne(messageSends.channel, "email")))
     .limit(1);
-  if (send) return "agent already has a recorded message send";
+  if (send) return "agent already has a recorded text send";
 
   // Older sends (before message_sends.agent_id existed) only reach the agent
   // through their listing's phone.
@@ -88,9 +97,9 @@ async function agentProblems(facts: AgentFacts, forms: string[]): Promise<string
     .select({ id: messageSends.id })
     .from(messageSends)
     .innerJoin(listings, eq(listings.id, messageSends.listingId))
-    .where(inArray(listings.agentPhone, forms))
+    .where(and(inArray(listings.agentPhone, forms), ne(messageSends.channel, "email")))
     .limit(1);
-  if (listingSend) return "a past send went to this phone via a listing";
+  if (listingSend) return "a past text went to this phone via a listing";
 
   const [outbox] = await db
     .select({ id: imessageOutbox.id })
@@ -119,12 +128,13 @@ async function agentProblems(facts: AgentFacts, forms: string[]): Promise<string
 /**
  * True when this agent may get an automated cold text on `phoneE164`.
  *
- * Rejects: no agent / no phone, not cold, contacted before, any outbound
- * interaction (any channel), any message_sends row, any imessage_outbox row
- * by agent or phone (any kind or status), any imessage_messages row by handle,
- * any still-queued queued_messages row, a non-cell line type, one of Lukas's
- * own numbers, and any OTHER agent row on the same normalized phone that fails
- * the same checks (team lines).
+ * Rejects: no agent / no phone, not cold, any outbound text/call/in-person/
+ * other interaction, any SMS send, any imessage_outbox row by agent or phone
+ * (any kind or status), any imessage_messages row by handle, any still-queued
+ * queued_messages row, a non-cell line type, one of Lukas's own numbers, and
+ * any OTHER agent row on the same normalized phone that fails the same checks
+ * (team lines). A cold email, or `last_contacted_at` set by one, does not
+ * disqualify: email doesn't count against a text.
  */
 export async function coldEligibility(agentId: string, phoneE164: string): Promise<ColdEligibility> {
   const [agent] = await db
@@ -132,7 +142,6 @@ export async function coldEligibility(agentId: string, phoneE164: string): Promi
       id: agents.id,
       phone: agents.phone,
       relationshipStatus: agents.relationshipStatus,
-      lastContactedAt: agents.lastContactedAt,
       phoneLineType: agents.phoneLineType,
     })
     .from(agents)
@@ -153,7 +162,6 @@ export async function coldEligibility(agentId: string, phoneE164: string): Promi
       id: agents.id,
       phone: agents.phone,
       relationshipStatus: agents.relationshipStatus,
-      lastContactedAt: agents.lastContactedAt,
       phoneLineType: agents.phoneLineType,
     })
     .from(agents)
