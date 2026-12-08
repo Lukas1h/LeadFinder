@@ -23,7 +23,13 @@ struct LeadsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let leads = appState.leads.value {
+                if let auto = appState.autoOutreach.status(for: appState.leadsMarket), auto.isAutomated {
+                    AutoOutreachPanel(
+                        market: appState.leadsMarket,
+                        marketLabel: marketList.first { $0.key == appState.leadsMarket }?.label ?? appState.leadsMarket
+                    )
+                    .id(appState.leadsMarket)
+                } else if let leads = appState.leads.value {
                     leadsList(leads)
                         .id(appState.leadsMarket)
                 } else if appState.leads.error != nil {
@@ -91,6 +97,13 @@ struct LeadsView: View {
             } message: {
                 Text(appState.leadsAlert ?? "")
             }
+            // The automated-texting panel replaces an automated market's
+            // board; asked per market and polled while the tab is on screen.
+            .task(id: appState.leadsMarket) {
+                await appState.autoOutreach.refresh(market: appState.leadsMarket)
+                appState.autoOutreach.startPolling(market: appState.leadsMarket)
+            }
+            .onDisappear { appState.autoOutreach.stopPolling() }
             .onReceive(NotificationCenter.default.publisher(for: .leadsDidChange)) { _ in
                 Task { await appState.leads.load(force: true) }
             }

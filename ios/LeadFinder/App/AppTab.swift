@@ -62,14 +62,17 @@ struct RootTabView: View {
                 .tabItem { Label(AppTab.schedule.title, systemImage: AppTab.schedule.icon) }
                 .tag(AppTab.schedule)
 
-            MessagesView()
+            InboxView()
                 .tabItem { Label(AppTab.messages.title, systemImage: AppTab.messages.icon) }
+                .badge(appState.inbox.totalUnread)
                 .tag(AppTab.messages)
         }
         .tint(Theme.accent)
         // Whenever the schedule or the bookings reload, re-plan the alerts.
         .onChange(of: appState.schedule.fetchedAt) { Task { await appState.syncNotifications() } }
         .onChange(of: appState.bookings.fetchedAt) { Task { await appState.syncNotifications() } }
+        // The Messages badge needs the inbox before that tab is ever opened.
+        .task { await appState.inbox.refresh() }
         .task {
             #if DEBUG
             // `-tab 2` or `-tab:2` opens straight to a tab, so a build can be

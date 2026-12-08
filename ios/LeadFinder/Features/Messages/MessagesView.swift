@@ -20,9 +20,15 @@ struct MessagesView: View {
     @State private var searchText = ""
     @State private var searchResults: [MessagesResponse.Send]?
     @State private var searching = false
+    /// Pushed from the inbox (the Messages tab's root since 2026-12): no
+    /// NavigationStack of its own and a different title.
+    var embedded = false
 
     var body: some View {
-        NavigationStack {
+        screen.navigationStackIfNeeded(embedded)
+    }
+
+    private var screen: some View {
             Group {
                 if let messages = appState.messages.value {
                     content(messages)
@@ -33,7 +39,7 @@ struct MessagesView: View {
                 }
             }
             .background(Theme.background)
-            .navigationTitle("Messages")
+            .navigationTitle(embedded ? "Sent & templates" : "Messages")
             .sheet(item: $openSend) { send in
                 MessageDetailView(send: send, startsQuickActions: quickActionsOnOpen)
                     .presentationDetents([.large])
@@ -55,7 +61,6 @@ struct MessagesView: View {
             }
             #endif
             .task { await appState.messages.load() }
-        }
     }
 
     private func content(_ messages: MessagesResponse) -> some View {

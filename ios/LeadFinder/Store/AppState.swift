@@ -94,6 +94,10 @@ final class Resource<Value: Decodable & Sendable> {
 @MainActor
 @Observable
 final class AppState {
+    /// The iMessage inbox (Messages tab) and the Leads tab's automation panel.
+    let inbox = InboxStore()
+    let autoOutreach = AutoOutreachStore()
+
     /// The Leads tab, one board per market, each cached on its own so switching
     /// markets is instant. Markets live in the server's database now, so the
     /// boards aren't a fixed list: one is made the first time its market is

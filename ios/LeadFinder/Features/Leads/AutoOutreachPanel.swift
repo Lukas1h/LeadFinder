@@ -1,0 +1,263 @@
+import SwiftUI
+
+/// What the Leads tab shows for a market whose cold texts go out on their own
+/// (an iMessage line with automation): today's count against the cap, what
+/// happens next, the switch, and the leads in line. No contact buttons — the
+/// line's Mac does the texting.
+struct AutoOutreachPanel: View {
+    let market: String
+    let marketLabel: String
+
+    @Environment(AppState.self) private var appState
+    @State private var confirmingOn = false
+    @State private var working = false
+
+    private var store: AutoOutreachStore { appState.autoOutreach }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                if let status = store.status(for: market) {
+                    ErrorBanner(message: store.errors[market]) {
+                        Task { await store.refresh(market: market) }
+                    }
+                    if let reason = status.line?.pausedReason?.nilIfBlank {
+                        pausedBanner(reason)
+                    }
+                    headerCard(status)
+                    queue(status.queue)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .refreshable { await store.refresh(market: market) }
+        .alert("Turn on automatic texting?", isPresented: $confirmingOn) {
+            Button("Cancel", role: .cancel) {}
+            Button("Turn on") { setAutoSend(true) }
+        } message: {
+            Text(confirmMessage)
+        }
+    }
+
+    private var confirmMessage: String {
+        let status = store.status(for: market)
+        let phone = status?.line.map { formattedHandle($0.phone) } ?? "this line"
+        let cap = status?.cap.map(String.init) ?? "a set number of"
+        return "Start texting cold \(marketLabel) agents from \(phone) automatically? Up to \(cap) a day, Mon–Fri 9–5."
+    }
+
+    private func setAutoSend(_ on: Bool) {
+        working = true
+        Task {
+            await store.refresh(market: market)
+            await store.setAutoSend(on: on)
+            working = false
+        }
+    }
+
+    // MARK: - Header
+
+    private func headerCard(_ status: AutoOutreachStatus) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(status.cap.map { "\(status.sentToday) / \($0)" } ?? "\(status.sentToday)")
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Theme.primaryText)
+                    Text("texts sent today")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondaryText)
+                    Spacer(minLength: 0)
+                }
+                if let progress = status.progress {
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.cardRaised)
+                            Capsule().fill(Theme.accent)
+                                .frame(width: max(0, proxy.size.width * progress))
+                        }
+                    }
+                    .frame(height: 4)
+                }
+            }
+
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(status.statusLine(now: context.date))
+                    .font(.subheadline.weight(.medium).monospacedDigit())
+                    .foregroundStyle(statusTint(status))
+            }
+
+            if let line = status.line {
+                lineRow(line)
+                Divider().overlay(Theme.hairline)
+                Toggle(isOn: Binding(
+                    get: { line.autoSend },
+                    set: { on in
+                        if on { confirmingOn = true } else { setAutoSend(false) }
+                    }
+                )) {
+                    Text("Automatic texting")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.primaryText)
+                }
+                .tint(Theme.accent)
+                .disabled(working)
+            }
+        }
+        .card(padding: 14)
+    }
+
+    private func statusTint(_ status: AutoOutreachStatus) -> Color {
+        if status.line?.pausedReason?.nilIfBlank != nil { return Theme.warning }
+        switch status.phase {
+        case .due, .waitingGap: return Theme.accent
+        default: return Theme.secondaryText
+        }
+    }
+
+    private func lineRow(_ line: AutoOutreachStatus.Line) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(line.online ? Theme.positive : Theme.tertiaryText)
+                .frame(width: 7, height: 7)
+            Text(formattedHandle(line.phone))
+                .font(.footnote.weight(.medium).monospacedDigit())
+                .foregroundStyle(Theme.secondaryText)
+            if !line.online {
+                Text(offlineText(line))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func offlineText(_ line: AutoOutreachStatus.Line) -> String {
+        let seen = DateFormatting.relative(line.lastSeenAt)
+        return seen.isEmpty ? "· Mac offline" : "· Mac offline · last seen \(seen)"
+    }
+
+    private func pausedBanner(_ reason: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "pause.circle.fill")
+                .foregroundStyle(Theme.warning)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Paused")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.warning)
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button("Resume") {
+                working = true
+                Task {
+                    await store.refresh(market: market)
+                    await store.resume()
+                    working = false
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.bordered)
+            .tint(Theme.warning)
+            .disabled(working)
+        }
+        .padding(12)
+        .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Theme.warning.opacity(0.28), lineWidth: 0.5)
+        )
+    }
+
+    // MARK: - Queue
+
+    @ViewBuilder
+    private func queue(_ entries: [AutoOutreachStatus.QueueEntry]) -> some View {
+        HStack(spacing: 6) {
+            Text("Queue")
+                .font(.headline)
+                .foregroundStyle(Theme.primaryText)
+            Text("\(entries.count)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.tertiaryText)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(Theme.cardRaised, in: Capsule())
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 6)
+
+        if entries.isEmpty {
+            EmptyStateView(icon: "tray", title: "Nothing in line", message: "No lead fits the automation right now.")
+        } else {
+            VStack(spacing: 0) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { offset, entry in
+                    if offset > 0 { Divider().overlay(Theme.hairline).padding(.leading, 84) }
+                    QueueRow(number: offset + 1, entry: entry)
+                }
+            }
+            .card(padding: 0)
+        }
+    }
+}
+
+private struct QueueRow: View {
+    let number: Int
+    let entry: AutoOutreachStatus.QueueEntry
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("\(number)")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Theme.tertiaryText)
+                .frame(width: 20, alignment: .trailing)
+            thumbnail
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.displayName)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            BadgeChip(text: entry.badge, tint: badgeTint)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var thumbnail: some View {
+        if let photo = entry.photo?.nilIfBlank, !entry.isNewAgent {
+            RemoteImage(photo: photo, size: .card)
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        } else {
+            InitialsCircle(name: entry.displayName, size: 44)
+        }
+    }
+
+    private var detail: String {
+        if entry.isNewAgent { return "Newly licensed" }
+        return [entry.addressLine.nilIfBlank, entry.priceLine].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var badgeTint: Color {
+        switch entry.badge {
+        case "Photo": Theme.emerald
+        case "Video": Theme.violet
+        case "Backup": Theme.slate
+        case "Near shoot": Theme.sky
+        case "New agent": Theme.amber
+        default: Theme.secondaryText
+        }
+    }
+}

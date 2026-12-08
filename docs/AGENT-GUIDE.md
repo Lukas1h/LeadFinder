@@ -855,6 +855,17 @@ or test-send to an agent without his explicit ask).
   {template} · {variant}" above it (`ThreadBubble.sentBy`, from the outbox
   row the message links to). iPhone API: `GET /inbox`,
   `GET /inbox/thread?line=&h=`, `POST /inbox/send`, `POST /inbox/seen`.
+- **iPhone app**: an automated market's Leads tab shows `AutoOutreachPanel`
+  (same as the web); the Messages tab is the inbox (`InboxView` → Cold
+  agents, conversations; `ConversationView` thread, tap the name for the
+  agent sheet); the old sent-history/templates screen is behind its
+  `doc.text` button. Stores: `AppState.inbox` / `AppState.autoOutreach`.
+- **New line**: `bridge/imessage/create-line-user.sh <user> "<name>"` (from
+  Lukas's account: macOS user + Remote Login), then
+  `setup-line-user.sh` inside that user walks through Messages sign-in,
+  "Start new conversations from", Full Disk Access, and installs the bridge
+  from `/Users/Shared/leadfinder-bridge/lines/<user>.json`. A line row with
+  `market_key` null authenticates but drives no Leads tab until attached.
 - **iPhone API**: `GET /auto-outreach?market=` (the panel: line, sentToday,
   cap, state, nextSendAt, nextWindowStart, queue; `line` null = not
   automated), `POST /auto-outreach/switch {lineId, on}`,
