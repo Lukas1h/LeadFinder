@@ -2035,6 +2035,18 @@ export const imessageOutbox = pgTable("imessage_outbox", {
   error: text("error"),
   attempts: integer("attempts").notNull().default(0),
   messageSendId: uuid("message_send_id").references(() => messageSends.id, { onDelete: "set null" }),
+  // What to record once the bridge confirms a manual row went out — a quick
+  // action sent from the inbox is booked like the phone's composer books it:
+  // { type: "quick_action_text", sendId, presetId, variantId } |
+  // { type: "portfolio_link", agentId, url }.
+  afterSend: jsonb("after_send").$type<
+    | { type: "quick_action_text"; sendId: string; presetId: string; variantId: string }
+    | { type: "portfolio_link"; agentId: string; url: string }
+  >(),
+  // Files the bridge sends after the text parts (quick actions with
+  // attachments): { name, contentType } per preset attachment, fetched from
+  // /api/bridge/v1/attachment.
+  attachments: jsonb("attachments").$type<{ presetId: string; name: string; contentType: string | null }[]>(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   claimedAt: timestamp("claimed_at", { withTimezone: true }),
   sentAt: timestamp("sent_at", { withTimezone: true }),
@@ -2065,6 +2077,10 @@ export const imessageMessages = pgTable("imessage_messages", {
   outboxId: uuid("outbox_id").references(() => imessageOutbox.id, { onDelete: "set null" }),
   // Inbound only: when Lukas opened the conversation in the app.
   seenAt: timestamp("seen_at", { withTimezone: true }),
+  // Inbound only: lib/replyIntent.ts's read of the burst this bubble ends
+  // (email | yes | decline | complex), and the address for `email`.
+  intent: text("intent"),
+  intentEmail: text("intent_email"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
