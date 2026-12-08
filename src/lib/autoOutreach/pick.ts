@@ -11,9 +11,9 @@
  * automated sends too.
  */
 
-import { and, eq, inArray, notExists, or, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNotNull, notExists, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { bookings, imessageLines, imessageOutbox, listings, type ImessageLine } from "@/db/schema";
+import { agents, bookings, imessageLines, imessageOutbox, listings, messageSends, type ImessageLine } from "@/db/schema";
 import { getMessageOptions } from "@/app/messageActions";
 import { getLeadsBoard } from "@/app/leads-data";
 import { getAgentLeadOptions, getNewAgentLeads } from "@/lib/newAgents";
@@ -209,7 +209,33 @@ export async function getColdQueue(
     );
   const takenAgents = new Set(taken.map((row) => row.agentId));
   const takenPhones = new Set(taken.map((row) => row.phone));
-  return queue.filter((entry) => !takenAgents.has(entry.agentId) && !takenPhones.has(toE164(entry.phone) ?? ""));
+
+  // The board can still file an agent who was already texted (e.g. a
+  // September send) as a Photo lead; the per-send eligibility check would
+  // skip them, but the queue Lukas sees shouldn't list them either. One
+  // cheap batch read of the agents' own contact markers.
+  const agentIds = queue.map((entry) => entry.agentId);
+  const contacted = await db
+    .select({ id: agents.id })
+    .from(agents)
+    .where(
+      and(
+        inArray(agents.id, agentIds),
+        or(
+          sql`${agents.relationshipStatus} <> 'cold'`,
+          isNotNull(agents.lastContactedAt),
+          exists(db.select({ one: sql`1` }).from(messageSends).where(eq(messageSends.agentId, agents.id)))
+        )
+      )
+    );
+  const contactedIds = new Set(contacted.map((row) => row.id));
+
+  return queue.filter(
+    (entry) =>
+      !takenAgents.has(entry.agentId) &&
+      !takenPhones.has(toE164(entry.phone) ?? "") &&
+      !contactedIds.has(entry.agentId)
+  );
 }
 
 /** The listing is still an open lead: status "new" and not booked. */
