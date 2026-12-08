@@ -438,3 +438,28 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.leadfinder.imessage-
   Text Message Forwarding, and the bridge verifies the SMS row's
   `account`/`destination_caller_id` contains `expectedPhone` before reporting
   success.
+
+---
+
+## Lines on a shared Apple ID (Portland's 971)
+
+The 971 shares Lukas's main Apple ID with the 541 and his personal texts, so
+its macOS user (`pdx`) sees everything. Its config adds:
+
+```json
+{ "onlyLineMessages": true, "smsFallback": false, "verifyLatestNumber": false }
+```
+
+- `onlyLineMessages` — upload only messages sent to/from the line's number
+  (`destination_caller_id`), never personal conversations.
+- `smsFallback: false` — iMessage only; a non-iMessage number is reported
+  "not delivered" (the iPhone holds two lines, so a relayed SMS could leave
+  from the wrong one).
+- `verifyLatestNumber: false` — the heartbeat only checks the Apple ID
+  (personal texts from other numbers sync in); every send is still verified
+  to have left from the line's number.
+
+Every line: before an automated cold text (`job.kind == "auto_cold"`) the
+bridge refuses any number already in this user's Messages history, from any
+of the Apple ID's numbers ("not delivered (already in Messages history)",
+which never counts toward the auto-pause).

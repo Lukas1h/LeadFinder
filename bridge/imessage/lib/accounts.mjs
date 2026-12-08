@@ -162,7 +162,7 @@ export async function readMessageAliases() {
  * @returns {Promise<{ok: boolean, aliases: string[], aliasCount: number, error: string|null}>}
  *   aliases = the sending number seen on the newest outbound row (if any).
  */
-export async function checkAccount(expectedPhone, expectedAppleId = null) {
+export async function checkAccount(expectedPhone, expectedAppleId = null, { verifyLatestNumber = true } = {}) {
   const expected = canonicalPhone(expectedPhone);
   if (!expected) return { ok: false, aliases: [], aliasCount: 0, error: "expectedPhone invalid" };
   let row;
@@ -173,7 +173,11 @@ export async function checkAccount(expectedPhone, expectedAppleId = null) {
   }
   if (!row) return { ok: true, aliases: [], aliasCount: 0, error: null };
 
-  const verdict = sentFromLine(row, expected, expectedAppleId);
+  // Shared Apple ID: Lukas's personal texts from another number sync in, so
+  // only the Apple ID is judged here; each send is verified on its own.
+  const verdict = verifyLatestNumber
+    ? sentFromLine(row, expected, expectedAppleId)
+    : appleIdOnly(row, expectedAppleId);
   const seen = canonicalPhone(String(row.destinationCallerId ?? "").replace(/^(?:P|E|tel):/i, ""));
   return {
     ok: verdict.ok,
@@ -181,6 +185,15 @@ export async function checkAccount(expectedPhone, expectedAppleId = null) {
     aliasCount: 1,
     error: verdict.ok ? null : verdict.reason,
   };
+}
+
+function appleIdOnly(row, expectedAppleId) {
+  if (!expectedAppleId) return { ok: true, reason: "verified" };
+  const m = /^E:(.+)$/i.exec(String(row?.account ?? "").trim());
+  if (m && m[1].trim().toLowerCase() !== String(expectedAppleId).trim().toLowerCase()) {
+    return { ok: false, reason: "signed into the wrong Apple ID" };
+  }
+  return { ok: true, reason: "verified" };
 }
 
 /**

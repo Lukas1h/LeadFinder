@@ -28,10 +28,13 @@ async function pauseAfterConsecutiveFailures(lineId: string): Promise<void> {
     .from(imessageOutbox)
     .where(and(eq(imessageOutbox.lineId, lineId), eq(imessageOutbox.kind, "auto_cold")))
     .orderBy(desc(imessageOutbox.createdAt))
-    .limit(8);
+    .limit(20);
 
   const streak = [];
   for (const row of recent) {
+    // A skip for an existing Messages conversation is the safety check doing
+    // its job, not a failure; it neither counts nor breaks a streak.
+    if (row.error?.includes("already in Messages history")) continue;
     if (row.status !== "failed") break;
     streak.push(row);
   }

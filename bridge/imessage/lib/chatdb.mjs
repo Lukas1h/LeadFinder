@@ -88,6 +88,8 @@ export async function fetchRowsAfter(cursor, limit = 200, { dbPath = DEFAULT_CHA
   m.guid AS guid,
   h.id AS handle,
   m.is_from_me AS isFromMe,
+  m.account AS account,
+  m.destination_caller_id AS destinationCallerId,
   m.text AS text,
   hex(m.attributedBody) AS attributedBody,
   m.service AS service,
@@ -110,6 +112,22 @@ ORDER BY m.ROWID
 LIMIT ${safeLimit};`;
 
   return sqliteJson(sql, { dbPath });
+}
+
+/**
+ * How many messages this user's Messages has with `phone`, from any of the
+ * Apple ID's numbers. The last line of "never text someone twice": a user on
+ * Lukas's main Apple ID sees his whole personal history.
+ */
+export async function countMessagesWithPhone(phone, { dbPath = DEFAULT_CHAT_DB } = {}) {
+  const digits = String(phone ?? "").replace(/\D/g, "").slice(-10);
+  if (digits.length !== 10) throw new Error("invalid phone for history check");
+  const rows = await sqliteJson(
+    `SELECT count(*) AS n FROM message m JOIN handle h ON m.handle_id = h.ROWID
+WHERE substr(replace(replace(replace(replace(replace(h.id,'+',''),'-',''),' ',''),'(',''),')',''), -10) = '${digits}';`,
+    { dbPath },
+  );
+  return Number(rows?.[0]?.n ?? 0);
 }
 
 /**
@@ -209,6 +227,8 @@ function rowToMessage(row) {
   return {
     guid,
     handle,
+    lineCallerId: typeof row.destinationCallerId === "string" ? row.destinationCallerId : null,
+    lineAccount: typeof row.account === "string" ? row.account : null,
     direction: Number(row.isFromMe) === 1 ? "out" : "in",
     body: rowBody(row),
     service: typeof row.service === "string" && row.service ? row.service : null,

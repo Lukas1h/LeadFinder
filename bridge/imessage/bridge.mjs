@@ -32,6 +32,7 @@ import {
   isRecentRow,
   rowBody,
   rowsToMessages,
+  countMessagesWithPhone,
   sampleAttributedBodies,
   sameHandle,
 } from "./lib/chatdb.mjs";
@@ -169,7 +170,15 @@ async function loadConfig(configPath) {
       ? parsed.expectedAppleId.trim().toLowerCase()
       : null;
 
-  return { url, token, expectedPhone, expectedAppleId };
+  // Options for a line on a shared Apple ID (Portland's 971 on Lukas's main
+  // one): upload only the line's conversations, no SMS fallback (the iPhone
+  // holds two lines), and don't judge the account by the newest outbound
+  // message (his personal texts sync in) — every send is still verified.
+  const onlyLineMessages = parsed.onlyLineMessages === true;
+  const smsFallback = parsed.smsFallback !== false;
+  const verifyLatestNumber = parsed.verifyLatestNumber !== false;
+
+  return { url, token, expectedPhone, expectedAppleId, onlyLineMessages, smsFallback, verifyLatestNumber };
 }
 
 async function readState(statePath) {
@@ -228,7 +237,7 @@ async function runCheck({ config, configPath, statePath }) {
     `config: ${configPath} (url=${config.url}, token=set, expectedPhone=${maskHandle(config.expectedPhone)})`,
   );
 
-  const account = await checkAccount(config.expectedPhone, config.expectedAppleId);
+  const account = await checkAccount(config.expectedPhone, config.expectedAppleId, { verifyLatestNumber: config.verifyLatestNumber });
   if (account.error) {
     logger.error(`aliases: unreadable — ${account.error}`);
   } else {
@@ -782,7 +791,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
     logger.info(`job ${shortId(id)}: ${parts.length} part(s) to ${maskHandle(recipient)}`);
 
     // Re-check the account immediately before any send.
-    const account = await checkAccount(config.expectedPhone, config.expectedAppleId);
+    const account = await checkAccount(config.expectedPhone, config.expectedAppleId, { verifyLatestNumber: config.verifyLatestNumber });
     if (!account.ok) {
       logger.warn(
         `job ${shortId(id)}: account check failed (aliases=${formatAliases(account.aliases)}` +
@@ -791,6 +800,25 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
       );
       await deliverResult({ id, ok: false, error: "account check failed" });
       return;
+    }
+
+    // An automated cold text never goes to a number this Apple ID has ever
+    // talked to, from any of its numbers (the server checks LeadFinder's
+    // records; this checks the real Messages history).
+    if (job.kind === "auto_cold") {
+      let history = 0;
+      try {
+        history = await countMessagesWithPhone(recipient);
+      } catch (err) {
+        logChatError(err);
+        await deliverResult({ id, ok: false, error: "chat.db unreadable (grant Full Disk Access)" });
+        return;
+      }
+      if (history > 0) {
+        logger.warn(`job ${shortId(id)}: ${maskHandle(recipient)} is already in Messages history; skipped`);
+        await deliverResult({ id, ok: false, error: "not delivered (already in Messages history)" });
+        return;
+      }
     }
 
     if (dryRun) {
@@ -852,6 +880,15 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
     }
 
     if (mode === "switch-sms") {
+      if (!config.smsFallback) {
+        await deliverResult({
+          id,
+          ok: false,
+          error: "not delivered (no iMessage; SMS off for this line)",
+          service: "iMessage",
+        });
+        return;
+      }
       await sendJobViaSms({ id, recipient, parts, startRow, startedAt });
       return;
     }
@@ -924,7 +961,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
     heartbeating = true;
 
     try {
-      const account = await checkAccount(config.expectedPhone, config.expectedAppleId);
+      const account = await checkAccount(config.expectedPhone, config.expectedAppleId, { verifyLatestNumber: config.verifyLatestNumber });
       await refreshChatDbStatus();
 
       const info = {
@@ -1026,7 +1063,21 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
 
         if (rows.length === 0) break;
 
-        const { messages, lastRowId } = rowsToMessages(rows);
+        const parsed = rowsToMessages(rows);
+        const lastRowId = parsed.lastRowId;
+        // On a shared Apple ID (Lukas's main one) this user sees every
+        // personal text: upload only conversations on the line's own number.
+        const messages = parsed.messages
+          .filter(
+            (message) =>
+              !config.onlyLineMessages ||
+              sentFromLine(
+                { account: message.lineAccount, destinationCallerId: message.lineCallerId },
+                config.expectedPhone,
+                null,
+              ).ok,
+          )
+          .map(({ lineCallerId: _lineCallerId, lineAccount: _lineAccount, ...message }) => message);
         if (!Number.isSafeInteger(lastRowId) || lastRowId <= cursor) break;
 
         if (messages.length === 0) {

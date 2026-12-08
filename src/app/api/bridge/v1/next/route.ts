@@ -60,7 +60,7 @@ export async function POST(req: Request) {
     const manualRow = manual.rows[0];
     if (manualRow) {
       return NextResponse.json({
-        job: { id: manualRow.id, to: manualRow.recipient_phone, parts: manualRow.parts },
+        job: { id: manualRow.id, kind: "manual", to: manualRow.recipient_phone, parts: manualRow.parts },
       });
     }
 
@@ -77,7 +77,8 @@ export async function POST(req: Request) {
       .set({ nextSendAt: new Date(now.getTime() + randomGapMs(line)) })
       .where(eq(imessageLines.id, line.id));
 
-    return NextResponse.json({ job: claim });
+    // `kind` lets the bridge run its Messages-history check on cold texts.
+    return NextResponse.json({ job: { ...claim, kind: "auto_cold" } });
   } catch (error) {
     console.error("bridge next failed", error);
     return NextResponse.json({ error: "next failed" }, { status: 500 });

@@ -29,6 +29,8 @@ test("maps a normal row to the bridge message shape", () => {
     {
       guid: "guid-1",
       handle: "+19168204640",
+    lineCallerId: null,
+    lineAccount: null,
       direction: "in",
       body: "hello",
       service: "iMessage",
