@@ -16,6 +16,7 @@ import { markLatestSendResponded, setAgentRelationshipStatus } from "@/lib/agent
 import { EMAIL_RE, normalizeEmail, normalizePhone } from "@/lib/normalize";
 import { toE164 } from "@/lib/phoneLineType";
 import { notifyImessageReply } from "@/lib/push";
+import { LUKAS_PHONES } from "@/lib/lukasPhones";
 
 /**
  * The server side of the iMessage bridges' inbox.
@@ -114,7 +115,10 @@ const AGENT_COLUMNS = {
  * report 200 rows across many conversations in one poll.
  */
 export async function findAgentsByHandle(handles: string[]): Promise<Map<string, HandleAgent | null>> {
-  const unique = [...new Set(handles.filter(Boolean))];
+  // Lukas's own numbers are never an agent (there's a "Lukas Hahn" agent row
+  // with the 541 for testing): a text to or from them stays unmatched.
+  const own = new Set(LUKAS_PHONES.map((p) => tenDigits(p.e164)));
+  const unique = [...new Set(handles.filter(Boolean))].filter((h) => h.includes("@") || !own.has(tenDigits(h)));
   const byHandle = new Map<string, HandleAgent | null>();
   if (unique.length === 0) return byHandle;
 
@@ -141,7 +145,7 @@ export async function findAgentsByHandle(handles: string[]): Promise<Map<string,
           .select({ ...AGENT_COLUMNS, phone: agents.phone })
           .from(agents)
           .where(
-            sql`right(regexp_replace(coalesce(${agents.phone}, ''), '\\D', '', 'g'), 10) = any(${phoneDigits})`
+            sql`right(regexp_replace(coalesce(${agents.phone}, ''), '\\D', '', 'g'), 10) in (${sql.join(phoneDigits.map((digits) => sql`${digits}`), sql`, `)})`
           )
           .orderBy(sql`${agents.lastContactedAt} desc nulls last`, desc(agents.createdAt))
       : [],
