@@ -63,16 +63,23 @@ export function BookingPage({
   const [website, setWebsite] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ firstName: string | null; total: number | null } | null>(null);
+  const [whereError, setWhereError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ address?: string; name?: string; phone?: string }>({});
+  const [done, setDone] = useState<{ firstName: string | null; total: number | null; address: string } | null>(null);
   const addressRef = useRef<HTMLInputElement>(null);
+  const addressFinalRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
 
   const lukasPretty = formatPhone(lukasPhone);
   const smsHref = `sms:${lukasPhone}`;
 
   const go = (n: number) => {
     setStep(n);
-    setTimeout(() => (n === 1 ? addressRef : n === 3 && !name ? nameRef : null)?.current?.focus({ preventScroll: true }), 350);
+    setTimeout(() => {
+      const target = n === 1 ? addressRef : n === 3 ? (address.trim().length < 4 ? addressFinalRef : !name ? nameRef : null) : null;
+      target?.current?.focus({ preventScroll: true });
+    }, 350);
   };
 
   const toggleService = (s: Service) =>
@@ -86,10 +93,45 @@ export function BookingPage({
   const priceFor = (s: Service) =>
     !prices ? null : s === "photos" ? `$${prices.photo}` : s === "drone" ? `+$${prices.drone}` : `$${prices.video}`;
 
-  const canBook = name.trim() !== "" && phone.trim() !== "" && !submitting;
+  /**
+   * Reads the final step's inputs from the form itself, not React state: iOS
+   * and Chrome autofill can fill a field without firing onChange, which left
+   * the state holding the wrong address while the agent saw the right one.
+   * Same 4-character rule the server (lib/bookingRequests.ts) applies, so an
+   * address that got through step 2 can't dead-end here.
+   */
+  const submit = async (form: HTMLFormElement) => {
+    if (submitting) return;
+    const formData = new FormData(form);
+    const value = (key: string) => String(formData.get(key) ?? "").trim();
+    const typedAddress = value("address").slice(0, 300);
+    const typedName = value("name").slice(0, 120);
+    const typedPhone = value("phone");
+    const typedNotes = value("notes").slice(0, 1000);
+    const phoneDigits = typedPhone.replace(/\D/g, "").replace(/^1(\d{10})$/, "$1");
 
-  const submit = async () => {
-    if (!canBook) return;
+    const next: { address?: string; name?: string; phone?: string } = {};
+    if (typedAddress.length < 4) next.address = "Enter the listing's address.";
+    if (!typedName) next.name = "Enter your name.";
+    if (phoneDigits.length !== 10) next.phone = "Enter a 10-digit phone number.";
+    setFieldErrors(next);
+    if (next.address) {
+      addressFinalRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (next.name) {
+      nameRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (next.phone) {
+      phoneRef.current?.focus({ preventScroll: true });
+      return;
+    }
+
+    setAddress(typedAddress);
+    setName(typedName);
+    setPhone(typedPhone);
+    setNotes(typedNotes);
     setSubmitting(true);
     setError(null);
     try {
@@ -100,20 +142,30 @@ export function BookingPage({
           p,
           a,
           services: picked,
-          address: address.trim(),
+          address: typedAddress,
           dates: anyDay ? [] : dates,
-          name: name.trim(),
-          phone: phone.trim(),
-          notes: notes.trim(),
+          name: typedName,
+          phone: typedPhone,
+          notes: typedNotes,
           website,
         }),
       });
       const data = (await res.json().catch(() => null)) as { ok: true; firstName?: string | null; items?: { amount: number }[] } | { ok: false; error?: string } | null;
       if (data && data.ok) {
-        setDone({ firstName: data.firstName ?? null, total: data.items?.length ? data.items.reduce((t, i) => t + i.amount, 0) : null });
+        setDone({
+          firstName: data.firstName ?? null,
+          total: data.items?.length ? data.items.reduce((t, i) => t + i.amount, 0) : null,
+          address: typedAddress,
+        });
         window.scrollTo({ top: 0, behavior: "smooth" });
       } else {
-        setError((data && !data.ok && data.error) || "");
+        const message = (data && !data.ok && data.error) || "";
+        // Put the server's complaint under the field it belongs to, so it is
+        // always fixable from the step the agent is on.
+        if (/address/i.test(message)) setFieldErrors({ address: message });
+        else if (/name/i.test(message)) setFieldErrors({ name: message });
+        else if (/phone/i.test(message)) setFieldErrors({ phone: message });
+        else setError(message);
       }
     } catch {
       setError("");
@@ -164,7 +216,7 @@ export function BookingPage({
               <dl className="mt-6 border-t border-[#181A1C]/15 text-sm">
                 {[
                   ["What", serviceLabels.join(" + ")],
-                  ["Where", address.trim()],
+                  ["Where", done.address],
                   ["When", dayLabels.join(", ")],
                   ...(done.total != null ? [["Price", `$${done.total.toLocaleString("en-US")}`]] : []),
                 ].map(([k, v]) => (
@@ -229,7 +281,15 @@ export function BookingPage({
                     inert={step !== 1}
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (address.trim()) go(2);
+                      // Same rule as the server, so a too-short address is
+                      // stopped here — where the field is — not at the end.
+                      if (address.trim().length < 4) {
+                        setWhereError("Enter the listing's address.");
+                        addressRef.current?.focus({ preventScroll: true });
+                        return;
+                      }
+                      setWhereError(null);
+                      go(2);
                     }}
                   >
                     <label htmlFor="book-address" className={`block ${questionCls}`}>
@@ -241,12 +301,21 @@ export function BookingPage({
                       ref={addressRef}
                       type="text"
                       value={address}
-                      onChange={(e) => setAddress(e.target.value)}
+                      onChange={(e) => {
+                        setAddress(e.target.value);
+                        if (whereError) setWhereError(null);
+                      }}
                       placeholder="123 Main St, Portland"
                       autoComplete="street-address"
                       enterKeyHint="next"
+                      aria-invalid={whereError ? true : undefined}
                       className={`mt-5 ${inputCls}`}
                     />
+                    {whereError && (
+                      <p className="mt-2 text-sm text-[#B42318]" role="alert">
+                        {whereError}
+                      </p>
+                    )}
                     <button type="submit" disabled={!address.trim()} className={`mt-6 ${primaryBtn}`}>
                       Next
                     </button>
@@ -298,33 +367,94 @@ export function BookingPage({
                     inert={step !== 3}
                     onSubmit={(e) => {
                       e.preventDefault();
-                      submit();
+                      void submit(e.currentTarget);
                     }}
                   >
                     <h2 className={questionCls}>Your info</h2>
-                    <div className="mt-5 flex flex-col gap-3">
+                    <p className={hintCls}>
+                      {serviceLabels.join(" + ")}
+                      {dayLabels.length ? ` · ${dayLabels.join(", ")}` : ""}
+                    </p>
+
+                    {/* The address again, editable: if it was missed or an
+                        autofill cleared it, the fix is right where the error is. */}
+                    <label
+                      htmlFor="book-address-final"
+                      className="mt-5 block text-xs font-medium uppercase tracking-[0.2em] text-[#181A1C]/50"
+                    >
+                      Listing address
+                    </label>
+                    <input
+                      id="book-address-final"
+                      name="address"
+                      ref={addressFinalRef}
+                      type="text"
+                      value={address}
+                      onChange={(e) => {
+                        setAddress(e.target.value);
+                        if (fieldErrors.address) setFieldErrors((cur) => ({ ...cur, address: undefined }));
+                      }}
+                      placeholder="123 Main St, Portland"
+                      autoComplete="street-address"
+                      enterKeyHint="next"
+                      aria-invalid={fieldErrors.address ? true : undefined}
+                      className={`mt-2 ${inputCls}`}
+                    />
+                    {fieldErrors.address && (
+                      <p className="mt-2 text-sm text-[#B42318]" role="alert">
+                        {fieldErrors.address}
+                      </p>
+                    )}
+
+                    <div className="mt-4 flex flex-col gap-3">
+                      <div>
+                        <input
+                          ref={nameRef}
+                          name="name"
+                          type="text"
+                          aria-label="Name"
+                          value={name}
+                          onChange={(e) => {
+                            setName(e.target.value);
+                            if (fieldErrors.name) setFieldErrors((cur) => ({ ...cur, name: undefined }));
+                          }}
+                          placeholder="Name"
+                          autoComplete="name"
+                          enterKeyHint="next"
+                          aria-invalid={fieldErrors.name ? true : undefined}
+                          className={inputCls}
+                        />
+                        {fieldErrors.name && (
+                          <p className="mt-2 text-sm text-[#B42318]" role="alert">
+                            {fieldErrors.name}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <input
+                          ref={phoneRef}
+                          name="phone"
+                          type="tel"
+                          aria-label="Mobile phone"
+                          value={phone}
+                          onChange={(e) => {
+                            setPhone(e.target.value);
+                            if (fieldErrors.phone) setFieldErrors((cur) => ({ ...cur, phone: undefined }));
+                          }}
+                          placeholder="Mobile phone"
+                          autoComplete="tel"
+                          enterKeyHint="next"
+                          aria-invalid={fieldErrors.phone ? true : undefined}
+                          className={inputCls}
+                        />
+                        {fieldErrors.phone && (
+                          <p className="mt-2 text-sm text-[#B42318]" role="alert">
+                            {fieldErrors.phone}
+                          </p>
+                        )}
+                      </div>
                       <input
-                        ref={nameRef}
-                        type="text"
-                        aria-label="Name"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="Name"
-                        autoComplete="name"
-                        enterKeyHint="next"
-                        className={inputCls}
-                      />
-                      <input
-                        type="tel"
-                        aria-label="Mobile phone"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="Mobile phone"
-                        autoComplete="tel"
-                        enterKeyHint="next"
-                        className={inputCls}
-                      />
-                      <input
+                        name="notes"
                         type="text"
                         aria-label="Anything we should know? (optional)"
                         value={notes}
@@ -344,7 +474,7 @@ export function BookingPage({
                         className="absolute -left-[9999px] h-px w-px opacity-0"
                       />
                     </div>
-                    <button type="submit" disabled={!canBook} className={`mt-6 ${primaryBtn}`}>
+                    <button type="submit" disabled={submitting} className={`mt-6 ${primaryBtn}`}>
                       {submitting ? "Booking…" : "Book shoot"}
                     </button>
                     {error !== null && (
