@@ -850,7 +850,10 @@ or test-send to an agent without his explicit ask).
   (`notifyImessageReply`). Messages older than 2 hours (a backfill) are
   stored but never logged or pushed. `/inbox` on the web: "Cold agents"
   (threads with no reply) on top, then conversations; typing sends through
-  the outbox (`queueManualText`). iPhone API: `GET /inbox`,
+  the outbox (`queueManualText`). A thread's header says which line it's on
+  ("from your (916) 820-4640"); each automated text has "Sent automatically ·
+  {template} · {variant}" above it (`ThreadBubble.sentBy`, from the outbox
+  row the message links to). iPhone API: `GET /inbox`,
   `GET /inbox/thread?line=&h=`, `POST /inbox/send`, `POST /inbox/seen`.
 - **Leads tab**: a market with a line shows its automation panel (sent today
   / cap, next send countdown or next window, on/off switch, pause banner, the
