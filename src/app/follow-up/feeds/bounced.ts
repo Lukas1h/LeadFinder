@@ -25,7 +25,7 @@ import type { FeedGroup, FeedItem } from "./types";
 const DAY = 24 * 60 * 60 * 1000;
 const MIN_DAYS = 3;
 const MAX_DAYS = 21;
-const PRESET_NAME = "Portfolio link";
+const PRESET_KEY = "Portfolio link";
 
 export async function getOpenedBouncedGroup(): Promise<FeedGroup> {
   const group: FeedGroup = { title: "Opened, bounced", items: [], heldBack: 0 };
@@ -36,7 +36,7 @@ export async function getOpenedBouncedGroup(): Promise<FeedGroup> {
     .innerJoin(messagePresets, eq(messageSends.presetId, messagePresets.id))
     .where(
       and(
-        inArray(messagePresets.name, [PRESET_NAME, "Portfolio link: featured shoot"]),
+        inArray(messagePresets.systemKey, [PRESET_KEY, "Portfolio link: featured shoot"]),
         gte(messageSends.sentAt, new Date(now - MAX_DAYS * DAY)),
         lte(messageSends.sentAt, new Date(now - MIN_DAYS * DAY))
       )

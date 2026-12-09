@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
       and(
         eq(messagePresets.channel, "email"),
         eq(messagePresets.type, "initial_outreach"),
-        eq(messagePresets.name, "Cold Outreach"),
+        eq(messagePresets.systemKey, "Cold Outreach"),
         isNull(messagePresets.archivedAt)
       )
     );

@@ -28,7 +28,13 @@ const DAY = 24 * 60 * 60 * 1000;
 const QUIET_DAYS = 3;
 /** Replies older than this are stale; the listing has likely been shot by someone. */
 const MAX_DAYS = 45;
-const OFFER_PRESETS = ["Bad Photos", "Coming Soon"];
+const OFFER_PRESET_KEYS = ["Bad Photos", "Coming Soon"];
+/** The three AI Draft presets (one per channel/step), matched by stable system_key, never display name. */
+const AI_DRAFT_PRESET_KEYS = [
+  "AI Draft: sms outreach",
+  "AI Draft: sms follow_up",
+  "AI Draft: email outreach",
+];
 /** An AI draft that offered to shoot the listing, not just a hello. */
 const AI_OFFER = /professional photos|photos (lined up|handled|taken)|shoot (it|the property)|photo situation/i;
 
@@ -42,7 +48,7 @@ export async function getPhotoOfferRepliesGroup(): Promise<FeedGroup> {
       respondedAt: messageSends.respondedAt,
       result: messageSends.result,
       body: messageSends.body,
-      preset: messagePresets.name,
+      presetKey: messagePresets.systemKey,
     })
     .from(messageSends)
     .innerJoin(messagePresets, eq(messageSends.presetId, messagePresets.id))
@@ -50,7 +56,7 @@ export async function getPhotoOfferRepliesGroup(): Promise<FeedGroup> {
       and(
         eq(messageSends.channel, "sms"),
         eq(messageSends.type, "initial_outreach"),
-        inArray(messagePresets.name, [...OFFER_PRESETS, "AI Draft"]),
+        inArray(messagePresets.systemKey, [...OFFER_PRESET_KEYS, ...AI_DRAFT_PRESET_KEYS]),
         isNotNull(messageSends.listingId),
         gte(messageSends.respondedAt, new Date(now - MAX_DAYS * DAY))
       )
@@ -61,7 +67,7 @@ export async function getPhotoOfferRepliesGroup(): Promise<FeedGroup> {
   const offer = new Map<string, { listingId: string; repliedAt: Date; done: boolean }>();
   for (const s of sends) {
     if (!s.agentId || !s.listingId || !s.respondedAt || offer.has(s.agentId)) continue;
-    if (s.preset === "AI Draft" && !AI_OFFER.test(s.body ?? "")) continue;
+    if (s.presetKey && AI_DRAFT_PRESET_KEYS.includes(s.presetKey) && !AI_OFFER.test(s.body ?? "")) continue;
     offer.set(s.agentId, { listingId: s.listingId, repliedAt: s.respondedAt, done: s.result !== "pending" });
   }
   if (offer.size === 0) return group;

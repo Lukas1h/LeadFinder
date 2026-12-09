@@ -37,14 +37,17 @@ const TZ = "America/Los_Angeles";
 const MIN_GAP_DAYS = 10;
 const LOOKAHEAD_DAYS = 7;
 /**
- * The template whose sends mean they've had the offer: the feed's own preset,
- * matched by its stable system_key (it may be renamed), and the older email
- * preset it replaced, which has no system_key and is matched by its old name.
- * Either counts, so history already in message_sends keeps marking agents as
- * offered even after the preset is renamed.
+ * The templates whose sends mean they've had the offer: the feed's own preset,
+ * and the older email and archived sms presets it replaced, all matched by
+ * their stable system_key (never display name, so a rename can't break this).
+ * Any counts, so history already in message_sends keeps marking agents as
+ * offered even after a preset is renamed.
  */
-const DRONE_PRESET_KEYS = new Set<string>([FEED_TEMPLATE_NAMES.droneOffers]);
-const DRONE_PRESET_NAMES = new Set<string>(["Follow-up: free drone shots"]);
+const DRONE_PRESET_KEYS = new Set<string>([
+  FEED_TEMPLATE_NAMES.droneOffers,
+  "Follow-up: free drone shots",
+  "Follow-up: free drone shots (archived)",
+]);
 
 /**
  * Towns that are one stop, and what a drive there passes through. By hand,
@@ -146,7 +149,6 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
         agentId: messageSends.agentId,
         sentAt: messageSends.sentAt,
         respondedAt: messageSends.respondedAt,
-        preset: messagePresets.name,
         presetKey: messagePresets.systemKey,
       })
       .from(messageSends)
@@ -187,7 +189,6 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
       bump(lastIn, s.agentId, s.respondedAt.getTime());
     }
     if (s.presetKey && DRONE_PRESET_KEYS.has(s.presetKey)) offered.add(s.agentId);
-    else if (s.preset && DRONE_PRESET_NAMES.has(s.preset)) offered.add(s.agentId);
   }
   for (const i of interactions) {
     bump(lastTouch, i.agentId, i.at.getTime());
