@@ -111,8 +111,7 @@ before calling it. The main ones:
 | Activity | `GET activity` (read-only; `?days=` default 14, `?agent=` name filter): one timeline across interactions, message sends/responds, gallery views, portfolio sessions/events and booking milestones, plus attention items — invoices waiting for payment with each job's last gallery view, jobs shot but not invoiced, and open reminders. No pipeline, follow-up feeds or reply triage. For the assistant's periodic check-ins. |
 | Follow Up | `GET follow-up` (feeds, stats, day/week counter) |
 | Finances | `GET finances`, `finances/trips`, `finances/expenses`, `finances/jobs`, `finances/taxes`, `finances/settings`, `finances/profit-first` (GET report, PATCH `{ profit, ownerPay, tax, opex }`), `finances/receipts/read` |
-| Portfolio pages | `portfolio-links`, `portfolio-links/[id]`, `/prefill`, `/catalog`, `/listing-photos`, `/before-after`, `/images`, `/overview` |
-| Photo editor | `photo-editor/listings`, `photo-editor/edit` |
+| Portfolio pages | `portfolio-links`, `portfolio-links/[id]`, `/prefill`, `/catalog`, `/images`, `/overview` |
 
 Anything that sends a message (`messages/[id]/reply`, `samples`,
 `quick-actions`) falls under hard rule 1.
@@ -131,8 +130,10 @@ checked nightly), `follow_up_at` / `follow_up_note`.
 
 `status` is one of `new, saved, contacted, replied, quoted, booked, passed,
 declined, outreach`. The Leads page shows only `new` listings that **don't
-already have a booking** (`src/app/leads-data.ts`). The Pipeline shows
-contacted onward.
+already have a booking** (`src/app/leads-data.ts`). Sending takes a listing
+off it — to `contacted`, or `outreach` when the preset is about the agent
+rather than the property. The Pipeline page (deleted 2026-12-08) used to list
+the rest; a sent listing is now seen through its agent.
 
 Priorities: weak photos first, no video second. Don't chase luxury with price
 floors.
@@ -646,39 +647,6 @@ badge next to the relationship badge wherever an agent appears (web
 Matching people: match on phone or email first. Names repeat (there are 60+
 Lisas), and one person can have a phone-only and an email-only record.
 
-**Meta lead ads** (since 2026-12-06, `src/lib/meta.ts`): the Sacramento
-Facebook/Instagram ads use an instant form. Two directions:
-- **In:** Meta's `leadgen` Page webhook posts to `/api/webhooks/meta`
-  (GET = subscribe handshake with `META_VERIFY_TOKEN`; POST signed
-  `X-Hub-Signature-256` with `META_APP_SECRET`). Each lead gets a
-  `meta_leads` row (`leadgen_id` unique, so Meta's retries are no-ops), then
-  its answers are fetched from the Graph API (`META_ACCESS_TOKEN`, Page or
-  system-user token with `leads_retrieval`) and stored (`field_data`, `name`,
-  `phone`, `email`, ad/ad set/campaign ids and names). The agent is matched by
-  phone, then email, and missing name/phone/email/`home_city` filled in; else
-  created. A form fill moves `cold`/`warm`/`declined`/`ignored` to
-  `interested` (it's a raised hand). An inbound `other` interaction ("Filled
-  out the Meta instant form (campaign / ad). <custom answers>") is logged and
-  Lukas gets a "New Meta lead" push. **Nothing is sent to the agent**: he
-  contacts them himself (hard rule 1).
-- **Out:** CRM stage events to Meta's Conversions API on the dataset the
-  forms use (`META_DATASET_ID`; token `META_CAPI_ACCESS_TOKEN`, else
-  `META_ACCESS_TOKEN`), `action_source: system_generated`, matched on
-  `user_data.lead_id` (plus hashed email/phone): **Lead** on intake
-  (`lead_event_sent_at`), **Booked** once that agent has a booking created
-  after the form fill (`booking_id`, `booked_event_sent_at`, value = the
-  booking's line-item total in USD; `booked_event_error` if Meta refused).
-  Set the ad set's goal to Conversion leads with "Booked" as the stage and
-  Meta optimizes for agents who book.
-- **When:** `createBooking` (web, iPhone) and MCP `create_booking` call
-  `reportBookedForAgent` right after; the `meta` cron (every 15 min) retries
-  leads whose answers didn't load (`fetch_error`, up to 5 `fetch_attempts`)
-  and catches bookings whose contact was set later, for leads from the last
-  90 days. Without the env vars nothing is sent (`META_TEST_EVENT_CODE` routes
-  events to Events Manager's Test events).
-- Query: `select name, phone, campaign_name, received_at, booked_event_sent_at
-  from meta_leads order by received_at desc`.
-
 ### Messages and contact history
 
 - `message_presets` / `message_preset_variants`: text and email templates,
@@ -743,7 +711,15 @@ Facebook/Instagram ads use an instant form. Two directions:
   sends since the group last changed count: a variant added or restored, or a
   weight or market edited (`rotation_since`, null = `created_at`; set it
   yourself when changing `enabled` or `weight` in SQL), so a change takes
-  effect without catching up on history. Stats still count every send. A variant's
+  effect without catching up on history. Stats still count every send. Archived
+  templates and variants (`message_presets.archived_at` /
+  `message_preset_variants.archived_at`) are hidden from the Messaging lists in
+  one collapsed "Archived (N)" section with an Unarchive button, never rotated,
+  and never read by the send dialogs, queue, follow-up feeds or MCP list tools;
+  their `message_sends` rows stay because they're those agents' contact
+  history. Deleting a variant that has sends archives it (`archived_at` plus
+  `enabled` false) rather than removing it, and unarchiving a variant leaves it
+  disabled so it has to be switched back on deliberately. A variant's
   `skip_second_message` leaves off the template's `second_message` for that
   variant (send dialog, iPhone app and queue); "No second text" on the variant form. Out-of-state market pricing sheets print that market's number
   (`resolveLukasPhone`; Oregon sheets keep 541). Placeholders include `{{firstName}}`,
@@ -751,10 +727,13 @@ Facebook/Instagram ads use an instant form. Two directions:
   `{{bundlePrice}}` (the send's market's prices), `{{recentWork}}`, `{{portfolioLink}}` (`src/lib/messageTemplate.ts`;
   in the "Portfolio link" template's second text, and in emails: since
   2026-12-07 an email's `{{portfolioLink}}` is filled as it sends with the
-  agent's newest portfolio link, else a new one made as the builder would
-  prefill it — `src/lib/portfolioLinkEmail.ts`, on every email send path:
-  reply quick actions, both compose dialogs, the MCP email tools; with no
-  agent it's lukashahn.media). The "Samples + portfolio link" email (a quick
+  agent's newest existing portfolio link and never makes one (since
+  2026-12-08 one link per agent) — `src/lib/portfolioLinkEmail.ts`, on every
+  email send path: reply quick actions, both compose dialogs, the MCP email
+  tools. With no agent, or an agent with no link, the send fails with
+  "No portfolio link for <agent name>, make one first" and nothing goes out;
+  the quick-action preview shows that sentence instead of a URL). The
+  "Samples + portfolio link" email (a quick
   action next to "Response to Text Message") uses it: regular variant A says
   flash photography and signs with 541 (local, regional, coast — Christian
   shoots flash); "Portland A" (971) and "Sacramento A" (916) drop the flash
@@ -764,7 +743,8 @@ Facebook/Instagram ads use an instant form. Two directions:
   (`EmailQuickSendView`): the address (prefilled, editable; a different one
   replaces theirs on send unless another agent has it), then the Create
   portfolio summary when the template has `{{portfolioLink}}`
-  (`usesPortfolioLink`; Next makes or saves the link), then the exact email
+  (`usesPortfolioLink`; Next saves or opens their newest link, never a
+  duplicate), then the exact email
   from `POST /api/app/v1/messages/:id/quick-actions/:presetId/preview`, then
   Send (the same POST without /preview, with `portfolioLinkId` and the
   previewed `variantId`). `{{area}}` is the send's
@@ -1301,9 +1281,17 @@ The funnel: cold text → reply → samples (email template variant C, or a
 personal portfolio link) → the agent saves his contact → a booking when their
 next listing comes up (usually 1–4 weeks after first contact).
 
-- `portfolio_links`: one personal page per agent (`slug`, `agent_id`,
-  `content` JSON with photos, video, houses and an optional before/after),
-  sent as `lukashahn.media/portfolio/<slug>`. Since 2026-12-01 a new slug is
+- `portfolio_links`: one personal page per agent: their newest link
+  (`created_at`, then id, descending). `slug`, `agent_id`,
+  `content` JSON with photos, video and houses,
+  sent as `lukashahn.media/portfolio/<slug>`. Since 2026-12-08 a new-link flow
+  for an agent who already has one returns/opens that link instead (the web
+  goes to `/portfolio-links/<id>/edit`), and an older duplicate's public slug
+  307-redirects to the agent's newest link before any view is counted or
+  tracker runs, so visits and sessions land on the newest one (proxy.ts and
+  `src/app/portfolio/[slug]`; `newestPortfolioLinkForAgent` in
+  `src/lib/portfolioLink.ts`). `agent_id` null links are unaffected: they
+  belong to nobody, so several can exist. Since 2026-12-01 a new slug is
   three lowercase letters with exactly one vowel and no q/x/y/z ("saf",
   "toj"; 4,335 of them, a few rude ones blocked; `uniqueSlug` in
   `src/lib/portfolioLink.ts`). Earlier links keep their word slugs (from
@@ -1315,25 +1303,29 @@ next listing comes up (usually 1–4 weeks after first contact).
   `r.lukashahn.media/<slug>`, 4 chars as `r.lukashahn.media/portfolio?i=<slug>`.
   The page never shows who it's for.
 - Sending one: the **Portfolio link** quick action (first on every outreach
-  text template) opens the builder for that agent; after saving, **Text it to
+  text template) opens the builder for that agent; an agent who already has a
+  link opens its editor instead. After saving, **Text it to
   …** sends two texts: the template body ("Thanks!") then its second
-  message, the link plus a line. Web opens Messages with the first and copies
-  the second. On the iPhone every message to an agent gets a **Create
+  message, the agent's newest link plus a line. Web opens Messages with the
+  first and copies the second. On the iPhone every message to an agent gets a **Create
   portfolio** quick action, whether or not its template lists Portfolio link
   (the app adds it; the API still hides the template's own builder action from
   the app). It opens a short summary of the page it would make (area template,
-  listings, toggles from `/prefill`): **Send** creates the link and sends both
-  texts in turn, then closes back to the message history; **Edit** opens the
-  builder on that unsaved page (`.draft` start, Done hands it back) and a link
+  listings, toggles from `/prefill`): **Send** saves the link (their newest
+  existing, else a new first one) and sends both texts in turn, then closes
+  back to the message history; **Edit** opens the
+  builder on that page (`.draft` start, Done hands it back) and a link
   already made by a cancelled Send is re-saved before texting
   (`GET`/`POST /api/app/v1/portfolio-links/[id]/text`; create/save return the
-  link `id`). Recorded by
+  link `id`). If the agent has no link the text send fails with
+  "No portfolio link for <agent name>, make one first" and nothing is queued.
+  Recorded by
   `recordPortfolioLinkText` (replyActions.ts): one send in message history
   with both texts, and the agent's last message marked replied.
 - `portfolio_sessions` / `portfolio_events`: visits (active seconds, scroll
   depth) and actions (`save_contact`, `book_shoot`, …). Each action sends him
   a push notification.
-- `portfolio_images`: stored before/after photos. `portfolio_town_images`:
+- `portfolio_images`: stored page images (link previews and town photos). `portfolio_town_images`:
   per-town hero images.
 - `portfolio_templates`: area defaults for the builder (`name`, `towns` text[]
   lowercased, `content` = listings, showOffer, showTourOfHomes, video,
@@ -1471,40 +1463,6 @@ next listing comes up (usually 1–4 weeks after first contact).
 - `/api/area/vcard` is the main site's own "Save contact" card (no market,
   541 number, every area in its note).
 
-### Other verticals (roofing)
-
-Side niches outside real estate, started 2026-11-18 with roofing companies
-(~60 within a 1–2 hour drive) as a winter test. **Kept completely apart from
-the agent funnel on purpose**: no agents, messages, queue, follow-ups,
-activity feed or funnel stats touch it, and it's web only (sidebar **Other
-verticals** → `/verticals`, not in the iPhone app or mobile tabs). Lukas texts
-the companies himself and tracks who he texted on his phone.
-
-- Content per vertical is config, not data: `VERTICALS` in
-  `src/lib/verticals.ts` (path, header subtitle "Photo, Video & Aerial",
-  headline, photos, video, tiles, packages, optional first-job offer, vCard
-  note). Roofing pricing: Single job $300 is the highlighted "Most booked"
-  box, Monthly $1,000 for up to 4 jobs under it; no offer for now
-  (`offer: null`). Photos: Lukas's 14 drone shots in his order,
-  `public/vertical/roofing/rf-01…14.jpg` (2048px), laid out wide photo + grid
-  of six, twice; a `video` loops above them. `/vertical/` is excluded from the
-  proxy matcher and forwarded by the main site, like `/agent-page/`.
-- `vertical_links` (one per company: `vertical`, word `slug`, `company`,
-  `contact_name`, `phone`, `area`, `notes`, view counts),
-  `vertical_sessions`, `vertical_events` (`save_contact`, `text_me`, …) —
-  copies of the portfolio trio. Made with **Create portfolio** on
-  `/verticals/roofing`, which lists each link's visits, time, scroll and
-  Saved contact / Texted you.
-- Page: `lukashahn.media/roofing/<word>` (the main site forwards `/roofing/*`,
-  `/api/vertical/*` and `/vertical/*` to `r.lukashahn.media`); `src/app/roofing/[slug]`.
-  Never names the company; the sign-off uses `contact_name`. `?preview=1`
-  isn't a visit. Tracking `POST /api/vertical/[slug]/track`, contact card
-  `/api/vertical/[slug]/vcard` (Hahn Media, title = the subtitle). Push on
-  view, Save contact and Text me (`notifyVerticalView` /
-  `notifyVerticalAction`), linking to `/verticals/<vertical>`.
-- A new vertical = a `VERTICALS` entry, a `src/app/<path>/[slug]` page
-  reusing the shared component, and a `/<path>/:slug` forward on the main site.
-
 ### Finances
 
 The app is the books (since 2026-10-16).
@@ -1591,10 +1549,7 @@ from portfolio_links l left join agents a on a.id=l.agent_id order by l.created_
 | Schedule | `src/lib/scheduleItems.ts`, `src/app/schedule/` |
 | Follow Up | `src/app/follow-up/` |
 | Portfolio pages | `src/app/portfolio/[slug]/`, `src/app/portfolio-links/`, `src/lib/portfolioLink.ts` |
-| Other verticals | `src/lib/verticals.ts`, `src/app/verticals/`, `src/app/roofing/[slug]/`, `src/app/api/vertical/` |
 | Finances | `src/lib/finance/`, `src/app/finances/` |
-| Photo editor (Gemini; two presets: Bright interior, Sunset exterior) | `src/lib/photoPresets.ts`, `src/lib/photoEdit.ts`, `src/app/photo-editor/` |
-| Meta lead ads (webhook in, Conversions API out) | `src/lib/meta.ts`, `src/app/api/webhooks/meta/`, `src/app/api/cron/meta/` |
 | Push to Lukas's devices | `src/lib/push.ts`, `scripts/notify-me.mjs` |
 | MCP tools (same rules, for reference) | `src/mcp/tools/` |
 | Crons | `vercel.json`, `src/app/api/cron/` |

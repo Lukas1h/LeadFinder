@@ -225,17 +225,46 @@ export async function toggleVariant(id: string, enabled: boolean) {
   revalidatePath("/messaging");
 }
 
+/** Hides a variant instead of deleting it, keeping its sends — see messagePresetVariants.archivedAt. */
+export async function archiveVariant(id: string) {
+  await db
+    .update(messagePresetVariants)
+    .set({ archivedAt: new Date(), enabled: false })
+    .where(eq(messagePresetVariants.id, id));
+  revalidatePath("/messaging");
+}
+
+/** Brings an archived variant back into the lists, still disabled until Lukas switches it on. */
+export async function unarchiveVariant(id: string) {
+  await db.update(messagePresetVariants).set({ archivedAt: null }).where(eq(messagePresetVariants.id, id));
+  revalidatePath("/messaging");
+}
+
+/** Brings an archived preset back into the lists. */
+export async function unarchivePreset(id: string) {
+  await db.update(messagePresets).set({ archivedAt: null }).where(eq(messagePresets.id, id));
+  revalidatePath("/messaging");
+}
+
 export async function deleteVariant(id: string) {
   const [sent] = await db
     .select({ id: messageSends.id })
     .from(messageSends)
     .where(eq(messageSends.variantId, id))
     .limit(1);
-  if (sent) return { error: "This variant has send history — disable it instead of deleting." };
+  if (sent) {
+    // Its sends are the contact history for those agents; hide it instead.
+    await db
+      .update(messagePresetVariants)
+      .set({ archivedAt: new Date(), enabled: false })
+      .where(eq(messagePresetVariants.id, id));
+    revalidatePath("/messaging");
+    return { error: null, archived: true };
+  }
 
   await db.delete(messagePresetVariants).where(eq(messagePresetVariants.id, id));
   revalidatePath("/messaging");
-  return { error: null };
+  return { error: null, archived: false };
 }
 
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
@@ -328,6 +357,7 @@ export async function listPresets(): Promise<PresetSummary[]> {
         market: messagePresetVariants.market,
       })
       .from(messagePresetVariants)
+      .where(isNull(messagePresetVariants.archivedAt))
       .orderBy(messagePresetVariants.createdAt),
   ]);
   return presets.map((p) => ({

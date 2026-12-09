@@ -114,7 +114,7 @@ export function BookedList({ bookings }: { bookings: BookingWithDetails[] }) {
     return (
       <div className="flex flex-col items-center justify-center gap-3 text-center py-16 text-muted-foreground">
         <CalendarCheck className="size-8" />
-        <p>Nothing booked yet — mark a lead booked from the Pipeline, or add one directly here.</p>
+        <p>Nothing booked yet — book a lead from the Leads page, or add one directly here.</p>
         <BookingForm
           trigger={
             <Button>

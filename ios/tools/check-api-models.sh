@@ -48,7 +48,6 @@ if [ -n "$LINK_ID" ]; then
   AGENT_ID="$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["agent"]; print(a["id"] if a else "")' "$WORK/portfolio-edit.json")"
   if [ -n "$AGENT_ID" ]; then
     curl -sf -H "Authorization: Bearer $SECRET" "$BASE/api/app/v1/portfolio-links/prefill?agent=$AGENT_ID" -o "$WORK/portfolio-prefill.json"
-    curl -sf -H "Authorization: Bearer $SECRET" "$BASE/api/app/v1/portfolio-links/listing-photos?agent=$AGENT_ID" -o "$WORK/portfolio-photos.json"
   fi
 fi
 curl -sf -H "Authorization: Bearer $SECRET" "$BASE/api/app/v1/portfolio-links/agents?q=an" -o "$WORK/portfolio-agents.json"
@@ -135,7 +134,6 @@ allOK = check("portfolio-catalog", "\(dir)/portfolio-links-catalog.json", Portfo
 allOK = checkIfThere("portfolio-activity", "\(dir)/portfolio-activity.json", PortfolioActivityResponse.self) && allOK
 allOK = checkIfThere("portfolio-edit", "\(dir)/portfolio-edit.json", PortfolioEditResponse.self) && allOK
 allOK = checkIfThere("portfolio-prefill", "\(dir)/portfolio-prefill.json", PortfolioPrefill.self) && allOK
-allOK = checkIfThere("portfolio-photos", "\(dir)/portfolio-photos.json", PortfolioListingPhotosResponse.self) && allOK
 allOK = check("portfolio-agents", "\(dir)/portfolio-agents.json", AgentsList.self) && allOK
 allOK = check("portfolio-jobs", "\(dir)/portfolio-jobs.json", JobsList.self) && allOK
 exit(allOK ? 0 : 1)

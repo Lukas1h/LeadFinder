@@ -31,7 +31,6 @@ import {
 import {
   DEFAULT_CHAT_DB,
   fetchOutboundAfter,
-  fetchRecentOutboundTo,
   fetchRowsAfter,
   getFirstRowIdSinceDays,
   getMaxRowId,
@@ -42,6 +41,7 @@ import {
   sampleAttributedBodies,
   sameHandle,
 } from "./lib/chatdb.mjs";
+import { selectLineMessages } from "./lib/line-threads.mjs";
 import { createLogger, maskHandle, sanitizeMessage } from "./lib/log.mjs";
 import {
   checkSmsSender,
@@ -1286,44 +1286,22 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         const parsed = rowsToMessages(rows);
         const lastRowId = parsed.lastRowId;
         // On a shared Apple ID (Lukas's main one) this user sees every
-        // personal text: upload only conversations on the line's own number.
-        // RCS can move a conversation to the iPhone's other line: the reply
-        // (and later sends) name that number, not the line's. If the line has
-        // ever texted the handle from its own number, the whole thread belongs
-        // to it — that is what brings Cynthia's and Diana's replies back.
+        // personal text. A handle is the line's once the 971 has texted it,
+        // but the thread starts at that first 971 outbound: RCS replies and
+        // later sends in the thread carry the 541 and must stay, while
+        // Lukas's personal history before the first 971 text must not.
         let selected = parsed.messages;
         if (config.onlyLineMessages) {
-          const onLine = (message) =>
-            sentFromLine(
-              { account: message.lineAccount, destinationCallerId: message.lineCallerId },
-              config.expectedPhone,
-              null,
-            ).ok;
-          const lineThreads = new Set();
-          for (const message of parsed.messages) {
-            if (onLine(message)) {
-              lineThreads.add(message.handle);
-              continue;
-            }
-            if (lineThreads.has(message.handle)) continue;
-            try {
-              const history = await fetchRecentOutboundTo(message.handle);
-              if (
-                history.some((row) =>
-                  sentFromLine(
-                    { account: row.account, destinationCallerId: row.destinationCallerId },
-                    config.expectedPhone,
-                    null,
-                  ).ok
-                )
-              ) {
-                lineThreads.add(message.handle);
-              }
-            } catch (err) {
-              logChatError(err);
-            }
+          try {
+            selected = await selectLineMessages(parsed.messages, {
+              expectedPhone: config.expectedPhone,
+            });
+          } catch (err) {
+            // Do not advance the cursor past rows whose cutoff we could not
+            // read; the next ingest pass retries them.
+            logChatError(err);
+            return;
           }
-          selected = parsed.messages.filter((message) => onLine(message) || lineThreads.has(message.handle));
         }
         const messages = selected.map(
           ({ lineCallerId: _lineCallerId, lineAccount: _lineAccount, ...message }) => message,

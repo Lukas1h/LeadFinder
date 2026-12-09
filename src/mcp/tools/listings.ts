@@ -159,7 +159,6 @@ export function registerListingTools(server: McpServer): void {
       if (!full) return errorText("Couldn't fetch that listing from Zillow — it may be off-market or the URL is stale");
 
       const inserted = await insertAndEnrichListings([{ ...full, sourceLabel: "MCP import", status: "saved" }], {
-        notificationUrl: "/pipeline",
         agentAlreadyFetched: true,
       });
       if (inserted === 0) return errorText("Listing was not inserted (likely a duplicate zpid race) — try again");

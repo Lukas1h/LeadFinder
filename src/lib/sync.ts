@@ -296,8 +296,7 @@ export async function retryMissingPhotoScores(limit = SCORE_RETRY_LIMIT): Promis
  * a redundant Zillapi credit.
  *
  * notificationUrl overrides where the resulting push notification links to
- * — see the comment on notifyNewListings. Manual imports (status "saved")
- * pass "/pipeline"; everything else defaults to "/".
+ * — see the comment on notifyNewListings. Everything defaults to "/".
  */
 export async function insertAndEnrichListings(
   candidates: NewListing[],
@@ -427,11 +426,11 @@ export async function insertAndEnrichListings(
     // The cron route and the AgentMail webhook both land here with no
     // Server Action of their own to revalidate on the way out. Pages
     // themselves render fresh on every request now (see the comment in
-    // src/app/pipeline/page.tsx), but the CLIENT-side router cache doesn't
+    // src/app/page.tsx), but the CLIENT-side router cache doesn't
     // know that — 'layout' (not per-page) purges it, so an already-open PWA
     // session doesn't keep serving an older client-cached copy of a page
-    // after the server-side data is fresh, which is what made the Pipeline
-    // page look stale after a Shortcut import before this was added.
+    // after the server-side data is fresh, which is what made a list page
+    // look stale after a Shortcut import before this was added.
     revalidatePath("/", "layout");
   }
 

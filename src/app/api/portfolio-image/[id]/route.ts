@@ -6,7 +6,7 @@ import { portfolioImages } from "@/db/schema";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * A before/after photo uploaded in the agent page builder — public (it's on
+ * A portfolio image uploaded in the agent page builder — public (it's on
  * the agent page), keyed by its unguessable id. Never changes once uploaded.
  */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {

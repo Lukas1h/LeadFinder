@@ -8,7 +8,6 @@ import { resolveAgentId, attributeBookingToSend } from "@/lib/agentIdentity";
 import { initialStage } from "@/lib/bookingStage";
 import { refreshBookingAirspace } from "@/lib/airspace";
 import { geocodeBooking } from "@/lib/geocode";
-import { reportBookedForAgent } from "@/lib/meta";
 import { broadcastPush } from "@/lib/push";
 import { addDays, formatScheduleDay, todayScheduleDate, toScheduleDateTime } from "@/lib/schedule";
 import { getAreaPage, areaPageContent } from "@/lib/areaPages";
@@ -263,7 +262,6 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
 
   after(() => refreshBookingAirspace(booking.id));
   after(() => geocodeBooking(booking.id));
-  after(() => reportBookedForAgent(agentId));
 
   await broadcastPush({
     title: `${name} booked a shoot`,

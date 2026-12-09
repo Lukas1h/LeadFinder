@@ -78,6 +78,7 @@ That gives you:
     ├── attachments.test.mjs
     ├── attributedBody.test.mjs
     ├── helpers.test.mjs
+    ├── lineThreads.test.mjs
     ├── routing.test.mjs
     ├── rows.test.mjs
     └── sender.test.mjs
@@ -496,10 +497,12 @@ its macOS user (`pdx`) sees everything. Its config adds:
 ```
 
 - `onlyLineMessages` — upload only conversations the line owns, never
-  personal ones. RCS can move a thread to the iPhone's other line, so a row
-  whose `destination_caller_id` isn't the line's is still accepted when the
-  line has ever texted that handle from its own number
-  (`fetchRecentOutboundTo`).
+  personal ones. A handle belongs to the line once the 971 has texted it from
+  its own number; only rows dated at or after that first 971 outbound are
+  uploaded. RCS can move the reply (and later sends) to the iPhone's other
+  line, so those 541-tagged rows inside the thread are accepted, while
+  personal history before the first 971 text is not. Handles the 971 never
+  texted stay out (`fetchFirstOutboundTo`).
 - `smsFallback: false` — iMessage only; a non-iMessage number is reported
   "not delivered" (the iPhone holds two lines, so a relayed SMS could leave
   from the wrong one).

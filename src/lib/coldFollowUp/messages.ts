@@ -147,7 +147,8 @@ export async function loadColdPresetIds(): Promise<Map<string, ColdPresetRef>> {
         eq(messagePresets.enabled, true),
         // Archived presets are "deleted" on the Messaging page (schema.ts): not in use.
         isNull(messagePresets.archivedAt),
-        eq(messagePresetVariants.enabled, true)
+        eq(messagePresetVariants.enabled, true),
+        isNull(messagePresetVariants.archivedAt)
       )
     )
     .orderBy(messagePresets.name, messagePresetVariants.label);

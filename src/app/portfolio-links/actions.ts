@@ -23,11 +23,10 @@ import {
   type PortfolioListing,
 } from "@/db/schema";
 import { parseUserAgent } from "@/lib/galleryViews";
-import { largestPhotoUrl } from "@/lib/photoEdit";
 import { agentPageRegion } from "@/lib/agentPage";
 import { finishedJobs } from "@/lib/portfolioJobs";
 import { getSiteListingIds, getSiteListings } from "@/lib/siteListings";
-import { createPortfolioLink, portfolioUrl } from "@/lib/portfolioLink";
+import { createPortfolioLink, newestPortfolioLinkForAgent, portfolioUrl } from "@/lib/portfolioLink";
 
 export interface AgentMatch {
   id: string;
@@ -212,6 +211,13 @@ export async function createPortfolioLinkAction(
   agentId: string | null,
   content: PortfolioContent
 ): Promise<{ id: string; slug: string; url: string }> {
+  // One page per agent: an agent who already has one gets it back instead of
+  // a duplicate (the web's ?agent new-link page redirects to its editor before
+  // this runs; the iPhone API uses the returned id/url).
+  if (agentId) {
+    const existing = await newestPortfolioLinkForAgent(agentId);
+    if (existing) return { id: existing.id, slug: existing.slug, url: existing.url };
+  }
   // Left out (the iPhone builder doesn't know it): the area template decides.
   if (content.streetOnly === undefined || content.testimonialNameOnly === undefined) {
     const d = await templatePageFlags(content.area);
@@ -362,55 +368,6 @@ export async function getPortfolioActivity(linkId: string): Promise<PortfolioAct
       };
     }),
   };
-}
-
-const LISTING_PHOTO_HOSTS = /^(photos\.zillowstatic\.com|(www\.)?compass\.com)$/;
-
-/** A data: URL from the photo editor, or a listing photo URL fetched at its biggest size. */
-async function imageBytes(src: string): Promise<{ data: Buffer; mimeType: string }> {
-  const dataUrl = /^data:(image\/[a-z+]+);base64,(.+)$/i.exec(src);
-  if (dataUrl) return { mimeType: dataUrl[1], data: Buffer.from(dataUrl[2], "base64") };
-  const url = new URL(src);
-  if (url.protocol !== "https:" || !LISTING_PHOTO_HOSTS.test(url.hostname)) throw new Error("Not a listing photo");
-  let res = await fetch(largestPhotoUrl(src));
-  if (!res.ok) res = await fetch(src);
-  if (!res.ok) throw new Error("Couldn't fetch the original photo");
-  return { mimeType: res.headers.get("content-type") ?? "image/jpeg", data: Buffer.from(await res.arrayBuffer()) };
-}
-
-/** Saves a before/after (photo editor data URLs or listing photo URLs) as page images; returns their public URLs. */
-export async function saveBeforeAfter(input: { before: string; after: string }): Promise<{ beforeSrc: string; afterSrc: string }> {
-  const [before, after] = await Promise.all([imageBytes(input.before), imageBytes(input.after)]);
-  const rows = await db.insert(portfolioImages).values([before, after]).returning({ id: portfolioImages.id });
-  return { beforeSrc: `/api/portfolio-image/${rows[0].id}`, afterSrc: `/api/portfolio-image/${rows[1].id}` };
-}
-
-/**
- * The standalone photo editor's "Use on agent page": saves the before/after
- * and returns the builder URL with them filled in — and the listing's agent
- * picked, so the page is about their own listing.
- */
-export async function saveEditForAgentPage(input: { before: string; after: string; listingId: string | null }): Promise<{ href: string }> {
-  const { beforeSrc, afterSrc } = await saveBeforeAfter(input);
-  const params = new URLSearchParams({ before: beforeSrc.split("/").pop()!, after: afterSrc.split("/").pop()! });
-  if (input.listingId) {
-    const [listing] = await db.select({ agentId: listings.agentId }).from(listings).where(eq(listings.id, input.listingId));
-    if (listing?.agentId) params.set("agent", listing.agentId);
-  }
-  return { href: `/portfolio-links/new?${params}` };
-}
-
-/** Every photo from every listing of theirs on file, newest listing first — the builder's "Edit a photo from their listing". */
-export async function getAgentListingPhotos(agentId: string): Promise<{ label: string; photos: string[] }[]> {
-  const rows = await db
-    .select({ address: listings.address, city: listings.city, photos: listings.photos })
-    .from(listings)
-    .where(and(eq(listings.agentId, agentId), isNotNull(listings.photos)))
-    .orderBy(sql`${listings.listedAt} desc nulls last`, desc(listings.foundAt))
-    .limit(30);
-  return rows
-    .filter((r) => (r.photos?.length ?? 0) > 0)
-    .map((r) => ({ label: [r.address, r.city].filter(Boolean).join(", ") || "Listing", photos: r.photos! }));
 }
 
 /** An existing link, as the builder's starting state for editing it. */

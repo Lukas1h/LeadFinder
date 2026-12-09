@@ -29,10 +29,6 @@
       "schedule": "0 17 * * 1"
     },
     {
-      "path": "/api/cron/meta",
-      "schedule": "*/15 * * * *"
-    },
-    {
       "path": "/api/cron/imessage-lines",
       "schedule": "*/5 * * * *"
     }

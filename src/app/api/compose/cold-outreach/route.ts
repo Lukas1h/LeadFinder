@@ -2,7 +2,7 @@ import { attachmentsForMarket } from "@/lib/attachments";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { agents, messagePresets, messagePresetVariants, messageSends } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, isNull } from "drizzle-orm";
 import { sendEmail } from "@/lib/mailer";
 import { renderSubject, renderMessageBody } from "@/lib/messageTemplate";
 import { getMarkets } from "@/lib/marketsData";
@@ -69,12 +69,18 @@ export async function POST(request: NextRequest) {
       and(
         eq(messagePresets.channel, "email"),
         eq(messagePresets.type, "initial_outreach"),
-        eq(messagePresets.name, "Cold Outreach")
+        eq(messagePresets.name, "Cold Outreach"),
+        isNull(messagePresets.archivedAt)
       )
     );
   if (!preset) return NextResponse.json({ error: '"Cold Outreach" preset not found' }, { status: 500 });
 
-  const [variant] = await db.select().from(messagePresetVariants).where(eq(messagePresetVariants.presetId, preset.id));
+  const [variant] = await db
+    .select()
+    .from(messagePresetVariants)
+    .where(
+      and(eq(messagePresetVariants.presetId, preset.id), isNull(messagePresetVariants.archivedAt))
+    );
   if (!variant) return NextResponse.json({ error: "No variant for Cold Outreach preset" }, { status: 500 });
 
   const [existing] = await db.select().from(agents).where(eq(agents.email, email));

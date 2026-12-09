@@ -262,7 +262,7 @@ export async function importListingFromUrl(url: string): Promise<ImportListingRe
 
   const inserted = await insertAndEnrichListings(
     [{ ...full, sourceLabel: "Manual import", status: "saved" }],
-    { notificationUrl: "/pipeline", agentAlreadyFetched: true }
+    { agentAlreadyFetched: true }
   );
 
   revalidatePath("/", "layout");
@@ -310,7 +310,7 @@ export async function importListingsFromUrls(urls: string[]): Promise<ImportList
     .map((full) => ({ ...full, sourceLabel: "Manual import", status: "saved" as const }));
   failed += newZpids.length - candidates.length;
 
-  const inserted = await insertAndEnrichListings(candidates, { notificationUrl: "/pipeline", agentAlreadyFetched: true });
+  const inserted = await insertAndEnrichListings(candidates, { agentAlreadyFetched: true });
 
   revalidatePath("/", "layout");
 

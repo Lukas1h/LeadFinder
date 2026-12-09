@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { Plus, FlaskConical, Mail } from "lucide-react";
 import { db } from "@/db";
-import { getTableColumns, isNull } from "drizzle-orm";
+import { and, eq, getTableColumns, isNotNull, isNull } from "drizzle-orm";
 import { attachmentMetaSql } from "@/lib/attachments";
 import { messagePresets, messagePresetVariants, PRESET_TYPES, type PresetType, type MessageChannel } from "@/db/schema";
 import { ensureDefaultPresets, ensureAiDraftPresets } from "@/app/messageActions";
@@ -18,6 +18,7 @@ import { MessageHistoryCard } from "./MessageHistoryCard";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { PresetsSkeleton } from "./loading";
+import { ArchivedTemplates } from "./ArchivedTemplates";
 
 const { attachments: _files, ...presetColumnsWithoutFiles } = getTableColumns(messagePresets);
 
@@ -37,13 +38,23 @@ export default function MessagingPage() {
 }
 
 async function MessagingContent() {
-  // Deliberately NOT "use cache" — see the comment in src/app/pipeline/page.tsx.
+  // Deliberately NOT "use cache" — see the comment in src/app/page.tsx.
 
   await ensureDefaultPresets();
   await Promise.all(PRESET_TYPES.map((type) => ensureAiDraftPresets(type)));
   await ensureDefaultEmailPreset();
 
-  const [storedPresets, variants, statsByVariant, messagingStats, recentSends, goal, mk] = await Promise.all([
+  const [
+    storedPresets,
+    variants,
+    archivedPresets,
+    archivedVariants,
+    statsByVariant,
+    messagingStats,
+    recentSends,
+    goal,
+    mk,
+  ] = await Promise.all([
     // Names and sizes only: the files themselves are megabytes per template,
     // and reading them on every page view used up the database's monthly
     // network allowance (2026-12-07).
@@ -52,7 +63,29 @@ async function MessagingContent() {
       .from(messagePresets)
       .where(isNull(messagePresets.archivedAt))
       .orderBy(messagePresets.createdAt),
-    db.select().from(messagePresetVariants).orderBy(messagePresetVariants.createdAt),
+    db
+      .select()
+      .from(messagePresetVariants)
+      .where(isNull(messagePresetVariants.archivedAt))
+      .orderBy(messagePresetVariants.createdAt),
+    db
+      .select({ id: messagePresets.id, name: messagePresets.name, channel: messagePresets.channel })
+      .from(messagePresets)
+      .where(isNotNull(messagePresets.archivedAt))
+      .orderBy(messagePresets.createdAt),
+    // Variants of an archived preset come back with the preset, so they're
+    // listed there rather than as rows of their own.
+    db
+      .select({
+        id: messagePresetVariants.id,
+        label: messagePresetVariants.label,
+        body: messagePresetVariants.body,
+        presetName: messagePresets.name,
+      })
+      .from(messagePresetVariants)
+      .innerJoin(messagePresets, eq(messagePresets.id, messagePresetVariants.presetId))
+      .where(and(isNotNull(messagePresetVariants.archivedAt), isNull(messagePresets.archivedAt)))
+      .orderBy(messagePresetVariants.createdAt),
     computeVariantStats(),
     computeMessagingStats(),
     getRecentMessageSends(),
@@ -82,6 +115,24 @@ async function MessagingContent() {
   // Every market, any status: a paused market's variants still show their
   // label, and the dropdown still lets a variant keep its market.
   const markets = mk.all.map((m) => ({ key: m.key, label: m.label }));
+  // Hidden from the lists above, kept here read-only so their send history
+  // (and the wording) isn't lost.
+  const archivedItems = [
+    ...archivedPresets.map((p) => ({
+      kind: "preset" as const,
+      id: p.id,
+      name: p.name,
+      detail: p.channel === "sms" ? "SMS template" : "Email template",
+      body: null,
+    })),
+    ...archivedVariants.map((v) => ({
+      kind: "variant" as const,
+      id: v.id,
+      name: v.label,
+      detail: `Variant of ${v.presetName}`,
+      body: v.body,
+    })),
+  ];
 
   return (
     <>
@@ -130,6 +181,13 @@ async function MessagingContent() {
         statsByVariant={statsByVariant}
         markets={markets}
       />
+
+      {archivedItems.length > 0 && (
+        <>
+          <Separator className="my-8" />
+          <ArchivedTemplates items={archivedItems} />
+        </>
+      )}
     </>
   );
 }

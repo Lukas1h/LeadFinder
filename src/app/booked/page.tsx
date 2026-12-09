@@ -16,7 +16,7 @@ export default function BookedPage() {
 }
 
 async function BookedContent() {
-  // Deliberately NOT "use cache" — see the comment in src/app/pipeline/page.tsx.
+  // Deliberately NOT "use cache" — see the comment in src/app/page.tsx.
 
   const withDetails = await loadBookingsWithDetails();
 

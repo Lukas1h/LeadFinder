@@ -23,14 +23,14 @@ export async function rotationSendCounts(): Promise<Map<string, RotationEntry>> 
     with g as (
       select preset_id, coalesce(market, '') as m, max(coalesce(rotation_since, created_at)) as since
       from message_preset_variants
-      where enabled
+      where enabled and archived_at is null
       group by 1, 2
     )
     select v.id, v.weight, count(s.id)::int as n
     from message_preset_variants v
     join g on g.preset_id = v.preset_id and g.m = coalesce(v.market, '')
     left join message_sends s on s.variant_id = v.id and s.sent_at >= g.since
-    where v.enabled
+    where v.enabled and v.archived_at is null
     group by v.id, v.weight
   `);
   return new Map(

@@ -13,7 +13,7 @@ import { SourceForm } from "./SourceForm";
 import { EmailSourceCard } from "./EmailSourceCard";
 import { EmailAccountsCard } from "./EmailAccountsCard";
 import { NotificationsCard } from "./NotificationsCard";
-import { PipelineSettingsCard } from "./PipelineSettingsCard";
+import { FollowUpSettingsCard } from "./FollowUpSettingsCard";
 import { ImportShortcutCard } from "./ImportShortcutCard";
 import { Button } from "@/components/ui/button";
 import { SettingsSkeleton } from "./loading";
@@ -29,7 +29,7 @@ export default function SettingsPage() {
 }
 
 async function SettingsContent() {
-  // Deliberately NOT "use cache" — see the comment in src/app/pipeline/page.tsx.
+  // Deliberately NOT "use cache" — see the comment in src/app/page.tsx.
 
   const inboxAddress = process.env.AGENTMAIL_INBOX_ADDRESS ?? null;
   // Only shown in the accounts card so the fallback is visible when every
@@ -71,7 +71,7 @@ async function SettingsContent() {
 
       <EmailAccountsCard accounts={mailboxes} envFallbackEmail={envSenderEmail} />
 
-      <PipelineSettingsCard followUpAfterDays={followUpAfterDays} />
+      <FollowUpSettingsCard followUpAfterDays={followUpAfterDays} />
 
       <header className="mb-4 flex items-end justify-between gap-4 flex-wrap">
         <h2 className="text-xl font-semibold tracking-tight text-foreground -mb-2">Sources</h2>

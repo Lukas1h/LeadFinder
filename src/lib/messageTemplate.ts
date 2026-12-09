@@ -18,8 +18,10 @@ export const PHOTOS_MARKER = "{{photos}}";
 export const RECENT_WORK_MARKER = "{{recentWork}}";
 /**
  * The agent's portfolio page link: in the "Portfolio link" template's second
- * text (replyActions.ts: portfolioLinkTexts), and in emails, where it's made
- * as the email sends (lib/portfolioLinkEmail.ts).
+ * text (replyActions.ts: portfolioLinkTexts), and in emails, where it's filled
+ * with their newest existing link as the email sends (lib/portfolioLinkEmail.ts).
+ * Never makes a link: an agent with none fails the send with "No portfolio link
+ * for …, make one first".
  */
 export const PORTFOLIO_LINK_MARKER = "{{portfolioLink}}";
 

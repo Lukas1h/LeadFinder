@@ -17,7 +17,7 @@ import {
   type Listing,
   type Agent,
 } from "@/db/schema";
-import { and, count, eq, sum } from "drizzle-orm";
+import { and, count, eq, isNull, sum } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import {
   DEFAULT_COLD_EMAIL_SUBJECT,
@@ -147,7 +147,9 @@ export async function getComposeEmailOptions(listingContext?: {
     eq(messagePresets.channel, "email"),
     eq(messagePresets.enabled, true),
     eq(messagePresets.aiGenerated, false),
+    isNull(messagePresets.archivedAt),
     eq(messagePresetVariants.enabled, true),
+    isNull(messagePresetVariants.archivedAt),
   ];
   if (listingContext) conditions.push(eq(messagePresets.type, listingContext.type));
 
@@ -283,7 +285,8 @@ async function getAiEmailPreset(type: PresetType) {
         eq(messagePresets.type, type),
         eq(messagePresets.channel, "email"),
         eq(messagePresets.aiGenerated, true),
-        eq(messagePresets.enabled, true)
+        eq(messagePresets.enabled, true),
+        isNull(messagePresets.archivedAt)
       )
     );
   return preset ?? null;
@@ -326,7 +329,8 @@ async function buildAiEmailDraftOption(
         eq(messagePresets.type, type),
         eq(messagePresets.channel, "email"),
         eq(messagePresets.aiGenerated, true),
-        eq(messagePresets.enabled, true)
+        eq(messagePresets.enabled, true),
+        isNull(messagePresets.archivedAt)
       )
     );
   if (!preset) return null;
@@ -436,7 +440,9 @@ export async function sendListingEmail(input: SendListingEmailInput): Promise<{ 
     // {{portfolioLink}}: the listing's agent's page, else whoever has this address.
     const [listing] = await db.select({ agentId: listings.agentId }).from(listings).where(eq(listings.id, input.listingId));
     const [byEmail] = listing?.agentId ? [] : await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
-    body = await fillPortfolioLink(body, listing?.agentId ?? byEmail?.id ?? null);
+    const filled = await fillPortfolioLink(body, listing?.agentId ?? byEmail?.id ?? null, input.agentName);
+    if ("error" in filled) return { error: filled.error };
+    body = filled.text;
   }
 
   const [preset] = await db
@@ -619,7 +625,9 @@ export async function sendComposeEmail(input: SendComposeEmailInput): Promise<{ 
   if (!body) return { error: "Message body is required" };
   if (body.includes(PORTFOLIO_LINK_MARKER)) {
     const [known] = await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
-    body = await fillPortfolioLink(body, known?.id ?? null);
+    const filled = await fillPortfolioLink(body, known?.id ?? null, name);
+    if ("error" in filled) return { error: filled.error };
+    body = filled.text;
   }
 
   const [preset] = await db

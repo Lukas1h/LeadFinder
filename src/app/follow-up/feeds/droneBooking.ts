@@ -62,7 +62,14 @@ export async function getDroneBookingGroup(): Promise<FeedGroup> {
       .select({ body: messagePresetVariants.body, secondMessage: messagePresets.secondMessage })
       .from(messagePresetVariants)
       .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
-      .where(and(eq(messagePresets.name, PRESET_NAME), eq(messagePresetVariants.enabled, true)))
+      .where(
+        and(
+          eq(messagePresets.name, PRESET_NAME),
+          isNull(messagePresets.archivedAt),
+          eq(messagePresetVariants.enabled, true),
+          isNull(messagePresetVariants.archivedAt)
+        )
+      )
       .orderBy(messagePresetVariants.label)
       .limit(1),
     loadContactHistory(known),

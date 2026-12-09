@@ -78,7 +78,8 @@ export function registerQueueTools(server: McpServer): void {
                   messagePresetVariants.presetId,
                   presets.map((p) => p.presetId)
                 ),
-                eq(messagePresetVariants.enabled, true)
+                eq(messagePresetVariants.enabled, true),
+                isNull(messagePresetVariants.archivedAt)
               )
             )
         : [];

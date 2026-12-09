@@ -180,7 +180,6 @@ struct PortfolioDraftSummary: View {
     var body: some View {
         let d = draft
         let page = [
-            d.afterSrc != nil ? "Before/after" : nil,
             d.showOffer ? "$50 off" : nil,
             d.showTourOfHomes ? "Tour of Homes" : nil,
             d.ogImage != nil ? "own preview image" : nil,

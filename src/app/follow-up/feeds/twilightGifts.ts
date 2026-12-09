@@ -96,6 +96,6 @@ function item(agent: Agent, listing: Listing, touched: number, lastIn: number) {
     // Make it before sending this: the text says it's done.
     suggestion: `${hey} I made a twilight version of the front photo of your ${street ? `${street} listing` : "new listing"} just for fun, it came out really nice. Want me to send it over? No strings attached!`,
     listing,
-    editorHref: `/photo-editor?listing=${listing.id}&preset=sunset-exterior`,
+    editorHref: null,
   };
 }

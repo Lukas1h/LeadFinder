@@ -78,7 +78,12 @@ export default function LeadsPage({ searchParams }: { searchParams: LeadsSearchP
 }
 
 async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams }) {
-  // Deliberately NOT "use cache" — see the comment in src/app/pipeline/page.tsx.
+  // Deliberately NOT "use cache" — this is a single-user internal tool with
+  // no real traffic to serve from a shared cache, and every "use cache"
+  // page here was racking up billed Vercel ISR writes on every mutation's
+  // revalidatePath (see src/app/actions.ts) plus every deploy's prerender.
+  // Plain per-request rendering costs nothing extra at this scale and is
+  // always correct, no revalidation bookkeeping required.
 
   const { show, market: marketParam } = await searchParams;
   // Sections asked for in full: ?show=backup, ?show=backup,unlikely.
@@ -362,14 +367,6 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
               })}
             </div>
           )}
-
-          <p className="mt-10 text-center text-sm text-muted-foreground">
-            Saved, contacted and imported listings live in the{" "}
-            <Link href="/pipeline" className="text-primary hover:underline">
-              Pipeline
-            </Link>
-            .
-          </p>
         </>
       )}
     </>

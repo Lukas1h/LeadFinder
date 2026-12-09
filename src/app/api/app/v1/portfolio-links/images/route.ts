@@ -4,7 +4,7 @@ import { uploadPortfolioImage } from "@/app/portfolio-links/actions";
 import { badRequest } from "../../helpers";
 
 /**
- * A before/after photo from the phone: multipart with a `file` part (an image,
+ * A portfolio image from the phone: multipart with a `file` part (an image,
  * 8 MB at most; the app sends ~2400px JPEG). `{ url }` is the path the web
  * stores, "/api/portfolio-image/<id>"; the app prefixes the portfolio origin.
  */

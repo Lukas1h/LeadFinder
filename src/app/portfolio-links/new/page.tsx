@@ -1,9 +1,21 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
+import { newestPortfolioLinkForAgent } from "@/lib/portfolioLink";
 import { getPortfolioPrefill } from "../actions";
 import { PortfolioLinkBuilder } from "./PortfolioLinkBuilder";
 
-export default function NewPortfolioLinkPage({ searchParams }: { searchParams: Promise<{ agent?: string; before?: string; after?: string }> }) {
+const UUID_RE = /^[0-9a-f-]{36}$/i;
+type NewLinkParams = { agent?: string; before?: string; after?: string };
+
+export default async function NewPortfolioLinkPage({ searchParams }: { searchParams: Promise<NewLinkParams> }) {
+  const { agent } = await searchParams;
+  // One page per agent: the "Create portfolio" flow for an agent who already
+  // has a link goes straight to that link's editor, before the builder renders.
+  if (agent && UUID_RE.test(agent)) {
+    const existing = await newestPortfolioLinkForAgent(agent);
+    if (existing) redirect(`/portfolio-links/${existing.id}/edit`);
+  }
   return (
     <main className="mx-auto w-full max-w-3xl px-6 py-10">
       <h1 className="mb-1 text-2xl font-semibold">New portfolio link</h1>
@@ -17,10 +29,8 @@ export default function NewPortfolioLinkPage({ searchParams }: { searchParams: P
   );
 }
 
-const UUID_RE = /^[0-9a-f-]{36}$/i;
-
 // ?agent=<id> comes from the "Create portfolio" button on an agent's profile.
-async function BuilderContent({ searchParams }: { searchParams: Promise<{ agent?: string; before?: string; after?: string }> }) {
+async function BuilderContent({ searchParams }: { searchParams: Promise<NewLinkParams> }) {
   const { agent, before, after } = await searchParams;
   const prefill = agent && UUID_RE.test(agent) ? await getPortfolioPrefill(agent) : null;
   // ?before=&after= are portfolio_images ids, from the photo editor's "Use on agent page".

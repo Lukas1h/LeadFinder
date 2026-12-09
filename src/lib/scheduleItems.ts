@@ -139,7 +139,7 @@ export async function loadScheduleItems(today: string): Promise<ScheduleItem[]> 
       agent:
         linkedAgent ??
         (l.agentName || l.agentPhone ? { id: null, name: l.agentName, phone: l.agentPhone } : null),
-      href: "/pipeline",
+      href: null,
       bookingId: null,
       done: false,
       reminderId: null,

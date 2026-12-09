@@ -12,7 +12,9 @@ export const maxDuration = 60;
  * - **email: this sends real email**, to `email` when given (saved to them,
  *   replacing the one on file unless another agent has it), else their
  *   address on file. Optional `portfolioLinkId` (the link the Create
- *   portfolio step made or saved) fills {{portfolioLink}}; `variantId` (from
+ *   portfolio step made or saved; validated) — {{portfolioLink}} is always
+ *   their newest existing link, and with none this is a 400 "No portfolio
+ *   link for …, make one first" and nothing is emailed. `variantId` (from
  *   ./preview) sends the wording that was previewed. Only ever called
  *   from the app's confirm dialog, which names the template and the address.
  * - **sms: this sends nothing.** The app has already put the text and the

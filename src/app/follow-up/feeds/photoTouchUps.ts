@@ -105,6 +105,6 @@ function item(agent: Agent, listing: Listing, touched: number, lastIn: number, d
       ? `${hey} Saw the price change${on}. I edited one of the photos to show what fresh ones could do for the relaunch, want me to send it over? Happy to reshoot it this week if you'd like!`
       : `${hey} Hope things are going well! I edited one of the photos${on} just to show what some fresh ones could do, want me to send it over? Happy to reshoot it if you'd like!`,
     listing,
-    editorHref: `/photo-editor?listing=${listing.id}`,
+    editorHref: null,
   };
 }

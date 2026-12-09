@@ -1,7 +1,8 @@
 import { Skeleton } from "@/components/ui/skeleton";
 
-// Shared with page.tsx's <Suspense> fallback — see the matching comment in
-// src/app/pipeline/loading.tsx.
+// Shared with page.tsx's <Suspense> fallback so hard navigations (this file)
+// and soft client navigations (the in-page boundary) show the exact same
+// skeleton instead of a visual mismatch between the two.
 export function ScheduleSkeleton() {
   return (
     <>

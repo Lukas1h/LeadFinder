@@ -7,7 +7,7 @@ import { MOBILE_TABS, mobileTabFor } from "./nav-links";
 
 export function BottomTabBar() {
   const pathname = usePathname();
-  // A tab stays lit on its paired page too (Pipeline lights Leads, …).
+  // A tab stays lit on its paired page too (Booked lights Schedule, …).
   const active = mobileTabFor(pathname)?.tab.href;
 
   return (

@@ -33,23 +33,8 @@ struct FollowUpView: View {
     @State private var logAgent: Agent?
     /// The feed key a call was started from, sent with the call's log.
     @State private var callFeed: String?
-    @State private var editor: EditorLink?
 
     fileprivate static let comingUp = "coming_up"
-
-    /// A "photo editor" deep link from a feed card.
-    private struct EditorLink: Identifiable {
-        let listingId: String?
-        let presetId: String?
-        var id: String { "\(listingId ?? "")|\(presetId ?? "")" }
-
-        /// "/photo-editor?listing=<id>&preset=<id>", the web's path.
-        init(href: String) {
-            let items = URLComponents(string: "https://x\(href)")?.queryItems ?? []
-            listingId = items.first { $0.name == "listing" }?.value
-            presetId = items.first { $0.name == "preset" }?.value
-        }
-    }
 
     var body: some View {
         Group {
@@ -76,16 +61,6 @@ struct FollowUpView: View {
             AgentDirectoryDetail(agent: AgentsResponse.Row(agent: agent))
         }
         .sheet(item: $openListing) { LeadListingSheet(listing: $0) }
-        .sheet(item: $editor) { link in
-            NavigationStack {
-                PhotoEditorView(listingId: link.listingId, initialPresetId: link.presetId)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") { editor = nil }
-                        }
-                    }
-            }
-        }
         .sheet(item: $logAgent) { agent in
             LogInteractionSheet(agentId: agent.id, agentName: agent.displayName, afterCall: true, followUpFeed: callFeed) {
                 Task { await appState.followUp.load(force: true) }
@@ -639,15 +614,6 @@ struct FollowUpView: View {
             if let listing = item.listing {
                 Button { openListing = listing } label: { ListingRow(listing: listing, showsChevron: true) }
                     .buttonStyle(.plain)
-            }
-            if let href = item.editorHref?.nilIfBlank {
-                Button { editor = EditorLink(href: href) } label: {
-                    Label("Open in photo editor", systemImage: "wand.and.stars")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Theme.emerald)
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

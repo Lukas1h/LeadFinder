@@ -18,7 +18,7 @@ export default function MarketsPage() {
 }
 
 async function MarketsContent() {
-  // Deliberately NOT "use cache" — see the comment in src/app/pipeline/page.tsx.
+  // Deliberately NOT "use cache" — see the comment in src/app/page.tsx.
   await connection();
   const { markets, performance, unassigned, shooters } = await loadMarketsOverview();
   const hasOther =

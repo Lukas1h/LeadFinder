@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { bookings, portfolioLinks, verticalLinks } from "@/db/schema";
-import { VERTICALS } from "@/lib/verticals";
+import { bookings, portfolioLinks } from "@/db/schema";
 import { byGalleryToken } from "@/lib/galleryToken";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { authGateEnabled, isValidSession, safeNextPath, SESSION_COOKIE } from "@/lib/adminSession";
 import { CLIENT_HOSTS, MAIN_SITE_URL } from "@/lib/siteUrls";
 
@@ -51,6 +50,26 @@ function markGalleryView(headers: Headers): Headers {
   return clone;
 }
 
+/**
+ * One page per agent: an old duplicate's slug sends its visitor to the
+ * agent's newest link. Only a link that isn't the newest redirects, and the
+ * newest query is a stable total order (created_at then id), so it can't loop.
+ */
+async function newerSlugForAgent(agentId: string, currentId: string): Promise<string | null> {
+  const [newest] = await db
+    .select({ id: portfolioLinks.id, slug: portfolioLinks.slug })
+    .from(portfolioLinks)
+    .where(eq(portfolioLinks.agentId, agentId))
+    .orderBy(desc(portfolioLinks.createdAt), desc(portfolioLinks.id))
+    .limit(1);
+  return newest && newest.id !== currentId ? newest.slug : null;
+}
+
+/** The builder's Preview opens ?preview=1; carry it across so checking an old link still isn't a visit. */
+function previewSuffix(req: NextRequest): string {
+  return req.nextUrl.searchParams.get("preview") === "1" ? "?preview=1" : "";
+}
+
 // Admin-host paths that stay reachable with no session. Each already carries
 // its own protection, or isn't admin data at all:
 //
@@ -62,7 +81,7 @@ function markGalleryView(headers: Headers): Headers {
 //                           Lukas picked to show publicly, and their photos
 //   /book, /api/book        the public booking form and its submit (lib/bookingRequests.ts)
 //   /api/unsubscribe        signed token in the URL, from an email footer
-//   /api/webhooks/…         Svix-signed (AgentMail), Square/Meta HMAC-signed
+//   /api/webhooks/…         Svix-signed (AgentMail), Square HMAC-signed
 //   /api/cron/…             CRON_SECRET
 //   /api/import-listing     IMPORT_SHARE_SECRET; called by an iOS Shortcut,
 //                           which sends no cookies
@@ -87,16 +106,12 @@ const PUBLIC_PATHS = new Set([
   "/api/compose/cold-outreach",
 ]);
 
-const PUBLIC_PREFIXES = ["/gallery/", "/upload/", "/api/upload/", "/portfolio/", "/area/", "/api/area/", "/api/gallery/", "/api/portfolio/", "/api/portfolio-image/", "/api/vertical/", "/api/site-listings", "/api/webhooks/", "/api/cron/", "/api/app/", "/.well-known/"];
+const PUBLIC_PREFIXES = ["/gallery/", "/upload/", "/api/upload/", "/portfolio/", "/area/", "/api/area/", "/api/gallery/", "/api/portfolio/", "/api/portfolio-image/", "/api/site-listings", "/api/webhooks/", "/api/cron/", "/api/app/", "/.well-known/"];
 
 const HANDOFF_FILE_RE = /^\/api\/(agents|bookings)\/[^/]+\/(vcard|calendar)$/;
 
-/** "/roofing/" etc.: the public pages of the other verticals (lib/verticals.ts). */
-const VERTICAL_PREFIXES = Object.values(VERTICALS).map((v) => `/${v.path}/`);
-
 function isPublicPath(pathname: string): boolean {
   if (PUBLIC_PATHS.has(pathname)) return true;
-  if (VERTICAL_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return true;
   if (PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return true;
   if (HANDOFF_FILE_RE.test(pathname)) return true;
   // Everything else under /api/ is admin data.
@@ -155,7 +170,7 @@ export async function proxy(req: NextRequest) {
     // domain (the admin app's own aliases, or someone who bookmarked an old
     // link) still needs to be chrome-less — same header, same single source
     // of truth in layout.tsx.
-    if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/portfolio/") || pathname.startsWith("/area/") || pathname === "/book" || VERTICAL_PREFIXES.some((p) => pathname.startsWith(p))) {
+    if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/portfolio/") || pathname.startsWith("/area/") || pathname === "/book") {
       return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
     }
     return NextResponse.next();
@@ -173,8 +188,12 @@ export async function proxy(req: NextRequest) {
   if (pathname.startsWith("/portfolio/")) {
     const slug = decodeURIComponent(pathname.slice("/portfolio/".length).split("/")[0] ?? "");
     try {
-      const [match] = await db.select({ id: portfolioLinks.id }).from(portfolioLinks).where(eq(portfolioLinks.slug, slug));
+      const [match] = await db.select({ id: portfolioLinks.id, agentId: portfolioLinks.agentId }).from(portfolioLinks).where(eq(portfolioLinks.slug, slug));
       if (!match) return NextResponse.redirect(MAIN_SITE_URL);
+      if (match.agentId) {
+        const newest = await newerSlugForAgent(match.agentId, match.id);
+        if (newest) return NextResponse.redirect(new URL(`/portfolio/${newest}${previewSuffix(req)}`, req.url), 307);
+      }
     } catch (err) {
       console.error("proxy: portfolio slug lookup failed", err);
     }
@@ -189,25 +208,19 @@ export async function proxy(req: NextRequest) {
   if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/area/")) {
     return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
   }
-  // A vertical's page (lukashahn.media/roofing/<word>, forwarded by the main
-  // site): same treatment as an agent page.
-  if (VERTICAL_PREFIXES.some((p) => pathname.startsWith(p))) {
-    const slug = decodeURIComponent(pathname.split("/")[2] ?? "");
-    try {
-      const [match] = await db.select({ id: verticalLinks.id }).from(verticalLinks).where(eq(verticalLinks.slug, slug));
-      if (!match) return NextResponse.redirect(MAIN_SITE_URL);
-    } catch (err) {
-      console.error("proxy: vertical slug lookup failed", err);
-    }
-    return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
-  }
 
   // Agent pages as /portfolio?i=<4-char slug> (lib/portfolioLink.ts).
   if (pathname === "/portfolio") {
     const slug = req.nextUrl.searchParams.get("i") ?? "";
     try {
-      const [match] = slug ? await db.select({ id: portfolioLinks.id }).from(portfolioLinks).where(eq(portfolioLinks.slug, slug)) : [];
+      const [match] = slug
+        ? await db.select({ id: portfolioLinks.id, agentId: portfolioLinks.agentId }).from(portfolioLinks).where(eq(portfolioLinks.slug, slug))
+        : [];
       if (!match) return NextResponse.redirect(MAIN_SITE_URL);
+      if (match.agentId) {
+        const newest = await newerSlugForAgent(match.agentId, match.id);
+        if (newest) return NextResponse.redirect(new URL(`/portfolio/${newest}${previewSuffix(req)}`, req.url), 307);
+      }
     } catch (err) {
       console.error("proxy: portfolio slug lookup failed", err);
     }
@@ -219,8 +232,12 @@ export async function proxy(req: NextRequest) {
   const token = pathname.slice(1);
   if (token.length === PORTFOLIO_SLUG_LENGTH) {
     try {
-      const [match] = await db.select({ id: portfolioLinks.id }).from(portfolioLinks).where(eq(portfolioLinks.slug, token));
+      const [match] = await db.select({ id: portfolioLinks.id, agentId: portfolioLinks.agentId }).from(portfolioLinks).where(eq(portfolioLinks.slug, token));
       if (!match) return NextResponse.redirect(MAIN_SITE_URL);
+      if (match.agentId) {
+        const newest = await newerSlugForAgent(match.agentId, match.id);
+        if (newest) return NextResponse.redirect(new URL(`/portfolio/${newest}${previewSuffix(req)}`, req.url), 307);
+      }
     } catch (err) {
       console.error("proxy: portfolio slug lookup failed", err);
     }
@@ -245,9 +262,9 @@ export async function proxy(req: NextRequest) {
 }
 
 // lf/_next/ is this app's assets under its assetPrefix (next.config.ts).
-// agent-page/ and vertical/ are the agent and other-verticals pages' static
-// photos (public/agent-page, public/vertical) — public on every host, and on
+// agent-page/ holds the agent pages' static
+// photos (public/agent-page) — public on every host, and on
 // the gallery host they'd otherwise be read as a token.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|lf/_next/|agent-page/|vertical/|favicon\\.ico|manifest\\.webmanifest|icon\\.svg).*)"],
+  matcher: ["/((?!_next/static|_next/image|lf/_next/|agent-page/|favicon\\.ico|manifest\\.webmanifest|icon\\.svg).*)"],
 };

@@ -171,7 +171,13 @@ async function loadTemplate(): Promise<NewAgentTemplate | null> {
   const [preset] = await db
     .select({ id: messagePresets.id, secondMessage: messagePresets.secondMessage })
     .from(messagePresets)
-    .where(and(eq(messagePresets.name, NEW_AGENT_PRESET_NAME), eq(messagePresets.channel, "sms")))
+    .where(
+      and(
+        eq(messagePresets.name, NEW_AGENT_PRESET_NAME),
+        eq(messagePresets.channel, "sms"),
+        isNull(messagePresets.archivedAt)
+      )
+    )
     .limit(1);
   if (!preset) return null;
 
@@ -184,7 +190,13 @@ async function loadTemplate(): Promise<NewAgentTemplate | null> {
         market: messagePresetVariants.market,
       })
       .from(messagePresetVariants)
-      .where(and(eq(messagePresetVariants.presetId, preset.id), eq(messagePresetVariants.enabled, true))),
+      .where(
+        and(
+          eq(messagePresetVariants.presetId, preset.id),
+          eq(messagePresetVariants.enabled, true),
+          isNull(messagePresetVariants.archivedAt)
+        )
+      ),
     rotationSendCounts(),
   ]);
 
@@ -392,7 +404,9 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
         eq(messagePresets.enabled, true),
         eq(messagePresets.aiGenerated, false),
         eq(messagePresets.quickActionOnly, false),
-        eq(messagePresetVariants.enabled, true)
+        isNull(messagePresets.archivedAt),
+        eq(messagePresetVariants.enabled, true),
+        isNull(messagePresetVariants.archivedAt)
       )
     )
     .orderBy(messagePresets.createdAt);

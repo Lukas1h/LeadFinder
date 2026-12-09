@@ -30,7 +30,6 @@ struct MenuView: View {
 
                 Section("Tools") {
                     link("Flambient", icon: "camera.aperture", tint: Theme.orange, value: FlambientRoute())
-                    link("Photo editor", icon: "wand.and.stars", tint: Theme.rose, value: PhotoEditorRoute())
                 }
 
                 Section("Settings") {

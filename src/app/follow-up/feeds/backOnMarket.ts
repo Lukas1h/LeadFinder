@@ -73,6 +73,6 @@ function item(agent: Agent, listing: Listing, lastIn: number) {
     label: [`Back on the market ${shortDate(listing.backOnMarketAt!)}`, listing.city, volumeLine(agent)].filter(Boolean).join(" · "),
     suggestion: `${hey} Saw ${street ?? "your listing"} is back on the market, sorry the deal fell through! If you want some fresh photos for the relaunch I'd love to help, I can get out there this week.`,
     listing,
-    editorHref: `/photo-editor?listing=${listing.id}`,
+    editorHref: null,
   };
 }

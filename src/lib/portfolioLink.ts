@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { AGENT_PAGE_ORIGIN, PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
 import { isWordSlug } from "@/lib/portfolioWords";
@@ -44,7 +44,42 @@ async function uniqueSlug(): Promise<string> {
   return free[randomInt(free.length)];
 }
 
+/** The link everything uses for an agent: their newest (created_at, id both descending, a stable total order). */
+export interface PortfolioLinkRef {
+  id: string;
+  slug: string;
+  url: string;
+  createdAt: Date;
+}
+
+/**
+ * One portfolio link per agent (Lukas, 2026-12-08). Older duplicates keep
+ * working but a public visitor is sent on to this one (proxy.ts and
+ * src/app/portfolio/[slug]); new-link flows and {{portfolioLink}} use it too.
+ * agent_id null links are untouched: they belong to nobody, so several can exist.
+ */
+export async function newestPortfolioLinkForAgent(agentId: string): Promise<PortfolioLinkRef | null> {
+  const [row] = await db
+    .select({ id: portfolioLinks.id, slug: portfolioLinks.slug, createdAt: portfolioLinks.createdAt })
+    .from(portfolioLinks)
+    .where(eq(portfolioLinks.agentId, agentId))
+    .orderBy(desc(portfolioLinks.createdAt), desc(portfolioLinks.id))
+    .limit(1);
+  return row ? { ...row, url: portfolioUrl(row.slug) } : null;
+}
+
+/** The message every send path fails with when {{portfolioLink}} has nothing to point at. */
+export function noPortfolioLinkMessage(agentName: string | null | undefined): string {
+  return `No portfolio link for ${agentName?.trim() || "this agent"}, make one first`;
+}
+
 export async function createPortfolioLink(agentId: string | null, content: PortfolioContent): Promise<{ id: string; slug: string }> {
+  // That agent already has a page: every "create" is really "open the one
+  // they have", so the one-link rule lives here as well as in each caller.
+  if (agentId) {
+    const existing = await newestPortfolioLinkForAgent(agentId);
+    if (existing) return { id: existing.id, slug: existing.slug };
+  }
   const slug = await uniqueSlug();
   const [row] = await db.insert(portfolioLinks).values({ slug, agentId, content }).returning({ id: portfolioLinks.id });
   return { id: row.id, slug };

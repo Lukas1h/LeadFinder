@@ -7,7 +7,7 @@ import { Noto_Serif, Outfit } from "next/font/google";
 import { listingCardPhotoNames } from "@/lib/listingCardPhotos";
 import { resolveLukasPhone } from "@/lib/lukasPhones";
 import { AGENT_PAGE_PHOTOS, AGENT_PAGE_VIDEOS, LUKAS_PHOTO, type AgentPagePhoto, type AgentPageVideoKey } from "@/lib/agentPage";
-import { BeforeAfterSlider, ListingCard, LoopVideo, MutableVideo } from "./client";
+import { ListingCard, LoopVideo, MutableVideo } from "./client";
 import { FeaturedShootSection } from "./featured";
 import { getFeaturedShoot } from "@/lib/portfolioFeatured";
 import { formatPrice, resolvePortfolioPrices, type PortfolioPrices } from "@/lib/portfolioPrices";
@@ -97,16 +97,11 @@ export async function AgentPageView({
   if (lead > 0) photos.unshift(photos.splice(lead, 1)[0]);
   photos.push(closing);
 
-  // Only with an after photo; no before = the after shown dulled as its own "before".
-  const afterSrc = c.beforeAfter ? c.afterSrc?.trim() : null;
-  const beforeSrc = c.beforeSrc?.trim() || null;
-  const ba = afterSrc ? { after: afterSrc, before: beforeSrc ?? afterSrc, dulled: !beforeSrc } : null;
-  // A big hero (before/after, else the video), a row of photos under it, then
-  // with a before/after the video as a second hero and more photos. Each grid
-  // only ever shows full rows — see PhotoGrid.
-  const gridTop = ba ? photos.slice(0, 4) : [];
-  const gridBottom = ba ? photos.slice(4, 10) : photos.slice(0, 6);
-  const featureLast = ba ? null : photos[photos.length - 1];
+  // A big hero (the video), a row of photos under it, then more photos. Each
+  // grid only ever shows full rows — see PhotoGrid. Old links may still carry
+  // beforeAfter/beforeSrc/afterSrc in their content JSON; they're ignored.
+  const gridBottom = photos.slice(0, 6);
+  const featureLast = photos[photos.length - 1];
   // A link can name only each card's street (content.streetOnly, set from its
   // area template): done here, so the full address never reaches the page's HTML.
   const streetOnly = c.streetOnly ?? false;
@@ -292,26 +287,6 @@ export async function AgentPageView({
         {/* Portfolio */}
         <section id="portfolio" className="px-4">
           <div className="mx-auto max-w-[1040px]">
-            {ba && (
-              <>
-                <div data-section="before_after" className="relative aspect-[3/2] w-full overflow-hidden bg-[#F9F4F1]">
-                  <BeforeAfterSlider before={ba.before} after={ba.after} dulled={Boolean(ba.dulled)} />
-                  <span className="pointer-events-none absolute top-2.5 left-2.5 bg-white/92 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] sm:top-4 sm:left-4 sm:px-3 sm:py-1.5 sm:text-xs">
-                    Before
-                  </span>
-                  <span className="pointer-events-none absolute top-2.5 right-2.5 bg-white/92 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] sm:top-4 sm:right-4 sm:px-3 sm:py-1.5 sm:text-xs">
-                    After
-                  </span>
-                  <div
-                    className={`${serif} pointer-events-none absolute right-2.5 bottom-2.5 max-w-[calc(100%-20px)] bg-white/94 px-2.5 py-1.5 text-xs font-bold leading-[1.3] sm:right-4 sm:bottom-4 sm:max-w-[calc(100%-32px)] sm:px-[18px] sm:py-3 sm:text-[clamp(15px,1.8vw,19px)]`}
-                  >
-                    Quick edit of what your listing could look like
-                  </div>
-                </div>
-                {!newStyle && <PhotoGrid photos={gridTop} desktopRows={1} className="mt-2 sm:mt-3" />}
-                <div className="h-2 sm:h-3" />
-              </>
-            )}
             <div data-section="video">
               {newStyle ? <LoopVideo src={video.mp4} poster={video.poster} title={video.title} /> : <MutableVideo id={video.id} title={video.title} />}
             </div>

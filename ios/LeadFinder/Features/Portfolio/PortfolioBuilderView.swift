@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 
 /// Where the builder starts: a new link (maybe for an agent already picked,
@@ -33,8 +32,6 @@ struct PortfolioDraft: Hashable, Sendable {
     var leadPhoto = ""
     var showTourOfHomes = true
     var showOffer = true
-    var beforeSrc: String?
-    var afterSrc: String?
     /// The link preview image, from an area template; nil = the lead photo.
     var ogImage: String?
     /// The area template it was filled in from, if any.
@@ -80,10 +77,6 @@ struct PortfolioDraft: Hashable, Sendable {
         showOffer = c.showOffer ?? true
         ogImage = c.ogImage
         featuredBookingId = c.featuredBookingId
-        if c.beforeAfter == true {
-            beforeSrc = c.beforeSrc
-            afterSrc = c.afterSrc
-        }
     }
 
     var content: PortfolioContent {
@@ -95,10 +88,6 @@ struct PortfolioDraft: Hashable, Sendable {
             leadPhoto: leadPhoto.nilIfBlank,
             showTourOfHomes: showTourOfHomes,
             showOffer: showOffer,
-            // Only the after is needed: on its own it's shown against a dulled copy of itself.
-            beforeAfter: afterSrc != nil,
-            beforeSrc: afterSrc != nil ? beforeSrc : nil,
-            afterSrc: afterSrc,
             listings: listings,
             ogImage: ogImage,
             featuredBookingId: featuredBookingId
@@ -159,12 +148,6 @@ struct PortfolioBuilderView: View {
 
     @State private var jobQuery = ""
     @State private var jobResults: [PortfolioListing] = []
-    @State private var beforePick: PhotosPickerItem?
-    @State private var afterPick: PhotosPickerItem?
-    @State private var uploading: Side?
-    @State private var showListingEditor = false
-
-    private enum Side { case before, after }
 
     private var editing: Bool { linkId != nil }
     private var isDraft: Bool { onDone != nil }
@@ -202,17 +185,8 @@ struct PortfolioBuilderView: View {
                         } else {
                             Button(isDraft ? "Done" : editing ? "Save" : "Create") { Task { await save() } }
                                 .fontWeight(.semibold)
-                                .disabled(loadingAgent || uploading != nil)
+                                .disabled(loadingAgent)
                         }
-                    }
-                }
-            }
-            .sheet(isPresented: $showListingEditor) {
-                if let agent = draft.agent {
-                    ListingPhotoEditorSheet(agent: agent) { before, after in
-                        draft.beforeSrc = before
-                        draft.afterSrc = after
-                        showListingEditor = false
                     }
                 }
             }
@@ -248,7 +222,6 @@ struct PortfolioBuilderView: View {
             }
             .listRowBackground(Theme.card)
 
-            beforeAfterSection
             listingsSection
             videoSection
             leadPhotoSection
@@ -365,114 +338,9 @@ struct PortfolioBuilderView: View {
             let prefill = try await APIClient.shared.portfolioPrefill(agentId: match.id)
             var filled = PortfolioDraft(prefill: prefill, agent: match)
             if filled.leadPhoto.isEmpty { filled.leadPhoto = catalog?.leadPhotoChoices.first?.key ?? "" }
-            // Photos already put on the page stay.
-            filled.beforeSrc = draft.beforeSrc
-            filled.afterSrc = draft.afterSrc
             draft = filled
         } catch {
             self.error = "Couldn't load that agent's details."
-        }
-    }
-
-    // MARK: Before / after
-
-    private var beforeAfterSection: some View {
-        Section {
-            HStack(spacing: 10) {
-                imageSlot("Before", src: $draft.beforeSrc, pick: $beforePick, side: .before)
-                imageSlot("After", src: $draft.afterSrc, pick: $afterPick, side: .after)
-            }
-            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-
-            Button { showListingEditor = true } label: {
-                Label("Edit a photo from their listing", systemImage: "wand.and.stars")
-            }
-            .disabled(draft.agent == nil)
-        } header: {
-            Text("Before / after")
-        } footer: {
-            Text(draft.agent == nil
-                 ? "Leads the page when there's an after photo, with the video under it. Pick an agent first to edit one of their listing photos."
-                 : "Leads the page when there's an after photo, with the video under it; without one, the video is the hero. No before photo = the after shown dulled.")
-        }
-        .listRowBackground(Theme.card)
-        .onChange(of: beforePick) { Task { await upload(beforePick, side: .before) } }
-        .onChange(of: afterPick) { Task { await upload(afterPick, side: .after) } }
-    }
-
-    /// A fixed-size tile either way, so picking, uploading or clearing a
-    /// photo never changes the row's height.
-    private func imageSlot(_ label: String, src: Binding<String?>, pick: Binding<PhotosPickerItem?>, side: Side) -> some View {
-        ZStack(alignment: .topLeading) {
-            if let url = PortfolioSite.imageURL(src.wrappedValue) {
-                RemoteImage(photo: url.absoluteString, size: .card)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 110)
-                    .clipped()
-                    .overlay(alignment: .topTrailing) {
-                        Button { src.wrappedValue = nil } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.white, .black.opacity(0.55))
-                                .font(.title3)
-                                .padding(5)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                Text(label)
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(.white)
-                    .padding(6)
-            } else {
-                PhotosPicker(selection: pick, matching: .images) {
-                    VStack(spacing: 4) {
-                        if uploading == side {
-                            ProgressView()
-                            Text("Uploading…").font(.caption)
-                        } else {
-                            Image(systemName: "photo.badge.plus").font(.title3)
-                            Text("\(label) photo").font(.caption)
-                        }
-                    }
-                    .foregroundStyle(Theme.secondaryText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 110)
-                    .background(Theme.cardRaised)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(uploading != nil)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 110)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
-    }
-
-    /// A photo from the library, shrunk to about 2400px JPEG, uploaded as the
-    /// page's image.
-    private func upload(_ item: PhotosPickerItem?, side: Side) async {
-        guard let item else { return }
-        uploading = side
-        error = nil
-        defer {
-            uploading = nil
-            if side == .before { beforePick = nil } else { afterPick = nil }
-        }
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self),
-                  let jpeg = await PortfolioImages.jpeg(from: data)
-            else {
-                error = "Couldn't read that photo."
-                return
-            }
-            let path = try await APIClient.shared.uploadPortfolioImage(jpeg: jpeg)
-            if side == .before { draft.beforeSrc = path } else { draft.afterSrc = path }
-        } catch {
-            self.error = (error as? APIError)?.errorDescription ?? error.localizedDescription
         }
     }
 
@@ -743,79 +611,3 @@ struct PortfolioBuilderView: View {
     }
 }
 
-// MARK: - Images
-
-enum PortfolioImages {
-    /// About 2400px on the long side at JPEG 0.86, as the web builder shrinks
-    /// an upload: phone photos are 5 to 15 MB, and the server takes 8.
-    static func jpeg(from data: Data, maxPixel: CGFloat = 2400) async -> Data? {
-        await Task.detached(priority: .userInitiated) {
-            guard let image = PlatformImage.downsampling(data, maxPixel: maxPixel) else { return nil }
-            return image.encodedJPEG(quality: 0.86)
-        }.value
-    }
-
-    static func dataURL(_ jpeg: Data) -> String {
-        "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
-    }
-}
-
-// MARK: - Edit a photo from their listing
-
-/// Their listings' photos in the existing photo editor; a finished edit comes
-/// back as the page's before/after through "Use as before/after".
-private struct ListingPhotoEditorSheet: View {
-    let agent: PortfolioAgentMatch
-    var onUse: (_ beforeSrc: String, _ afterSrc: String) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var groups: [PortfolioListingPhotosResponse.Group]?
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if let groups {
-                    PhotoEditorView(
-                        photoGroups: groups,
-                        useLabel: "Use as before/after",
-                        onUse: { source, edit in
-                            // The original: a listing photo goes by URL (the
-                            // server fetches it at full size); a library photo
-                            // as the JPEG that was sent for editing.
-                            let before: String
-                            switch source {
-                            case .url(let url): before = url
-                            case .jpeg(let data): before = PortfolioImages.dataURL(data)
-                            }
-                            guard let shrunk = await PortfolioImages.jpeg(from: edit) else {
-                                throw APIError.decoding("Couldn't read the edited photo")
-                            }
-                            let saved = try await APIClient.shared.saveBeforeAfter(before: before, after: PortfolioImages.dataURL(shrunk))
-                            onUse(saved.beforeSrc, saved.afterSrc)
-                        }
-                    )
-                } else if let error {
-                    EmptyStateView(icon: "wifi.exclamationmark", title: "Couldn't load their listings", message: error)
-                } else {
-                    VStack(spacing: 10) {
-                        ProgressView()
-                        Text("Loading their listings…").font(.subheadline).foregroundStyle(Theme.secondaryText)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .background(Theme.background)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-            }
-            .task {
-                do {
-                    groups = try await APIClient.shared.portfolioListingPhotos(agentId: agent.id)
-                } catch {
-                    self.error = (error as? APIError)?.errorDescription ?? error.localizedDescription
-                }
-            }
-        }
-    }
-}

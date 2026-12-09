@@ -16,7 +16,7 @@ export default function SchedulePage() {
 }
 
 async function ScheduleContent() {
-  // Deliberately NOT "use cache" — see the comment in src/app/pipeline/page.tsx.
+  // Deliberately NOT "use cache" — see the comment in src/app/page.tsx.
   // "Today" is read from the clock, which Cache Components won't allow in a
   // prerender — connection() defers this component to request time.
   await connection();

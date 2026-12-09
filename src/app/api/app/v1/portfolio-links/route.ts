@@ -17,7 +17,7 @@ export async function GET(req: Request) {
   return NextResponse.json({ links: await listPortfolioLinks() });
 }
 
-/** `{ agentId?, content }` → `{ ok, slug, url }`. */
+/** `{ agentId?, content }` → `{ ok, id, slug, url }`. An agent who already has a link gets theirs back (one page per agent). */
 export const POST = withErrors(async (req: Request) => {
   const denied = requireAppAuth(req);
   if (denied) return denied;

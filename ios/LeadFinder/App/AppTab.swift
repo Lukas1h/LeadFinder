@@ -120,10 +120,6 @@ struct ClassicDashboardRoute: Hashable {
     init() {}
 }
 
-struct PhotoEditorRoute: Hashable {
-    init() {}
-}
-
 struct SentMessagesRoute: Hashable {
     init() {}
 }
@@ -154,7 +150,6 @@ extension View {
             .navigationDestination(for: FinancesRoute.self) { FinancesView(tab: $0.tab) }
             .navigationDestination(for: FollowUpRoute.self) { _ in FollowUpView() }
             .navigationDestination(for: FlambientRoute.self) { _ in FlambientView() }
-            .navigationDestination(for: PhotoEditorRoute.self) { _ in PhotoEditorView() }
             .navigationDestination(for: SentMessagesRoute.self) { _ in MessagesView(embedded: true) }
     }
 }

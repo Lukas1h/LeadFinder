@@ -13,7 +13,7 @@ import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import { getMarkets } from "@/lib/marketsData";
 import { marketMessageContext } from "@/lib/areaPhrase";
 import { agentMarkets } from "@/lib/agentMarket";
-import { and, eq, inArray, isNotNull, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agents,
@@ -101,7 +101,7 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
     const [row] = await db
       .select({ id: messagePresets.id, aiGenerated: messagePresets.aiGenerated, channel: messagePresets.channel })
       .from(messagePresets)
-      .where(eq(messagePresets.id, input.presetId));
+      .where(and(eq(messagePresets.id, input.presetId), isNull(messagePresets.archivedAt)));
     if (!row) return { error: "No template with that presetId" };
     if (row.channel !== input.channel) return { error: `That template is a ${row.channel} template, not ${input.channel}` };
     preset = row;
@@ -121,7 +121,11 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
       .where(
         input.variantId
           ? and(eq(messagePresetVariants.id, input.variantId), eq(messagePresetVariants.presetId, preset.id))
-          : and(eq(messagePresetVariants.presetId, preset.id), eq(messagePresetVariants.enabled, true))
+          : and(
+              eq(messagePresetVariants.presetId, preset.id),
+              eq(messagePresetVariants.enabled, true),
+              isNull(messagePresetVariants.archivedAt)
+            )
       )
       .orderBy(messagePresetVariants.label);
     if (variants.length === 0) return { error: "That template has no enabled variants" };

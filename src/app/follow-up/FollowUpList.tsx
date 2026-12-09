@@ -1,9 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Copy, HeartHandshake, Wand2 } from "lucide-react";
+import { Copy, HeartHandshake } from "lucide-react";
 import { toast } from "sonner";
 import { passFollowUpAgent } from "@/app/agents/actions";
 import { AgentCard } from "@/app/agents/AgentCard";
@@ -133,17 +132,6 @@ export function FollowUpList({
         <ListingRow listing={e.listing as LeadListing} />
       ) : (
         e.address && <p className="text-sm text-foreground px-2">{[e.address, e.city].filter(Boolean).join(", ")}</p>
-      )}
-      {e.editorHref && (
-        <div className="px-2 pb-2">
-          <Link
-            href={e.editorHref}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-400"
-          >
-            <Wand2 className="size-4" />
-            Open in photo editor
-          </Link>
-        </div>
       )}
     </AgentCard>
   );

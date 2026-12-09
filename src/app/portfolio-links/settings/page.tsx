@@ -32,7 +32,7 @@ export default function PortfolioSettingsPage() {
       </Suspense>
       <h2 className="mt-6 text-lg font-medium">Town preview photos</h2>
       <p className="mb-4 text-sm text-muted-foreground">
-        The picture a texted link shows when its page has no before/after, matched on the page&apos;s area. A drone shot of
+        The picture a texted link shows, matched on the page&apos;s area. A drone shot of
         the town works well. With none set for a town, the lead portfolio photo is used.
       </p>
       <Suspense fallback={<Skeleton className="h-40 w-full" />}>

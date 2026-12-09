@@ -116,31 +116,6 @@ export function byLeadPriority(a: Listing, b: Listing): number {
 }
 
 /**
- * Whether this listing's agent is someone you've already been in touch with.
- *
- * Takes the agent findAttachedAgent already resolved rather than re-deriving
- * one from the phone string. It used to do its own phone-only lookup, which
- * meant the badge and the rest of the card could disagree about who the agent
- * even was — the card showed their email and declined state while the badge
- * called them a stranger.
- *
- * Gated on lastContactedAt (contact happened at all), not on
- * lastContactedListingId (which property it was about). Only the two
- * listing-scoped paths — touchAgentContact and touchAgentEmailContact — ever
- * set that pointer, so every cold email left it null and suppressed the badge
- * for the exact people most worth warning about: 18 of the 20 contacted agents
- * on live leads, all of them with a real send on file.
- *
- * The rule is deliberately simple: the badge shows if and only if the
- * agent's contact history has anything in it. Pages pass agents through
- * withLastContactFromHistory (src/lib/agentLastContact.ts) first, which sets
- * lastContactedAt from that history (null when it's empty).
- */
-export function findDuplicateAgentContact(agent: Agent | null): Agent | null {
-  return agent?.lastContactedAt ? agent : null;
-}
-
-/**
  * The agent fields that matching a listing to its agent reads. The lookups
  * below work on anything carrying these, so a page that only needs to know
  * who is attached can load just these columns for all ~9,000 agents and the

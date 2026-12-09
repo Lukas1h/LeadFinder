@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { agents, PORTFOLIO_EVENTS, portfolioEvents, portfolioLinks, portfolioSessions, type PortfolioEvent } from "@/db/schema";
 import { notifyPortfolioAction } from "@/lib/push";
 import { refreshAgentPortfolioEngagement } from "@/lib/portfolioEngagement";
+import { newestPortfolioLinkForAgent } from "@/lib/portfolioLink";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SECTION_RE = /^[a-z_]{1,32}$/;
@@ -44,6 +45,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
     .leftJoin(agents, eq(agents.id, portfolioLinks.agentId))
     .where(eq(portfolioLinks.slug, slug));
   if (!link) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  // An old duplicate's page may still be open from before a newer link was
+  // made: its visit and taps belong to the newest link, same as the redirect.
+  const canonical = link.agentId ? await newestPortfolioLinkForAgent(link.agentId) : null;
+  const linkId = canonical?.id ?? link.id;
 
   const sections: Record<string, number> = {};
   if (body.sections && typeof body.sections === "object") {
@@ -70,7 +75,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
     .insert(portfolioSessions)
     .values({
       id: sessionId,
-      linkId: link.id,
+      linkId,
       activeSeconds,
       maxScrollPct: maxScroll,
       sectionSeconds: sections,
@@ -91,7 +96,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
         sectionSeconds: sql`${portfolioSessions.sectionSeconds} || ${JSON.stringify(sections)}::jsonb`,
       },
       // A session id belongs to the link it started on.
-      setWhere: eq(portfolioSessions.linkId, link.id),
+      setWhere: eq(portfolioSessions.linkId, linkId),
     })
     .returning({ id: portfolioSessions.id });
   if (upserted.length === 0) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -111,7 +116,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
     .filter((e): e is { event: PortfolioEvent; detail?: unknown } => PORTFOLIO_EVENTS.includes(e.event as PortfolioEvent))
     .map((e) => ({
       sessionId,
-      linkId: link.id,
+      linkId,
       event: e.event,
       detail: typeof e.detail === "string" ? e.detail.slice(0, 200) : null,
     }));
@@ -129,7 +134,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
       }
       for (const action of ["save_contact", "book_shoot"] as const) {
         if (events.some((e) => e.event === action)) {
-          after(() => notifyPortfolioAction(link.id, link.agentName, action).catch((err) => console.error("portfolio action push failed", err)));
+          after(() => notifyPortfolioAction(linkId, link.agentName, action).catch((err) => console.error("portfolio action push failed", err)));
         }
       }
     }

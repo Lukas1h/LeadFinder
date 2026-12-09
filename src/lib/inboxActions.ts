@@ -30,7 +30,7 @@ import type { ReplyIntent } from "@/lib/replyIntent";
  * user explicitly confirmed.
  */
 
-/** The "Portfolio link" SMS template: its quick action makes a link and sends two texts. */
+/** The "Portfolio link" SMS template: its quick action sends the agent's existing link in two texts. */
 const PORTFOLIO_PRESET_NAME = "Portfolio link";
 /** The email reply Lukas sends when someone gives an address (lib/replyIntent.ts). */
 const SAMPLES_EMAIL_PRESET_NAME = "Samples + portfolio link";
@@ -45,7 +45,7 @@ export interface ThreadQuickAction {
   subject: string | null;
   /** Filenames of the preset's files for this send's market (never the bytes). */
   attachments: string[];
-  /** An email with {{portfolioLink}}: it will make a link when sent. */
+  /** An email with {{portfolioLink}}: it sends the agent's newest existing link, or fails if they have none. */
   usesPortfolioLink: boolean;
   /** The "Portfolio link" text: send it through the portfolio builder path. */
   isPortfolioLink: boolean;
@@ -190,8 +190,9 @@ export interface ThreadQuickActionSend {
  * - **text:** writes a manual outbox row with the rendered text, the preset's
  *   attachment names for the send's market, and after_send so the result route
  *   can record it once the bridge confirms (recordQuickActionText).
- * - **Portfolio link:** makes the agent's link as the builder would prefill
- *   it, then queues the template's two texts and after_send portfolio_link.
+ * - **Portfolio link:** sends the agent's newest existing page in the
+ *   template's two texts (or fails: "No portfolio link for …, make one
+ *   first") and queues after_send portfolio_link.
  *
  * Throws InboxError for anything the caller can fix (wrong preset, no phone).
  */
@@ -232,15 +233,16 @@ export async function sendThreadQuickAction(
   }
 
   if (action.name === PORTFOLIO_PRESET_NAME) {
-    // The builder's own link (newest existing, else the prefilled one), then
-    // the two texts the builder's "Text it" sends.
-    const url = await portfolioLinkForAgent(detail.agent.id);
-    const texts = await portfolioLinkTexts(detail.agent.id, url);
+    // Their newest existing page (never made here), then the two texts the
+    // builder's "Text it" sends.
+    const link = await portfolioLinkForAgent(detail.agent.id);
+    if ("error" in link) throw new InboxError(link.error, 400);
+    const texts = await portfolioLinkTexts(detail.agent.id, link.url);
     if (texts.error) throw new InboxError(texts.error, 400);
     const parts = [texts.first, texts.second]
       // portfolioLinkTexts fills the second; an older one-text body carries the
       // marker itself (recordPortfolioLinkText fills both when it records).
-      .map((part) => part?.replaceAll(PORTFOLIO_LINK_MARKER, url).trim())
+      .map((part) => part?.replaceAll(PORTFOLIO_LINK_MARKER, link.url).trim())
       .filter((part): part is string => !!part);
     if (parts.length === 0) throw new InboxError("The Portfolio link template has no text", 400);
 
@@ -255,7 +257,7 @@ export async function sendThreadQuickAction(
         recipientPhone: normalized,
         parts,
         status: "pending",
-        afterSend: { type: "portfolio_link", agentId: detail.agent.id, url },
+        afterSend: { type: "portfolio_link", agentId: detail.agent.id, url: link.url },
       })
       .returning({ id: imessageOutbox.id });
     return { kind: "portfolio_link", outboxId: row.id };

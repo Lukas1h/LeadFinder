@@ -205,8 +205,8 @@ export function PresetForm({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="listing">The listing (moves it to the Pipeline)</SelectItem>
-                  <SelectItem value="agent">Me (the listing skips the Pipeline)</SelectItem>
+                  <SelectItem value="listing">The listing (keeps it as a lead)</SelectItem>
+                  <SelectItem value="agent">Me (the listing is just the reason)</SelectItem>
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">

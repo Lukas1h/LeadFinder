@@ -21,7 +21,7 @@ export default function AgentsPage() {
 }
 
 async function AgentsContent() {
-  // Deliberately NOT "use cache" — see the comment in src/app/pipeline/page.tsx.
+  // Deliberately NOT "use cache" — see the comment in src/app/page.tsx.
 
   await ensureAgentsBackfilled();
 

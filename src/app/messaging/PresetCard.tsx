@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Pencil, Trash2, Plus, Archive, ArchiveRestore, Sparkles } from "lucide-react";
 import type { MessagePreset, MessagePresetVariant, MessageChannel } from "@/db/schema";
 import type { VariantStats } from "@/lib/messageStats";
-import { deletePreset, togglePreset, deleteVariant, toggleVariant } from "./actions";
+import { archiveVariant, deletePreset, togglePreset, deleteVariant, toggleVariant } from "./actions";
 import { PresetForm } from "./PresetForm";
 import { VariantForm } from "./VariantForm";
 import { AttachmentManager } from "./AttachmentManager";
@@ -149,7 +149,7 @@ function VariantRow({
 
   const handleArchive = () => {
     startTransition(async () => {
-      await toggleVariant(variant.id, false);
+      await archiveVariant(variant.id);
       toast.success(`Archived "${variant.label}"`);
     });
   };
@@ -165,7 +165,8 @@ function VariantRow({
         toast.error(result.error);
         return;
       }
-      toast.success(`Deleted "${variant.label}"`);
+      // A variant with sends is archived instead of deleted, so its stats stay.
+      toast.success(result.archived ? `Archived "${variant.label}"` : `Deleted "${variant.label}"`);
     });
   };
 
@@ -186,7 +187,7 @@ function VariantRow({
               </Badge>
             )}
             {!variant.enabled && (
-              <span className="text-xs text-muted-foreground">(archived)</span>
+              <span className="text-xs text-muted-foreground">(disabled)</span>
             )}
           </div>
           <p className="text-sm text-muted-foreground mt-1 whitespace-pre-wrap line-clamp-3">
@@ -213,7 +214,7 @@ function VariantRow({
           {!variant.enabled ? (
             <Button variant="ghost" size="icon" onClick={handleRestore} disabled={isPending}>
               <ArchiveRestore />
-              <span className="sr-only">Restore variant</span>
+              <span className="sr-only">Enable variant</span>
             </Button>
           ) : stats.sent > 0 ? (
             <AlertDialog>
@@ -341,7 +342,7 @@ export function PresetCard({
             )
           )}
           {!preset.pitchesListing && (
-            <p className="text-xs text-muted-foreground/80 mt-0.5">About you: the listing skips the Pipeline</p>
+            <p className="text-xs text-muted-foreground/80 mt-0.5">About you: the listing is just the reason</p>
           )}
           {preset.secondMessage && (
             <p className="text-xs text-muted-foreground/80 mt-0.5">Then: &ldquo;{preset.secondMessage}&rdquo;</p>

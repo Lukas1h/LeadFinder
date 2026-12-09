@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { messagePresets, messagePresetVariants } from "@/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { marketMessageContext } from "@/lib/areaPhrase";
 import { renderMessageBody } from "@/lib/messageTemplate";
 import { getMarkets } from "@/lib/marketsData";
@@ -28,7 +28,14 @@ export async function getFlyersUnopenedGroup(): Promise<FeedGroup> {
       .select({ body: messagePresetVariants.body, secondMessage: messagePresets.secondMessage })
       .from(messagePresetVariants)
       .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
-      .where(and(eq(messagePresets.name, FLYERS_PRESET_NAME), eq(messagePresetVariants.enabled, true)))
+      .where(
+        and(
+          eq(messagePresets.name, FLYERS_PRESET_NAME),
+          isNull(messagePresets.archivedAt),
+          eq(messagePresetVariants.enabled, true),
+          isNull(messagePresetVariants.archivedAt)
+        )
+      )
       .orderBy(messagePresetVariants.label)
       .limit(1),
   ]);

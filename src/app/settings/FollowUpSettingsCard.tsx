@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export function PipelineSettingsCard({ followUpAfterDays }: { followUpAfterDays: number }) {
+export function FollowUpSettingsCard({ followUpAfterDays }: { followUpAfterDays: number }) {
   const [value, setValue] = useState(String(followUpAfterDays));
   const [isPending, startTransition] = useTransition();
 
@@ -31,7 +31,7 @@ export function PipelineSettingsCard({ followUpAfterDays }: { followUpAfterDays:
     <Card className="p-4 mb-8 gap-3">
       <div className="flex items-center gap-2">
         <Timer className="size-4 text-muted-foreground" />
-        <h2 className="font-semibold text-foreground text-sm">Pipeline</h2>
+        <h2 className="font-semibold text-foreground text-sm">Follow-up</h2>
       </div>
 
       <div className="flex items-end gap-3 flex-wrap">

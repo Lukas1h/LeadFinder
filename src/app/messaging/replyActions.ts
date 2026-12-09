@@ -33,11 +33,11 @@ import { agentMarkets } from "@/lib/agentMarket";
 import { resolvePendingInteraction, startPendingInteraction } from "@/app/agents/interactionActions";
 import { revalidatePath } from "next/cache";
 import { sendEmail } from "@/lib/mailer";
-import { fillPortfolioLink, PORTFOLIO_LINK_PREVIEW } from "@/lib/portfolioLinkEmail";
+import { fillPortfolioLink, portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
 import { PHOTOS_MARKER, PORTFOLIO_LINK_MARKER, RECENT_WORK_MARKER, renderMessageBody, renderSubject } from "@/lib/messageTemplate";
 import { recentWorkLine } from "@/lib/recentWork";
 import { emailFilesFor, splitEmailFiles } from "@/lib/emailPhotos";
-import { portfolioUrl } from "@/lib/portfolioLink";
+import { noPortfolioLinkMessage } from "@/lib/portfolioLink";
 import { normalizeEmail, EMAIL_RE } from "@/lib/normalize";
 import { coldFollowUpSince, setAgentRelationshipStatus } from "@/lib/agentIdentity";
 
@@ -150,6 +150,10 @@ async function loadQuickActions(
   // {{recentWork}} needs a DB lookup, shared by every quick action since it
   // only depends on the agent's city, not the preset.
   const recentWork = await recentWorkLine(who.city, mk);
+  // An email's {{portfolioLink}} preview shows the newest link that will go
+  // out — or the sentence its send would fail with. It is never made here.
+  const portfolio = who.agentId ? await portfolioLinkForAgent(who.agentId) : { error: noPortfolioLinkMessage(who.agentName) };
+  const portfolioPreview = "url" in portfolio ? portfolio.url : portfolio.error;
   return (
     await Promise.all(
       presetIds.map(async (id) => {
@@ -177,8 +181,8 @@ async function loadQuickActions(
             )
               .replaceAll(PHOTOS_MARKER, files.inlinePhotos.length > 0 ? `[${files.inlinePhotos.length} photos shown here]` : "")
               .replaceAll(RECENT_WORK_MARKER, recentWork)
-              // An email's link is made as it sends (lib/portfolioLinkEmail.ts).
-              .replaceAll(PORTFOLIO_LINK_MARKER, preset.channel === "email" ? PORTFOLIO_LINK_PREVIEW : PORTFOLIO_LINK_MARKER),
+              // An email's link is the agent's newest existing page (or the error its send fails with).
+              .replaceAll(PORTFOLIO_LINK_MARKER, preset.channel === "email" ? portfolioPreview : PORTFOLIO_LINK_MARKER),
             subject: variant.subject ? renderSubject(variant.subject, who.agentName) : null,
             attachments: files.attachments,
             builderHref: opensBuilder ? `/portfolio-links/new?agent=${who.agentId}` : null,
@@ -408,9 +412,10 @@ export async function markSendReply(
 /**
  * How an email quick action goes out, beyond the template: the address
  * (typed or pasted, forgiving: "Sure! jane@x.com" still finds it; blank =
- * the one on file), the portfolio link for {{portfolioLink}} (one the phone
- * just made or saved; none = their newest, else a new prefilled one at send),
- * and the variant a preview showed, so the send matches it.
+ * the one on file), `portfolioLinkId` (the link the phone's Create portfolio
+ * step made or saved — validated, though {{portfolioLink}} always resolves to
+ * the agent's newest existing link), and the variant a preview showed, so the
+ * send matches it.
  */
 export interface QuickEmailOptions {
   email?: string | null;
@@ -455,18 +460,16 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
   }
   if (!variant) return { error: `"${preset.name}" has no enabled variant` } as const;
 
-  let linkUrl: string | null = null;
   if (opts.portfolioLinkId) {
     const [link] = await db
-      .select({ slug: portfolioLinks.slug })
+      .select({ id: portfolioLinks.id })
       .from(portfolioLinks)
       .where(and(eq(portfolioLinks.id, opts.portfolioLinkId), eq(portfolioLinks.agentId, agent.id)));
     if (!link) return { error: "That portfolio link isn't theirs or is gone" } as const;
-    linkUrl = portfolioUrl(link.slug);
   }
 
   const name = greetingName(row.send, agent.name, row.listingAgentName);
-  const body = renderMessageBody(
+  const rendered = renderMessageBody(
     variant.body,
     name,
     row.address,
@@ -474,6 +477,10 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
     null,
     marketMessageContext(mk, { city: row.city, state: row.listingState }, market)
   ).replaceAll(RECENT_WORK_MARKER, await recentWorkLine(row.city, mk));
+  // {{portfolioLink}} is the agent's newest existing link. None = this exact
+  // sentence as the preview/send error; nothing is made and nothing is sent.
+  const filled = await fillPortfolioLink(rendered, agent.id, agent.name);
+  if ("error" in filled) return { error: filled.error } as const;
   const files = await emailFilesFor(variant.id, preset.attachments);
   return {
     row,
@@ -483,15 +490,16 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
     email,
     name,
     subject: renderSubject(variant.subject ?? "", name),
-    body: linkUrl ? body.replaceAll(PORTFOLIO_LINK_MARKER, linkUrl) : body,
+    body: filled.text,
     files,
   } as const;
 }
 
 /**
  * The email a quick action would send, exactly: address, subject, body (the
- * link filled in when `portfolioLinkId` is given) and file names. Sends and
- * makes nothing; pass `variantId` back to the send so it matches.
+ * newest existing link filled in for {{portfolioLink}}, or an error when the
+ * agent has none) and file names. Sends and makes nothing; pass `variantId`
+ * back to the send so it matches.
  */
 export async function previewQuickActionEmail(
   sendId: string,
@@ -540,8 +548,11 @@ export async function sendQuickActionEmail(
     if (owner) emailOwner = owner.name ?? "another agent";
   }
 
-  // {{portfolioLink}} with no link picked: their newest, else a new one.
-  const body = await fillPortfolioLink(p.body, agent.id);
+  // {{portfolioLink}} is already the newest existing link (prepareQuickActionEmail),
+  // or this returns the sentence to show instead; nothing has been sent yet.
+  const filled = await fillPortfolioLink(p.body, agent.id, agent.name);
+  if ("error" in filled) return { error: filled.error };
+  const body = filled.text;
 
   try {
     await sendEmail({ to: email, toName: name, subject, text: body, ...files });
@@ -644,16 +655,23 @@ export async function recordQuickActionText(
 
 /**
  * The two "Portfolio link" texts for one agent, as they'll read: the
- * template's body first ("Thanks!"), then its
- * second message with the link filled in ({{portfolioLink}}). No side effects.
+ * template's body first ("Thanks!"), then its second message with the link
+ * filled in ({{portfolioLink}}). Always the agent's newest existing link —
+ * `url` is accepted for callers that hold a link id, but an older duplicate
+ * must not go back out. No side effects.
  */
 export async function portfolioLinkTexts(
   agentId: string,
-  url: string
+  url?: string
 ): Promise<{ error?: string; first?: string; second?: string; phone?: string }> {
-  const ctx = await portfolioLinkContext(agentId, url);
+  // Callers that hold a link id pass its URL. It is only checked: the agent's
+  // newest existing link is what goes out.
+  if (url !== undefined && !/^https?:\/\//.test(url)) return { error: "That isn't a portfolio link" };
+  const link = await portfolioLinkForAgent(agentId);
+  if ("error" in link) return { error: link.error };
+  const ctx = await portfolioLinkContext(agentId, link.url);
   if ("error" in ctx) return { error: ctx.error };
-  return { first: ctx.first, second: ctx.secondTemplate.replaceAll(PORTFOLIO_LINK_MARKER, url), phone: ctx.agent.phone! };
+  return { first: ctx.first, second: ctx.secondTemplate.replaceAll(PORTFOLIO_LINK_MARKER, link.url), phone: ctx.agent.phone! };
 }
 
 async function portfolioLinkContext(agentId: string, url: string) {
@@ -705,20 +723,26 @@ async function portfolioLinkContext(agentId: string, url: string) {
  * Records the "Portfolio link" texts as sent to this agent (one send in their
  * message history holding both texts, like any quick action), and a reply to
  * their latest message, since a link only goes to someone who answered.
- * Nothing is sent from here. The web opens Messages with the first text and
- * copies the second (the usual "did it go?" prompt confirms it); the phone
- * sends both and calls this with `confirmed`.
+ * Always texts their newest existing link (an old duplicate's URL would only
+ * redirect). Nothing is sent from here. The web opens Messages with the first
+ * text and copies the second (the usual "did it go?" prompt confirms it); the
+ * phone sends both and calls this with `confirmed`.
  */
 export async function recordPortfolioLinkText(
   agentId: string,
-  url: string,
+  url?: string,
   confirmed = false
 ): Promise<{ error?: string; text?: string; second?: string; phone?: string }> {
-  const ctx = await portfolioLinkContext(agentId, url);
+  // Same compatibility parameter as portfolioLinkTexts: checked, not used for
+  // the URL that goes out.
+  if (url !== undefined && !/^https?:\/\//.test(url)) return { error: "That isn't a portfolio link" };
+  const link = await portfolioLinkForAgent(agentId);
+  if ("error" in link) return { error: link.error };
+  const ctx = await portfolioLinkContext(agentId, link.url);
   if ("error" in ctx) return { error: ctx.error };
   const { agent, preset, variant, latest, name, first } = ctx;
-  const second = ctx.secondTemplate.replaceAll(PORTFOLIO_LINK_MARKER, url);
-  const firstText = first.replaceAll(PORTFOLIO_LINK_MARKER, url);
+  const second = ctx.secondTemplate.replaceAll(PORTFOLIO_LINK_MARKER, link.url);
+  const firstText = first.replaceAll(PORTFOLIO_LINK_MARKER, link.url);
 
   const now = new Date();
   if (latest) await recordReply(latest, agent, "samples", `Replied. Sent "${preset.name}".`);

@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { run } from "./exec.mjs";
 import { decodeAttributedBody } from "./attributed-body.mjs";
-import { APPLE_EPOCH_ISO, appleDateToIso, appleDateToMs } from "./dates.mjs";
+import { APPLE_EPOCH_ISO, APPLE_EPOCH_MS, appleDateToIso, appleDateToMs } from "./dates.mjs";
 import { sanitizeMessage } from "./log.mjs";
 
 export const DEFAULT_CHAT_DB = path.join(os.homedir(), "Library", "Messages", "chat.db");
@@ -115,26 +115,49 @@ LIMIT ${safeLimit};`;
 }
 
 /**
- * Recent outbound rows to `phone`: each row's Apple ID account and sending
- * number. Used to recognise a shared-Apple-ID thread that belongs to the line:
- * an inbound RCS reply (or a follow-up sent on the iPhone's other line) can
- * carry a different number in destination_caller_id, but if the line texted
- * the handle from its own number at any point, the conversation is the line's.
+ * The earliest outbound row from the line to `phone`: the 971's first text to
+ * that handle, which is where its thread starts. RCS can move later replies
+ * and sends in that thread to the iPhone's other line, so those rows carry the
+ * 541 in destination_caller_id; they are still the line's thread, but personal
+ * history with the same handle before this row is not.
+ *
+ * The line is identified the same way as sentFromLine: a phone in
+ * `account` (P:+1…, SMS) or `destination_caller_id` (iMessage/SMS). Apple ID
+ * accounts (E:…) are ignored — both numbers share one Apple ID.
+ *
+ * @returns {Promise<{date: number, dateMs: number}|null>}
  */
-export async function fetchRecentOutboundTo(phone, { dbPath = DEFAULT_CHAT_DB, limit = 50 } = {}) {
+export async function fetchFirstOutboundTo(phone, expectedPhone, { dbPath = DEFAULT_CHAT_DB } = {}) {
   const digits = String(phone ?? "").replace(/\D/g, "").slice(-10);
-  if (digits.length !== 10) throw new Error("invalid phone for outbound check");
-  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+  const lineDigits = String(expectedPhone ?? "").replace(/\D/g, "").slice(-10);
+  if (digits.length !== 10) throw new Error("invalid phone for outbound cutoff");
+  if (lineDigits.length !== 10) throw new Error("invalid line phone for outbound cutoff");
+
+  // chat.db stores numbers with +, spaces, dashes and dots; strip those before
+  // looking for the line's digits in account / destination_caller_id.
+  const accountDigits = `replace(replace(replace(replace(replace(replace(COALESCE(m.account, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', '')`;
+  const callerDigits = `replace(replace(replace(replace(replace(replace(COALESCE(m.destination_caller_id, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', '')`;
+
   const rows = await sqliteJson(
-    `SELECT m.account AS account, m.destination_caller_id AS destinationCallerId
+    `SELECT
+  m.date AS date,
+  CASE WHEN m.date > 1000000000000
+       THEN ${APPLE_EPOCH_MS} + m.date / 1000000
+       ELSE ${APPLE_EPOCH_MS} + m.date * 1000
+  END AS dateMs
 FROM message m JOIN handle h ON m.handle_id = h.ROWID
 WHERE m.is_from_me = 1
+  AND m.date > 0
   AND substr(replace(replace(replace(replace(replace(h.id,'+',''),'-',''),' ',''),'(',''),')',''), -10) = '${digits}'
-ORDER BY m.ROWID DESC
-LIMIT ${safeLimit};`,
+  AND (
+    (m.account NOT LIKE 'E:%' AND instr(${accountDigits}, '${lineDigits}') > 0)
+    OR instr(${callerDigits}, '${lineDigits}') > 0
+  )
+ORDER BY dateMs ASC
+LIMIT 1;`,
     { dbPath },
   );
-  return Array.isArray(rows) ? rows : [];
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 }
 
 /**

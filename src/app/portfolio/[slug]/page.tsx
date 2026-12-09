@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { after } from "next/server";
 import { headers } from "next/headers";
 import type { Metadata, Viewport } from "next";
@@ -7,6 +7,7 @@ import { agents, portfolioLinks, type PortfolioContent } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { notifyPortfolioView } from "@/lib/push";
 import { PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
+import { newestPortfolioLinkForAgent } from "@/lib/portfolioLink";
 import { parseUserAgent } from "@/lib/galleryViews";
 import { AGENT_PAGE_PHOTOS } from "@/lib/agentPage";
 import { PageTracker } from "./tracker";
@@ -66,7 +67,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
  * in place of the samples email's attachment (mainly for cold outreach).
  * The portfolio photos and videos are fixed (lib/agentPage.ts), the pricing
  * comes from the link's market (lib/markets.ts); the link's content picks the
- * area, video, lead photo, before/after, a first name for the sign-off, and
+ * area, video, lead photo, a first name for the sign-off, and
  * which of Lukas's own jobs show as listings (src/app/portfolio-links).
  *
  * Public, no login — the slug is the only access control, same spirit as
@@ -85,6 +86,13 @@ export default async function PortfolioPage({
   const preview = (await searchParams).preview === "1" || parseUserAgent((await headers()).get("user-agent")).isPreview;
   const [link] = await db.select().from(portfolioLinks).where(eq(portfolioLinks.slug, slug));
   if (!link) notFound();
+  // One page per agent: an older duplicate sends its visitor to the newest
+  // link, before any view is counted or tracker is shown. The newest query is
+  // a stable total order, so reaching it never redirects again.
+  if (link.agentId) {
+    const newest = await newestPortfolioLinkForAgent(link.agentId);
+    if (newest && newest.id !== link.id) redirect(`/portfolio/${newest.slug}${preview ? "?preview=1" : ""}`);
+  }
   const c = link.content;
 
   if (!preview)

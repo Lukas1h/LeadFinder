@@ -244,9 +244,6 @@ struct FollowUpResponse: Codable, Sendable {
         var listingCount: Int?
         /// Their usual gap between listings, in days, when it can be worked out.
         var avgDaysBetweenListings: Int?
-        /// Feed items only: the web's photo editor with this listing loaded,
-        /// e.g. "/photo-editor?listing=<id>&preset=sunset-exterior".
-        var editorHref: String?
 
         var id: String { agent.id }
     }
@@ -1179,10 +1176,6 @@ struct PortfolioContent: Codable, Sendable, Hashable {
     var leadPhoto: String?
     var showTourOfHomes: Bool?
     var showOffer: Bool?
-    var beforeAfter: Bool?
-    /// "/api/portfolio-image/<id>" (an upload) or any image URL.
-    var beforeSrc: String?
-    var afterSrc: String?
     var listings: [PortfolioListing]?
     /// The link preview image, from an area template; nil = the lead photo.
     var ogImage: String?
@@ -1263,18 +1256,6 @@ struct PortfolioCatalog: Codable, Sendable {
     var photos: [Photo]
 
     var leadPhotoChoices: [Photo] { Array(photos.dropLast()) }
-}
-
-/// GET /portfolio-links/listing-photos?agent=
-struct PortfolioListingPhotosResponse: Codable, Sendable {
-    struct Group: Codable, Sendable, Identifiable {
-        var label: String
-        var photos: [String]
-
-        var id: String { label }
-    }
-
-    var groups: [Group]
 }
 
 /// GET /portfolio-links/overview: Home's portfolio card.

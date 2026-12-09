@@ -1,7 +1,7 @@
 import { attachmentsForMarket } from "@/lib/attachments";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { and, desc, eq, isNotNull, lte, ne } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { agents, listings, messagePresets, messagePresetVariants, messageSends } from "@/db/schema";
 import { sendEmail } from "@/lib/mailer";
@@ -62,10 +62,12 @@ async function sendBulkTemplateEmail(
   const subject = renderSubject(variant.subject ?? "", name);
   // No listing here, so the variant's own market is the only market hint —
   // a Portland variant brings Portland prices, a regular one the defaults.
-  const body = await fillPortfolioLink(
-    renderMessageBody(variant.body, name, null, null, null, marketMessageContext(mk, { city: null }, variant.market)),
-    existingAgent?.id ?? null
-  );
+  // {{portfolioLink}} is the agent's newest existing page; none = this contact
+  // fails before SMTP, with the sentence Lukas sees.
+  const rendered = renderMessageBody(variant.body, name, null, null, null, marketMessageContext(mk, { city: null }, variant.market));
+  const filled = await fillPortfolioLink(rendered, existingAgent?.id ?? null, name);
+  if ("error" in filled) return { name, email, status: "failed", reason: filled.error };
+  const body = filled.text;
 
   try {
     await sendEmail({ to: email, toName: name, subject, text: body, attachments: attachmentsForMarket(variant.attachments, variant.market) });
@@ -137,7 +139,15 @@ export function registerMessagingTools(server: McpServer): void {
         })
         .from(messagePresetVariants)
         .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
-        .where(and(eq(messagePresets.channel, "email"), eq(messagePresets.enabled, true), eq(messagePresetVariants.enabled, true)))
+        .where(
+          and(
+            eq(messagePresets.channel, "email"),
+            eq(messagePresets.enabled, true),
+            isNull(messagePresets.archivedAt),
+            eq(messagePresetVariants.enabled, true),
+            isNull(messagePresetVariants.archivedAt)
+          )
+        )
         .orderBy(messagePresets.createdAt);
 
       return text(rows);
@@ -251,11 +261,14 @@ export function registerMessagingTools(server: McpServer): void {
       const market = existingAgent
         ? (await agentMarkets([existingAgent.id])).get(existingAgent.id) ?? variant.market
         : variant.market;
-      const body = await fillPortfolioLink(
+      const filled = await fillPortfolioLink(
         bodyOverride ??
           renderMessageBody(variant.body, name, null, null, null, marketMessageContext(mk, { city: null }, market)),
-        existingAgent?.id ?? null
+        existingAgent?.id ?? null,
+        name
       );
+      if ("error" in filled) return errorText(filled.error);
+      const body = filled.text;
       if (!subject.trim()) return errorText("Subject is empty — pass subjectOverride or use a preset with a subject");
       if (!body.trim()) return errorText("Body is empty");
 

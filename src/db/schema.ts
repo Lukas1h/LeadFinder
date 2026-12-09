@@ -1265,6 +1265,9 @@ export const messagePresetVariants = pgTable("message_preset_variants", {
   // restarts its group's rotation counts. Null = created_at.
   rotationSince: timestamp("rotation_since", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  // Hidden from the Messaging page's variant lists (shown only under
+  // "Archived") and never rotated. Kept, not deleted: message_sends point here.
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   // Email only, and the one case where an email isn't plain text: see
   // VariantInlinePhotos and lib/emailPhotos.ts. Null for every other variant.
   inlinePhotos: jsonb("inline_photos").$type<VariantInlinePhotos>(),

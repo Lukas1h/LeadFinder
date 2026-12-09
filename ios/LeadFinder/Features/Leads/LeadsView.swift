@@ -53,15 +53,6 @@ struct LeadsView: View {
             // market picker made the top of the list jump (Lukas, 2026-11-19).
             // `titleDisplay` is the platform's version (a Mac has no such mode).
             .titleDisplay(.inline)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    NavigationLink {
-                        PhotoEditorView()
-                    } label: {
-                        Label("Photo editor", systemImage: "wand.and.stars")
-                    }
-                }
-            }
             .sheet(item: $openLead) { group in
                 LeadDetailView(group: group)
                     .presentationDetents([.large])

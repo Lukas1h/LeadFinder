@@ -5,7 +5,10 @@ import { badRequest, isUuid, notFound, optionalString, readJson, withErrors } fr
 /**
  * The email an email quick action would send, exactly as it will read. Sends
  * and makes nothing. Body: optional `email` (the address to show; blank =
- * the one on file) and `portfolioLinkId` (fills {{portfolioLink}}). Returns
+ * the one on file) and `portfolioLinkId` (the Create portfolio step's link,
+ * validated; {{portfolioLink}} still resolves to their newest existing one).
+ * An agent with no portfolio link gets a 400 "No portfolio link for …,
+ * make one first" instead of a body. Returns
  * `{ to, subject, body, variantId, attachments, inlinePhotos }`; pass
  * `variantId` back to POST .. so the send is this wording.
  */

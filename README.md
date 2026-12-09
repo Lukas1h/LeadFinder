@@ -256,10 +256,7 @@ first (freshest opportunity — the agent likely hasn't hired anyone yet),
 then **fewer than `FEW_PHOTOS_THRESHOLD` (5) photos** (as strong a signal
 as a bad AI score — usually means no photographer at all yet), then a bad
 photo score, then everything else — each tier sorted by score ascending
-within itself. The Pipeline page shows the same `ComingSoonBadge`/
-`FewPhotosBadge` badges for context but keeps its own time-based sort
-(oldest-in-current-state first), since mixing photo-need priority into
-"who's waited longest for a follow-up" would muddy that page's purpose.
+within itself.
 
 ## Search sources
 
@@ -315,7 +312,7 @@ domain without a deploy.
   form can import them without pulling the DB and nodemailer into the browser
   bundle.
 
-## Two pages
+## The Leads page
 
 - **`/` — Leads.** Only `status = "new"` listings, one per card (photo
   left, details right). Three actions per lead, no dropdown:
@@ -323,39 +320,27 @@ domain without a deploy.
   message pre-filled and moves the listing to `contacted`), **Save**
   (→ `saved`), **Not interested** (→ `declined`). Whichever you click, the
   card disappears from this view since it's no longer `new`.
-- **`/pipeline` — everything else.** Grouped into three tiers, in the
-  order you actually need to work through them:
-  1. **Needs your attention** — `replied` (respond — someone's waiting on
-     you), then `saved` (ready to message), then `contacted` leads that
-     have gone `FOLLOW_UP_AFTER_DAYS` (3, in
-     [`src/lib/pipeline.ts`](src/lib/pipeline.ts)) without a reply. Each
-     subgroup is sorted oldest-first — the longest-overdue item leads.
-  2. **Waiting on a reply** — `contacted` leads still inside the
-     follow-up window. Nothing to do yet.
-  3. **Closed** (`booked`/`declined`) — collapsed by default (`<details>`,
-     no JS needed) so history isn't lost but doesn't clutter the view. Has
-     a "Reopen" action back to `new` in case a status change was a
-     mistake.
 
-  Status-appropriate actions per lead (`saved` → Text/Not interested;
-  `contacted` → Mark replied/Follow up (re-texts with a different message,
-  resets the follow-up clock)/Not interested; `replied` → Mark
-  booked/Not interested) all funnel through the same two server actions in
-  [`src/app/actions.ts`](src/app/actions.ts): `updateListingStatus` (any
-  transition) and `recordFollowUp` (re-contacting without changing
-  status).
+The Pipeline page, which listed every other status, was removed 2026-12-08:
+a listing that has been sent is worked through its agent's page on Agents and
+the Follow up feeds. Status-appropriate actions per lead (`saved` →
+Text/Not interested; `contacted` → Mark replied/Follow up (re-texts with a
+different message, resets the follow-up clock)/Not interested; `replied` →
+Mark booked/Not interested) all funnel through the same two server actions in
+[`src/app/actions.ts`](src/app/actions.ts): `updateListingStatus` (any
+transition) and `recordFollowUp` (re-contacting without changing
+status).
 
 `status` is a Postgres enum (`lead_status`):
 `new → saved → contacted → replied → booked`, with `declined` reachable
 from any state. `contacted_at` (set whenever a listing moves *into*
 `contacted`, including on a follow-up re-text) drives the follow-up flag;
-`status_changed_at` (set on every transition) drives the sort order within
-each Needs-Attention subgroup and the Closed list.
+`status_changed_at` (set on every transition) records the last status change.
 
 A separate `agents` table, keyed by phone number (the only reliably-unique
 agent identifier available — see the Schema section above), is
 created/updated lazily whenever a listing is marked `contacted` (initial
-or follow-up). Both pages cross-reference it to warn (an amber badge) when
+or follow-up). Listing cards cross-reference it to warn (an amber badge) when
 you're about to — or already have — messaged an agent about a different
 listing than the one you contacted them about; matching is phone-based,
 not name-based, since the same person's name can vary slightly across

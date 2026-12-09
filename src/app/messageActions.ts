@@ -20,7 +20,7 @@ import {
   type PresetAttachment,
   type Agent,
 } from "@/db/schema";
-import { and, count, eq, sum } from "drizzle-orm";
+import { and, count, eq, isNull, sum } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import {
   renderMessageBody,
@@ -196,7 +196,9 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
         eq(messagePresets.aiGenerated, false),
         // The vCard and photo samples are buttons on a sent message, not openers.
         eq(messagePresets.quickActionOnly, false),
-        eq(messagePresetVariants.enabled, true)
+        isNull(messagePresets.archivedAt),
+        eq(messagePresetVariants.enabled, true),
+        isNull(messagePresetVariants.archivedAt)
       )
     )
     .orderBy(messagePresets.createdAt);
@@ -340,7 +342,8 @@ async function getAiPreset(
         eq(messagePresets.type, type),
         eq(messagePresets.channel, "sms"),
         eq(messagePresets.aiGenerated, true),
-        eq(messagePresets.enabled, true)
+        eq(messagePresets.enabled, true),
+        isNull(messagePresets.archivedAt)
       )
     );
   return preset ?? null;
@@ -388,7 +391,8 @@ async function buildAiDraftOption(
         eq(messagePresets.type, type),
         eq(messagePresets.channel, "sms"),
         eq(messagePresets.aiGenerated, true),
-        eq(messagePresets.enabled, true)
+        eq(messagePresets.enabled, true),
+        isNull(messagePresets.archivedAt)
       )
     );
   if (!preset) return null;
@@ -491,7 +495,7 @@ export async function sendMessage(
   if (variantId === AI_DRAFT_VARIANT_SENTINEL) {
     const [variant] = await db
       .insert(messagePresetVariants)
-      // Archived from the start: a one-off send kept for its stats, never a template to rotate.
+      // Switched off from the start: a one-off send kept for its stats, never a template to rotate.
       .values({ presetId, label: `AI · ${now.toLocaleDateString()}`, body: finalText, enabled: false })
       .returning({ id: messagePresetVariants.id });
     resolvedVariantId = variant.id;

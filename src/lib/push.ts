@@ -2,7 +2,6 @@ import webpush from "web-push";
 import { db } from "@/db";
 import { pushSubscriptions } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { getVertical } from "@/lib/verticals";
 
 let configured = false;
 
@@ -32,9 +31,7 @@ interface PushPayload {
  * it will never succeed again.
  *
  * `url` is where tapping the notification lands — defaults to the Leads
- * page ("/"), where auto-synced "new"-status listings actually show up.
- * Manual/Shortcut imports land in "saved" instead (see insertAndEnrichListings's
- * notificationUrl option), which lives on /pipeline, not /.
+ * page ("/"), where listings actually show up.
  */
 export async function notifyNewListings(count: number, url: string = "/"): Promise<void> {
   if (count === 0) return;
@@ -138,26 +135,6 @@ export async function notifyPortfolioAction(linkId: string, agentName: string | 
     title: action === "save_contact" ? `${who} saved your contact` : `${who} tapped Book a shoot`,
     body: action === "save_contact" ? "From their portfolio page" : "They opened the booking form",
     url: `/portfolio-links/${linkId}`,
-  });
-}
-
-/** Someone opened an other-verticals page (a roofing company…); kept apart from the agent page pushes. */
-export async function notifyVerticalView(linkId: string, vertical: string, company: string, viewCount: number): Promise<void> {
-  const nth = viewCount === 1 ? "" : viewCount === 2 ? " (2nd visit)" : ` (${viewCount}th visit)`;
-  await broadcast({
-    title: `${company} is looking at their page`,
-    body: `View${viewCount === 1 ? "" : "s"}: ${viewCount}${nth}`,
-    url: `/verticals/${vertical}`,
-  });
-}
-
-/** They tapped Save contact or Text me on an other-verticals page. */
-export async function notifyVerticalAction(linkId: string, vertical: string, company: string, action: "save_contact" | "text_me"): Promise<void> {
-  const label = getVertical(vertical)?.label.toLowerCase() ?? vertical;
-  await broadcast({
-    title: action === "save_contact" ? `${company} saved your contact` : `${company} tapped Text me`,
-    body: `From their ${label} page`,
-    url: `/verticals/${vertical}`,
   });
 }
 

@@ -56,10 +56,6 @@ export function parseContent(raw: unknown): PortfolioContent {
   const listings = c.listings == null ? [] : c.listings;
   if (!Array.isArray(listings)) throw new BadBody("listings must be an array");
 
-  // As the web builder: only an after photo is needed, and a before without it is dropped.
-  const afterSrc = text(c.afterSrc, "afterSrc");
-  const beforeSrc = afterSrc ? text(c.beforeSrc, "beforeSrc") : null;
-
   // The featured shoot (lib/portfolioFeatured.ts): its id is passed through as
   // the builder sends it back, so saving an existing page keeps its lead.
   const featuredBookingId = text(c.featuredBookingId, "featuredBookingId");
@@ -82,9 +78,6 @@ export function parseContent(raw: unknown): PortfolioContent {
     streetOnly: flag(c.streetOnly, "streetOnly"),
     testimonialNameOnly: flag(c.testimonialNameOnly, "testimonialNameOnly"),
     newStyle: flag(c.newStyle, "newStyle") ?? true,
-    beforeAfter: Boolean(afterSrc),
-    beforeSrc,
-    afterSrc,
     listings: listings.map(parseListing),
     ogImage: text(c.ogImage, "ogImage"),
     // Left out (iPhone builds without the picker) keeps the saved pick.
