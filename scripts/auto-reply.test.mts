@@ -328,7 +328,7 @@ await t("modes map to shadow / approval / scheduled, and live waits for the line
   assert.equal(statusForMode("approve"), "awaiting_approval");
   assert.equal(statusForMode("live"), "scheduled");
 
-  // Tuesday 11pm in the line's zone: the 2-10 minute delay would land outside
+  // Tuesday 11pm in the line's zone: the 1-4 minute delay would land outside
   // 9:00-17:00, so it moves to Wednesday 9:00.
   const late = new Date("2026-12-08T23:00:00-08:00");
   const scheduled = scheduleLive(late, WINDOW, () => 0);

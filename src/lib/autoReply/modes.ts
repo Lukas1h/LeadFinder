@@ -8,7 +8,7 @@ import type { PickResult } from "./pick";
  * - off     → no run (the trigger returns before this).
  * - shadow  → the run is recorded, nothing is sent.
  * - approve → awaiting_approval; Lukas taps Approve.
- * - live    → scheduled 2-10 minutes out, moved into the line's send window.
+ * - live    → scheduled 1-4 minutes out, moved into the line's send window.
  *
  * Pure so the test script can pin time, randomness and the time zone.
  */
@@ -141,9 +141,9 @@ export function moveIntoWindow(date: Date, window: SendWindow): Date {
   return date;
 }
 
-/** Live mode: now + 2-10 minutes, then moved into the line's send window. */
+/** Live/approve mode: now + 1-4 minutes, then moved into the line's send window. */
 export function scheduleLive(now: Date, window: SendWindow, random: () => number = Math.random): Date {
-  const minutes = 2 + Math.floor(Math.min(0.999999, Math.max(0, random())) * 9);
+  const minutes = 1 + Math.floor(Math.min(0.999999, Math.max(0, random())) * 4);
   return moveIntoWindow(new Date(now.getTime() + minutes * 60 * 1000), window);
 }
 

@@ -1221,7 +1221,7 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   natural choice flags the run and pushes Lukas.
 - **Modes** (`lib/autoReply/modes.ts`): `shadow` records what would have gone
   out; `approve` waits as `awaiting_approval` with "Reply ready to approve";
-  `live` schedules 2-10 minutes out (random), moved into the line's
+  `live`/`approve` schedule 1-4 minutes out (random), moved into the line's
   `send_days`/`send_start_minute`/`send_end_minute`/`time_zone` window when
   outside it. `approveRun`/`dismissRun` in `lib/autoReply/actions.ts` are the
   server actions; approving starts the flow at step 0. A wait step uses
