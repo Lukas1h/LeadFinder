@@ -1220,7 +1220,7 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   `[waits 10 minutes]` so it can judge the flow, and returns
   `{ choice, natural, reason }` — an index or null, never text. No matching
   rule, no surviving candidate, a handoff, a read under 0.7 confidence, or no
-  natural choice flags the run (inbox dot only, no push).
+  natural choice flags the run (inbox dot + needs-attention push).
 - **Modes** (`lib/autoReply/modes.ts`): `shadow` records what would have gone
   out; `approve` waits as `awaiting_approval`; `live`/`approve` schedule 1-4
   minutes out (random), moved into the line's
@@ -1279,11 +1279,14 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   approve/live), so those never show a dot. Everything else stays unseen:
   flagged, awaiting approval, shadow, no run (automation off, not the first
   reply, any reply after the flow), interrupted. **Pushes (2026-12-09):** only
-  the auto-reply lifecycle reaches a device — "Auto-reply scheduled" the
-  instant a live/approved run is queued and "Auto-reply sending" when its first
-  segment goes out. Every other push, including "Reply needs you", "Reply ready
-  to approve" and the generic "{name} replied" (`pushReplyIfUnseen`), is
-  dropped at the `broadcast()` choke point in `lib/push.ts`.
+  three kinds reach a device, all dropped at the `broadcast()` choke point
+  in `lib/push.ts` otherwise — "Auto-reply scheduled" the instant a
+  live/approved run is queued, "Auto-reply sending" when its first segment
+  goes out, and **needs-attention**: a flagged run (the engine doesn't know
+  what to do, incl. evaluation failures) and any reply automation didn't
+  handle (shadow, no run, a text after the flow finished — the generic
+  "{name} replied" via `pushReplyIfUnseen`/immediate ingest push, now
+  kind-tagged needs-attention). Awaiting-approval alone doesn't push.
 - **Interrupted flows.** Text steps go out as one outbox row per step with
   `reply_run_id`. Any inbound from the agent cancels the run's still-pending
   rows and the run ("Interrupted: the agent texted while the reply was going

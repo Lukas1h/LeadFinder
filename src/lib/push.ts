@@ -17,11 +17,13 @@ function ensureConfigured() {
 }
 
 /**
- * The only two notification kinds that still reach a device (2026-12-09).
+ * The only notification kinds that still reach a device (2026-12-09):
+ * auto-reply scheduled/going-out, and needs-attention (flagged runs and
+ * replies automation didn't handle).
  * Everything else LeadFinder used to push is deliberately silent now — the
  * inbox dot and the in-app activity feed carry it instead.
  */
-export type PushKind = "auto-reply-scheduled" | "auto-reply-going-out";
+export type PushKind = "auto-reply-scheduled" | "auto-reply-going-out" | "needs-attention";
 
 export interface PushPayload {
   title: string;
@@ -29,12 +31,17 @@ export interface PushPayload {
   url?: string;
   /**
    * Unset means "don't send": broadcast() drops any payload without one of the
-   * two live kinds. The notify* wrappers below all leave it unset on purpose.
+   * live kinds. The notify* wrappers below all leave it unset on purpose
+   * (except notifyImessageReply, which is itself a needs-attention signal).
    */
   kind?: PushKind;
 }
 
-const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set(["auto-reply-scheduled", "auto-reply-going-out"]);
+const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set([
+  "auto-reply-scheduled",
+  "auto-reply-going-out",
+  "needs-attention",
+]);
 
 /**
  * Notifies every subscribed device (the iOS PWA install, any desktop
@@ -172,7 +179,7 @@ export function broadcastPush(payload: PushPayload): Promise<void> {
 
 async function broadcast(payload: PushPayload): Promise<void> {
   // The single funnel (every notify* wrapper and broadcastPush ends here).
-  // Only the auto-reply lifecycle may push; drop everything else before any
+  // Only scheduled/going-out auto-replies and needs-attention may push;
   // DB or network work. Kind-less payloads are the old notifications, silenced
   // on purpose (2026-12-09).
   if (!payload.kind || !LIVE_PUSH_KINDS.has(payload.kind)) return;
@@ -210,7 +217,27 @@ async function broadcast(payload: PushPayload): Promise<void> {
  * someone not on file yet.
  */
 export async function notifyImessageReply(name: string, body: string, url: string): Promise<void> {
-  await broadcast({ title: `${name} replied`, body: body.slice(0, 120), url });
+  // Needs-attention: a reply automation didn't handle (after the flow, market
+  // off, not a first reply) — the inbox dot alone isn't enough.
+  await broadcast({ kind: "needs-attention", title: `${name} replied`, body: body.slice(0, 120), url });
+}
+
+export interface NeedsAttentionNotice {
+  agentName: string;
+  /** Why the auto-reply engine handed this one to Lukas. */
+  reason: string;
+  /** Inbox deep link for the thread. */
+  url: string;
+}
+
+/** The auto-replier couldn't answer this one (flagged run): Lukas takes over. */
+export async function notifyNeedsAttention(args: NeedsAttentionNotice): Promise<void> {
+  await broadcast({
+    kind: "needs-attention",
+    title: `Needs you: ${args.agentName}`,
+    body: args.reason,
+    url: args.url,
+  });
 }
 
 export interface AutoReplyScheduledNotice {

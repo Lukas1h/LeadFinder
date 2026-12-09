@@ -17,7 +17,7 @@ import {
 import { brokerageForAgent } from "@/lib/agentBrokerage";
 import { isBigBrokerage } from "@/lib/bigBrokerages";
 import { markThreadSeenThrough } from "@/lib/imessageInbox";
-import { notifyAutoReplyScheduled } from "@/lib/push";
+import { notifyAutoReplyScheduled, notifyNeedsAttention } from "@/lib/push";
 import { localTime } from "./modes";
 import { isLowConfidence, shouldDoNotContact } from "./intents";
 import { decideRun, type SendWindow } from "./modes";
@@ -464,10 +464,9 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
 
     const name = agent.name || input.handle;
     const url = inboxUrl(line.id, input.handle);
-    // The only auto-reply push left: the instant a live run is queued, so
-    // Lukas can open the inbox and cancel it inside the 1-4 minute delay.
-    // Flagged/awaiting-approval/hostile endings are dot-only now
-    // (docs/AGENT-GUIDE.md "Needs attention").
+    // Pushes: the instant a live run is queued, so Lukas can open the inbox
+    // and cancel it inside the 1-4 minute delay; and when the engine flags
+    // the reply (it doesn't know what to do), so he takes over by hand.
     if (decision.status === "scheduled" && decision.scheduledFor) {
       try {
         await notifyAutoReplyScheduled({
@@ -479,6 +478,17 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       } catch (pushError) {
         // A missing VAPID key or a dead subscription must never fail the run.
         console.error("autoReply scheduled push failed", pushError);
+      }
+    }
+    if (decision.status === "flagged") {
+      try {
+        await notifyNeedsAttention({
+          agentName: name,
+          reason: decision.flagReason ?? "Auto reply flagged",
+          url,
+        });
+      } catch (pushError) {
+        console.error("autoReply flagged push failed", pushError);
       }
     }
 
@@ -499,9 +509,10 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
     } catch (bookkeepingError) {
       console.error("autoReply trigger: post-decision bookkeeping failed", run.id, bookkeepingError);
     }
-    // Flagged / awaiting_approval are unseen too. Their old pushes are gone
-    // (dot-only now), and the caller's generic "{name} replied" push is itself
-    // silenced at lib/push.ts, so keeping this false just preserves the shape.
+    // Flagged / awaiting_approval are unseen too. Flagged already pushed
+    // needs-attention above, so the caller's generic push stays off for it
+    // (no double-notify); awaiting_approval likewise waits for its own
+    // scheduled push at approval time.
     const notifyReply = !(
       decision.status === "flagged" ||
       decision.status === "awaiting_approval" ||
@@ -534,9 +545,24 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       } catch (updateError) {
         console.error("autoReply trigger: couldn't flag the run", updateError);
       }
+      // A failed evaluation is needs-attention too (notifyReply stays false
+      // so the caller's generic push doesn't double it).
+      try {
+        const [failedAgent] = await db
+          .select({ name: agents.name })
+          .from(agents)
+          .where(eq(agents.id, input.agentId));
+        await notifyNeedsAttention({
+          agentName: failedAgent?.name || input.handle,
+          reason: `Evaluation failed: ${err instanceof Error ? err.message : String(err)}`,
+          url: inboxUrl(input.line.id, input.handle),
+        });
+      } catch (pushError) {
+        console.error("autoReply evaluation-failed push failed", pushError);
+      }
     }
-    // Nothing is pushed for a failed evaluation any more; the burst stays
-    // unseen, and notifyReply keeps this ending shaped like the other no-run
+    // Without a run the caller decides via pushReplyIfUnseen (needs-attention
+    // kind now); notifyReply keeps this ending shaped like the other no-run
     // ones for the caller.
     return { runId, notifyReply: !runId };
   }
