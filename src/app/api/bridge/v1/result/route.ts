@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq, isNull, ne, or } from "drizzle-orm";
 import { db } from "@/db";
-import { imessageFiles, imessageLines, imessageOutbox, replyRuns } from "@/db/schema";
+import { imessageFiles, imessageLines, imessageOutbox, replyRuns, type PresetType } from "@/db/schema";
 import { recordPortfolioLinkText, recordQuickActionText } from "@/app/messaging/replyActions";
 import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
 import { recordColdFailed, recordColdSent } from "@/lib/autoOutreach/record";
@@ -188,12 +188,39 @@ export async function POST(req: Request) {
       // message already went out and the row is already "sent".
       try {
         if (row.afterSend.type === "quick_action_text") {
+          // A scheduled auto-reply carries the rendered snapshot it sent
+          // (presetName/body/agent/listing), so recording never re-reads a
+          // preset or variant that may have been edited or deleted since.
+          const snapshot = row.afterSend as typeof row.afterSend & {
+            presetName?: unknown;
+            presetType?: unknown;
+            body?: unknown;
+            recipientName?: unknown;
+            agentId?: unknown;
+            listingId?: unknown;
+          };
+          const frozen =
+            typeof snapshot.presetName === "string" &&
+            typeof snapshot.body === "string" &&
+            typeof snapshot.agentId === "string"
+              ? {
+                  sendId: row.afterSend.sendId,
+                  presetId: row.afterSend.presetId,
+                  variantId: row.afterSend.variantId,
+                  presetName: snapshot.presetName,
+                  presetType: typeof snapshot.presetType === "string" ? (snapshot.presetType as PresetType) : undefined,
+                  body: snapshot.body,
+                  recipientName: typeof snapshot.recipientName === "string" ? snapshot.recipientName : null,
+                  agentId: snapshot.agentId,
+                  listingId: typeof snapshot.listingId === "string" ? snapshot.listingId : null,
+                }
+              : undefined;
           const result = await recordQuickActionText(
             row.afterSend.sendId,
             row.afterSend.presetId,
             row.afterSend.variantId,
             true,
-            { allowNonQuickAction: row.replyRunId != null }
+            { allowNonQuickAction: row.replyRunId != null, frozen }
           );
           if (result.error) console.error("bridge result: quick action text not recorded", row.id, result.error);
         } else if (row.afterSend.type === "portfolio_link") {

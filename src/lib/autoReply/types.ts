@@ -1,4 +1,4 @@
-import type { ReplyCandidate, ReplyStep } from "@/db/schema";
+import type { MessageChannel, PresetType, ReplyCandidate, ReplyStep } from "@/db/schema";
 
 /**
  * Shared shapes for the auto-reply pipeline (docs/AGENT-GUIDE.md "Auto
@@ -42,9 +42,48 @@ export interface MatchedCandidate extends ReplyCandidate {
   ruleId: string;
 }
 
+/**
+ * One file frozen into a rendered step: its bytes exactly as the preset held
+ * them at render time, so a later edit or deletion of that preset/attachment
+ * cannot change what a scheduled run sends. `dataBase64` is null only for an
+ * attachment that had no bytes stored (its name/content type still go along).
+ */
+export interface FrozenAttachment {
+  filename: string;
+  contentType: string | null;
+  dataBase64: string | null;
+}
+
+/**
+ * The preset facts a send needs, snapshotted when the candidate is rendered
+ * (2026-12-09). Runs stored before this carry none of it; dispatch falls back
+ * to resolving the preset by id for those.
+ */
+export interface FrozenStepMeta {
+  /** The preset's display name at render time (for recording and messages). */
+  presetName?: string;
+  /** The preset's channel at render time; a send never re-reads it. */
+  channel?: MessageChannel;
+  /** The preset's type at render time (message_sends needs it). */
+  presetType?: PresetType;
+  /** Who the rendered text greeted, if anything. */
+  recipientName?: string | null;
+  /** The market-filtered files the send attaches, bytes included. */
+  attachments?: FrozenAttachment[];
+  /** Email only: the photos this variant shows in the body, bytes included. */
+  inlinePhotos?: FrozenAttachment[];
+  /**
+   * Email only: the exact subject/body to send, which can still carry the
+   * PORTFOLIO_LINK_PLACEHOLDER sentinel (subject/body above are the display
+   * form that says "your portfolio link" instead).
+   */
+  frozenSubject?: string;
+  frozenBody?: string;
+}
+
 /** A step that survived rendering; this is exactly what a live run would send. */
 export type RenderedReplyStep =
-  | {
+  | ({
       type: "text";
       presetId: string;
       variantId: string | null;
@@ -52,8 +91,15 @@ export type RenderedReplyStep =
       text: string;
       /** The rendered, link-split messages; each one is sent as its own text. */
       parts?: string[];
-    }
-  | { type: "email"; presetId: string; variantId: string; subject: string; body: string; to: string }
+    } & FrozenStepMeta)
+  | ({
+      type: "email";
+      presetId: string;
+      variantId: string;
+      subject: string;
+      body: string;
+      to: string;
+    } & FrozenStepMeta)
   | { type: "set_status"; relationshipStatus: string }
   | { type: "wait"; minutes: number };
 

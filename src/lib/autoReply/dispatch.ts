@@ -27,7 +27,10 @@ import type { RenderedCandidate, RenderedReplyStep } from "./types";
  * Before anything goes out it re-checks the run is still scheduled, the
  * market is still live/approve, the agent hasn't been marked declined, and no
  * newer inbound arrived (which cancels the stale run instead of answering the
- * wrong message). A candidate's `wait` steps split it into segments: the run
+ * wrong message). A step rendered since 2026-12-09 carries its frozen preset
+ * name/channel/files and is sent entirely from that snapshot; older stored
+ * runs have none of those fields and fall back to resolving the preset by id.
+ * A candidate's `wait` steps split it into segments: the run
  * sends up to the wait, parks itself (cursor past the wait, scheduledFor now +
  * the wait, clamped to the line's window), and the next pass repeats every
  * check before resuming at the cursor.
@@ -274,8 +277,8 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
         const { sendThreadQuickAction } = await import("@/lib/inboxActions");
         // Created on send: a text step rendered before the agent had a
         // portfolio page carries the placeholder sentinel in its parts.
-        // Make (or fetch) the page now and swap the real URL in.
-        // Email steps re-render inside the send path, which creates there.
+        // Make (or fetch) the page now and swap the real URL in. A frozen
+        // email body's sentinel is swapped by the frozen email sender.
         let textParts: string[] | undefined;
         let textDisplay: string | undefined;
         if (step.type === "text") {
@@ -289,6 +292,26 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
             textDisplay = textDisplay.split(PORTFOLIO_LINK_PLACEHOLDER).join(ensured.url);
           }
         }
+        // Runs rendered since 2026-12-09 carry the preset name/channel/files,
+        // so this send uses exactly that snapshot and never resolves the
+        // preset or variant again. Older stored runs have none of it and keep
+        // the resolve-by-id path below.
+        const frozen =
+          typeof step.presetName === "string" && Array.isArray(step.attachments)
+            ? {
+                presetId: step.presetId,
+                variantId: step.variantId ?? null,
+                presetName: step.presetName,
+                channel: step.type === "text" ? ("sms" as const) : ("email" as const),
+                presetType: step.presetType,
+                recipientName: step.recipientName,
+                attachments: step.attachments,
+                inlinePhotos: step.type === "email" ? step.inlinePhotos : undefined,
+                subject: step.type === "email" ? step.frozenSubject ?? step.subject : undefined,
+                body: step.type === "email" ? step.frozenBody ?? step.body : undefined,
+                to: step.type === "email" ? step.to : undefined,
+              }
+            : undefined;
         const sent = await sendThreadQuickAction(run.lineId, run.handle, step.presetId, {
           email: step.type === "email" ? emailFromRead(run.read) ?? agent.email ?? undefined : undefined,
           variantId: step.variantId,
@@ -298,6 +321,7 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
           // agent texts while they're going out.
           parts: textParts,
           replyRunId: run.id,
+          frozen,
         });
         if (sent.outboxId) outboxIds.push(sent.outboxId);
       }

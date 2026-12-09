@@ -5,8 +5,13 @@ import {
   messagePresetVariants,
   messagePresets,
   type MessageChannel,
+  type PresetAttachment,
+  type PresetType,
   type ReplyStep,
+  type VariantInlinePhotos,
 } from "@/db/schema";
+import { attachmentsForMarket, contentTypeFor } from "@/lib/attachments";
+import { splitEmailFiles } from "@/lib/emailPhotos";
 import { getMarkets } from "@/lib/marketsData";
 import { variantsForMarket } from "@/lib/markets";
 import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
@@ -42,7 +47,10 @@ export interface RenderContext {
 interface PresetRow {
   id: string;
   name: string;
+  type: PresetType;
   channel: MessageChannel;
+  /** Full attachments, bytes included: each rendered step freezes its files. */
+  attachments: PresetAttachment[];
 }
 
 interface VariantRow {
@@ -53,6 +61,16 @@ interface VariantRow {
   body: string;
   moreMessages: string[];
   market: string | null;
+  inlinePhotos: VariantInlinePhotos | null;
+}
+
+/** One preset attachment frozen for a send: bytes plus the name/type it goes out with. */
+function freezeAttachment(attachment: PresetAttachment) {
+  return {
+    filename: attachment.filename,
+    contentType: attachment.contentType || contentTypeFor(attachment.filename),
+    dataBase64: attachment.content ? attachment.content : null,
+  };
 }
 
 /**
@@ -60,6 +78,11 @@ interface VariantRow {
  * with the same engine (and the same variant rotation) the quick actions use,
  * fills {{portfolioLink}} with the agent's newest existing page, and drops a
  * step that can't be said exactly. An email also needs an address.
+ *
+ * Each surviving step also freezes what the send needs (preset name, channel,
+ * type, recipient name, and the market-filtered attachment bytes): a later
+ * edit, rename or delete of the preset/variant must not change or break a run
+ * that is already scheduled.
  */
 export async function renderMatchedCandidates(
   matched: MatchedCandidate[],
@@ -94,7 +117,9 @@ export async function renderMatchedCandidates(
         .select({
           id: messagePresets.id,
           name: messagePresets.name,
+          type: messagePresets.type,
           channel: messagePresets.channel,
+          attachments: messagePresets.attachments,
         })
         .from(messagePresets)
         .where(and(eq(messagePresets.id, presetId), eq(messagePresets.enabled, true), isNull(messagePresets.archivedAt)));
@@ -112,6 +137,7 @@ export async function renderMatchedCandidates(
       body: messagePresetVariants.body,
       moreMessages: messagePresetVariants.moreMessages,
       market: messagePresetVariants.market,
+      inlinePhotos: messagePresetVariants.inlinePhotos,
     };
     if (variantId) {
       const [row] = await db
@@ -159,6 +185,17 @@ export async function renderMatchedCandidates(
     const variant = await loadVariant(preset.id, step.variantId ?? null);
     if (!variant) return { ok: false, error: `"${preset.name}" has no enabled variant for this market.` };
 
+    // Freeze the files this send would attach now, at render time: a later
+    // edit/rename/delete of the preset or its variant must not change what a
+    // scheduled run sends. A text gets the market-filtered list; an email also
+    // splits out the variant's inline photos, exactly like emailFilesFor.
+    const textFiles =
+      step.type === "text" ? attachmentsForMarket(preset.attachments, variant.market) : [];
+    const emailFiles =
+      step.type === "email"
+        ? splitEmailFiles(attachmentsForMarket(preset.attachments, variant.market), variant.inlinePhotos)
+        : { attachments: [], inlinePhotos: [] };
+
     const extras = {
       markets: mk,
       marketKey: market,
@@ -198,7 +235,8 @@ export async function renderMatchedCandidates(
       const emailLeak = checkRenderedText(rendered.text, "Email body");
       if (emailLeak) return { ok: false, error: emailLeak };
       // Display only: a placeholder marker reads as words in the card/pick
-      // prompt; the actual send re-renders with the created page's URL.
+      // prompt; frozenSubject/frozenBody keep the sentinel and the send swaps
+      // in the created page's URL.
       const display = (value: string) =>
         linkPlaceholder ? value.split(PORTFOLIO_LINK_PLACEHOLDER).join("your portfolio link") : value;
       return {
@@ -207,8 +245,18 @@ export async function renderMatchedCandidates(
           type: "email",
           presetId: preset.id,
           variantId: variant.id,
+          presetName: preset.name,
+          channel: "email",
+          presetType: preset.type,
+          recipientName: context.agentName,
+          attachments: emailFiles.attachments.map(freezeAttachment),
+          inlinePhotos: emailFiles.inlinePhotos.map(freezeAttachment),
           subject: display(subject.text),
           body: display(rendered.text),
+          // The send uses these: they keep the placeholder sentinel so
+          // dispatch/frozen send can create the page and swap the real URL in.
+          frozenSubject: subject.text,
+          frozenBody: rendered.text,
           to,
         },
       };
@@ -243,6 +291,11 @@ export async function renderMatchedCandidates(
       type: "text",
       presetId: preset.id,
       variantId: variant.id,
+      presetName: preset.name,
+      channel: "sms",
+      presetType: preset.type,
+      recipientName: context.agentName,
+      attachments: textFiles.map(freezeAttachment),
       text: linkPlaceholder
         ? parts.join("\n\n").split(PORTFOLIO_LINK_PLACEHOLDER).join("your portfolio link")
         : parts.join("\n\n"),

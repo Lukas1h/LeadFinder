@@ -48,6 +48,7 @@ import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { noPortfolioLinkMessage } from "@/lib/portfolioLink";
 import { normalizeEmail, EMAIL_RE } from "@/lib/normalize";
 import { coldFollowUpSince, setAgentRelationshipStatus } from "@/lib/agentIdentity";
+import type { FrozenAttachment } from "@/lib/autoReply/types";
 
 export interface SendDetail {
   id: string;
@@ -68,19 +69,27 @@ export interface SendDetail {
   quickActions: QuickAction[];
 }
 
-/** The "Portfolio link" SMS template: its quick action opens the builder, whose "Text it" sends it. */
-const PORTFOLIO_PRESET_NAME = "Portfolio link";
+/**
+ * The "Portfolio link" SMS template is identified by its stable system_key,
+ * never its display name: Lukas renames templates freely, and a name lookup
+ * silently broke sends after a rename. Its quick action opens the builder,
+ * whose "Text it" sends it.
+ */
+const PORTFOLIO_PRESET_SYSTEM_KEY = "Portfolio link";
 /**
  * Its twin for a page built around one of his shoots (content.featuredBookingId,
  * the yes to a cold "can I share a few pics from it?"), whose second text talks
- * about that shoot. Falls back to "Portfolio link" when missing or off.
+ * about that shoot. Falls back to "Portfolio link" when missing or off. Also a
+ * stable system_key, not a name.
  */
-const FEATURED_PORTFOLIO_PRESET_NAME = "Portfolio link: featured shoot";
+const FEATURED_PORTFOLIO_PRESET_SYSTEM_KEY = "Portfolio link: featured shoot";
 
 /** One button on a sent message: another template, ready to go to the same agent. */
 export interface QuickAction {
   presetId: string;
   name: string;
+  /** The preset's stable system_key (null for old presets): code matches this, never the name. */
+  systemKey: string | null;
   /** An email is sent by the server; a text opens Messages with this filled in. */
   channel: MessageChannel;
   variantId: string;
@@ -159,6 +168,7 @@ async function loadQuickActions(
       .select({
         id: messagePresets.id,
         name: messagePresets.name,
+        systemKey: messagePresets.systemKey,
         channel: messagePresets.channel,
         attachments: attachmentMetaSql,
       })
@@ -181,7 +191,7 @@ async function loadQuickActions(
         const variant = variants.get(id);
         if (!preset || !variant) return [];
         // "Portfolio link" opens the builder: no agent, nothing to build for.
-        const opensBuilder = preset.name === PORTFOLIO_PRESET_NAME;
+        const opensBuilder = preset.systemKey === PORTFOLIO_PRESET_SYSTEM_KEY;
         if (opensBuilder && !who.agentId) return [];
         const files = splitEmailFiles(attachmentsForMarket(withContentTypes(preset.attachments), variant.market), variant.inlinePhotos);
         // A preview never creates the page. An sms preview with no page yet
@@ -237,6 +247,7 @@ async function loadQuickActions(
           {
             presetId: preset.id,
             name: preset.name,
+            systemKey: preset.systemKey,
             channel: preset.channel,
             variantId: variant.id,
             text: messagesError ? messagesError : "text" in rendered ? rendered.text : rendered.error,
@@ -480,10 +491,51 @@ export async function markSendReply(
  * the agent's newest existing link), and the variant a preview showed, so the
  * send matches it.
  */
+/**
+ * An auto-reply email step, frozen when the candidate was rendered: its
+ * preset name/subject/body/to and files are sent exactly as stored, with no
+ * preset or variant read at send time. `body` may still carry the
+ * PORTFOLIO_LINK_PLACEHOLDER sentinel (no page existed at render time); the
+ * send creates/finds the page then, like every other send path.
+ */
+export interface FrozenQuickActionEmail {
+  presetId: string;
+  variantId: string;
+  presetName: string;
+  presetType?: PresetType;
+  recipientName?: string | null;
+  subject: string;
+  body: string;
+  to: string;
+  attachments: FrozenAttachment[];
+  inlinePhotos?: FrozenAttachment[];
+}
+
+/**
+ * The frozen facts an auto-reply text's after_send carries, so the bridge
+ * result route can record message_sends without loading the send, preset or
+ * variant again (any of which may have been edited or deleted after the run
+ * was scheduled).
+ */
+export interface FrozenQuickActionTextRecord {
+  sendId: string;
+  presetId: string;
+  variantId: string;
+  presetName: string;
+  presetType?: PresetType;
+  /** What actually went out, from the frozen step. */
+  body: string;
+  recipientName?: string | null;
+  agentId: string;
+  listingId?: string | null;
+}
+
 export interface QuickEmailOptions {
   email?: string | null;
   portfolioLinkId?: string | null;
   variantId?: string | null;
+  /** A run step's frozen email: send exactly this, no preset/variant lookup. */
+  frozen?: FrozenQuickActionEmail;
   /**
    * Send-time only: create the agent's portfolio page when the template
    * needs {{portfolioLink}} and none exists yet. Previews leave this unset
@@ -615,11 +667,131 @@ export async function previewQuickActionEmail(
 }
 
 /**
+ * Whether message_sends can still point at this preset and its variant. Both
+ * columns are NOT NULL with FKs, so a send whose preset was deleted after the
+ * run was rendered cannot be logged that way (a null fallback would need a
+ * schema change). Every other part of the bookkeeping still runs.
+ */
+async function sendRefsExist(
+  presetId: string,
+  variantId: string
+): Promise<{ presetId: string; variantId: string } | null> {
+  const [preset] = await db.select({ id: messagePresets.id }).from(messagePresets).where(eq(messagePresets.id, presetId));
+  if (!preset) return null;
+  const [variant] = await db
+    .select({ id: messagePresetVariants.id })
+    .from(messagePresetVariants)
+    .where(and(eq(messagePresetVariants.id, variantId), eq(messagePresetVariants.presetId, presetId)));
+  if (!variant) return null;
+  return { presetId: preset.id, variantId: variant.id };
+}
+
+/**
+ * Sends a scheduled auto-reply's frozen email: the subject/body/to and files
+ * captured at render time, through the same sender sendQuickActionEmail uses.
+ * No preset or variant is read, so a rename/edit/delete after scheduling
+ * cannot change or break the send.
+ */
+async function sendFrozenQuickActionEmail(
+  sendId: string,
+  frozen: FrozenQuickActionEmail
+): Promise<{ error?: string; note?: string }> {
+  const row = await loadSend(sendId);
+  if (!row?.agent) return { error: "This message has no agent attached" };
+  const agent = row.agent;
+
+  // The frozen body may still say PORTFOLIO_LINK_PLACEHOLDER (no page existed
+  // when the run was rendered). Create/fetch the page now, exactly like the
+  // other send paths, so the sentinel never reaches the agent.
+  let body = frozen.body;
+  let subject = frozen.subject;
+  if (body.includes(PORTFOLIO_LINK_PLACEHOLDER) || subject.includes(PORTFOLIO_LINK_PLACEHOLDER)) {
+    const { ensurePortfolioLinkForAgent } = await import("@/app/portfolio-links/actions");
+    const ensured = await ensurePortfolioLinkForAgent(agent.id);
+    if ("error" in ensured) return { error: ensured.error };
+    body = body.split(PORTFOLIO_LINK_PLACEHOLDER).join(ensured.url);
+    subject = subject.split(PORTFOLIO_LINK_PLACEHOLDER).join(ensured.url);
+  }
+  const textError = checkRenderedText(body, "Email body");
+  if (textError) return { error: textError };
+
+  // Same address bookkeeping as a manual quick-action email: a typed address
+  // that isn't on file becomes theirs unless another agent already has it.
+  let emailOwner: string | null = null;
+  if (agent.email !== frozen.to) {
+    const [owner] = await db
+      .select({ name: agents.name })
+      .from(agents)
+      .where(and(eq(agents.email, frozen.to), ne(agents.id, agent.id)));
+    if (owner) emailOwner = owner.name ?? "another agent";
+  }
+
+  const attachments = frozen.attachments
+    .filter((file) => file.dataBase64 != null)
+    .map((file) => ({ filename: file.filename, content: file.dataBase64 as string }));
+  const inlinePhotos = (frozen.inlinePhotos ?? [])
+    .filter((file) => file.dataBase64 != null)
+    .map((file) => ({
+      filename: file.filename,
+      content: file.dataBase64 as string,
+      contentType: file.contentType ?? undefined,
+    }));
+
+  try {
+    await sendEmail({
+      to: frozen.to,
+      toName: frozen.recipientName ?? agent.name,
+      subject,
+      text: body,
+      attachments,
+      inlinePhotos,
+    });
+  } catch (err) {
+    console.error("sendFrozenQuickActionEmail: send failed", err);
+    return { error: "Couldn't send the email — check the address and try again." };
+  }
+
+  const now = new Date();
+  await db
+    .update(agents)
+    .set({
+      lastContactedAt: now,
+      ...(agent.email !== frozen.to && !emailOwner ? { email: frozen.to } : {}),
+    })
+    .where(eq(agents.id, agent.id));
+  const refs = await sendRefsExist(frozen.presetId, frozen.variantId);
+  if (refs) {
+    await db.insert(messageSends).values({
+      listingId: row.send.listingId,
+      agentId: agent.id,
+      presetId: refs.presetId,
+      variantId: refs.variantId,
+      type: frozen.presetType ?? "follow_up",
+      channel: "email",
+      sentAt: now,
+      body,
+      recipientName: frozen.recipientName ?? agent.name ?? null,
+    });
+  } else {
+    console.error(
+      "sendFrozenQuickActionEmail: preset/variant gone, send not logged in message_sends",
+      frozen.presetId,
+      frozen.variantId
+    );
+  }
+  await recordReply(row.send, agent, "samples", `Replied: wants samples. Sent "${frozen.presetName}" to ${frozen.to}.`);
+
+  revalidateAll();
+  return emailOwner ? { note: `That email is on ${emailOwner}'s record, so it wasn't saved here` } : {};
+}
+
+/**
  * An email quick action ("Send samples"): emails that template to the agent
  * and records the reply. A typed address that isn't the one on file becomes
  * theirs (replacing it) unless another agent already has it.
  *
- * **Sends real email.** Only ever called from a button press on the message.
+ * **Sends real email.** Only ever called from a button press on the message,
+ * or by the auto-reply dispatcher with a frozen step.
  */
 export async function sendQuickActionEmail(
   sendId: string,
@@ -627,6 +799,7 @@ export async function sendQuickActionEmail(
   emailInput?: string,
   opts: Omit<QuickEmailOptions, "email"> = {}
 ): Promise<{ error?: string; note?: string }> {
+  if (opts.frozen) return sendFrozenQuickActionEmail(sendId, opts.frozen);
   const p = await prepareQuickActionEmail(sendId, presetId, { ...opts, email: emailInput, createPortfolioLink: true });
   if ("error" in p) return { error: p.error };
   const { row, agent, preset, variant, email, name, subject, files } = p;
@@ -690,9 +863,66 @@ export async function recordQuickActionText(
   variantId: string,
   confirmed: boolean,
   // Auto-reply steps record reply templates that aren't quick actions of the
-  // original send; the bridge result route opts in only for run rows.
-  opts: { allowNonQuickAction?: boolean } = {}
+  // original send; the bridge result route opts in only for run rows. A run
+  // row also carries `frozen`, so recording never re-reads the send, preset
+  // or variant (which may have been edited or deleted since it was rendered).
+  opts: { allowNonQuickAction?: boolean; frozen?: FrozenQuickActionTextRecord } = {}
 ): Promise<{ error?: string }> {
+  if (opts.frozen) {
+    const frozen = opts.frozen;
+    const [agent] = await db.select().from(agents).where(eq(agents.id, frozen.agentId));
+    if (!agent) return { error: "This message has no agent attached" };
+
+    const now = new Date();
+    await db.update(agents).set({ lastContactedAt: now }).where(eq(agents.id, agent.id));
+    const refs = await sendRefsExist(frozen.presetId, frozen.variantId);
+    let sentId: string | null = null;
+    if (refs) {
+      const [sent] = await db
+        .insert(messageSends)
+        .values({
+          listingId: frozen.listingId ?? null,
+          agentId: agent.id,
+          presetId: refs.presetId,
+          variantId: refs.variantId,
+          type: frozen.presetType ?? "follow_up",
+          channel: "sms",
+          sentAt: now,
+          body: frozen.body,
+          recipientName: frozen.recipientName ?? null,
+        })
+        .returning({ id: messageSends.id });
+      sentId = sent?.id ?? null;
+    } else {
+      // message_sends.preset_id/variant_id are NOT NULL, so a send whose
+      // preset was deleted cannot be logged there; the contact is still
+      // recorded below (interaction, reply, lastContactedAt).
+      console.error(
+        "recordQuickActionText: frozen preset/variant gone, send not logged in message_sends",
+        frozen.presetId,
+        frozen.variantId
+      );
+    }
+    const interactionId = await startPendingInteraction({
+      agentId: agent.id,
+      listingId: frozen.listingId ?? null,
+      channel: "text",
+      messageSendId: sentId,
+    });
+    if (confirmed && interactionId) {
+      await resolvePendingInteraction(interactionId, "sent", `Sent "${frozen.presetName}".`);
+    }
+    await recordReply(
+      { id: frozen.sendId, channel: "sms", listingId: frozen.listingId ?? null },
+      agent,
+      "samples",
+      `Replied. Sent "${frozen.presetName}".`
+    );
+
+    revalidateAll();
+    return {};
+  }
+
   const row = await loadSend(sendId);
   if (!row?.agent) return { error: "This message has no agent attached" };
   if (!opts.allowNonQuickAction && !row.quickActionPresetIds.includes(presetId)) return { error: "That isn't one of this template's quick actions" };
@@ -803,14 +1033,16 @@ async function portfolioLinkContext(agentId: string, url: string) {
   const [link] = slug
     ? await db.select({ content: portfolioLinks.content }).from(portfolioLinks).where(eq(portfolioLinks.slug, slug))
     : [];
-  const names = link?.content.featuredBookingId ? [FEATURED_PORTFOLIO_PRESET_NAME, PORTFOLIO_PRESET_NAME] : [PORTFOLIO_PRESET_NAME];
+  const keys = link?.content.featuredBookingId
+    ? [FEATURED_PORTFOLIO_PRESET_SYSTEM_KEY, PORTFOLIO_PRESET_SYSTEM_KEY]
+    : [PORTFOLIO_PRESET_SYSTEM_KEY];
   const found = await db
-    .select({ id: messagePresets.id, name: messagePresets.name, type: messagePresets.type })
+    .select({ id: messagePresets.id, name: messagePresets.name, systemKey: messagePresets.systemKey, type: messagePresets.type })
     .from(messagePresets)
-    .where(and(inArray(messagePresets.name, names), eq(messagePresets.channel, "sms"), eq(messagePresets.enabled, true), isNull(messagePresets.archivedAt)));
+    .where(and(inArray(messagePresets.systemKey, keys), eq(messagePresets.channel, "sms"), eq(messagePresets.enabled, true), isNull(messagePresets.archivedAt)));
   const variants = await nextVariants(found.map((p) => p.id));
-  const preset = names.map((n) => found.find((p) => p.name === n && variants.has(p.id))).find(Boolean);
-  if (!preset) return { error: `The "${PORTFOLIO_PRESET_NAME}" text template is missing, off or has no variant switched on` } as const;
+  const preset = keys.map((key) => found.find((p) => p.systemKey === key && variants.has(p.id))).find(Boolean);
+  if (!preset) return { error: `The "${PORTFOLIO_PRESET_SYSTEM_KEY}" text template is missing, off or has no variant switched on` } as const;
   const variant = variants.get(preset.id)!;
   // Their latest message from Lukas: the one this link answers.
   const [latest] = await db

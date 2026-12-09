@@ -1,6 +1,8 @@
 import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  agents,
+  imessageFiles,
   imessageLines,
   imessageMessages,
   imessageOutbox,
@@ -8,15 +10,19 @@ import {
   messagePresetVariants,
   messageSends,
   type MessageChannel,
+  type PresetType,
 } from "@/db/schema";
 import { attachmentsForMarket, attachmentMetaSql, withContentTypes } from "@/lib/attachments";
 import {
   getSendDetail,
   portfolioLinkTexts,
   sendQuickActionEmail,
+  type FrozenQuickActionEmail,
+  type FrozenQuickActionTextRecord,
   type QuickAction,
   type SendDetail,
 } from "@/app/messaging/replyActions";
+import type { FrozenAttachment } from "@/lib/autoReply/types";
 import { agentMarkets } from "@/lib/agentMarket";
 import { ensurePortfolioLinkForAgent } from "@/app/portfolio-links/actions";
 import { getMarkets } from "@/lib/marketsData";
@@ -36,8 +42,13 @@ import { findAgentForHandle, InboxError, normalizeHandle } from "@/lib/imessageI
  * imessage_outbox row the bridge picks up.
  */
 
-/** The "Portfolio link" SMS template: its quick action sends the agent's existing link in two texts. */
-const PORTFOLIO_PRESET_NAME = "Portfolio link";
+/**
+ * The "Portfolio link" SMS template, identified by its stable system_key
+ * (message_presets.system_key), never its display name: Lukas renames
+ * templates freely and a name check silently broke this send path after a
+ * rename.
+ */
+const PORTFOLIO_PRESET_SYSTEM_KEY = "Portfolio link";
 
 /** One quick action as the inbox shows it. No bytes: attachments are names only. */
 export interface ThreadQuickAction {
@@ -104,7 +115,7 @@ function toThreadQuickAction(action: QuickAction): ThreadQuickAction {
     subject: action.subject,
     attachments: action.attachments.map((attachment) => attachment.filename),
     usesPortfolioLink: action.usesPortfolioLink,
-    isPortfolioLink: action.name === PORTFOLIO_PRESET_NAME,
+    isPortfolioLink: action.systemKey === PORTFOLIO_PRESET_SYSTEM_KEY,
     error: action.error,
   };
 }
@@ -133,14 +144,37 @@ async function agentIdForThread(lineId: string, handle: string): Promise<string 
   return stored?.agentId ?? null;
 }
 
-async function latestSendIdForAgent(agentId: string): Promise<string | null> {
+/** The agent's newest send, without joining its preset (a run send must not depend on it). */
+async function latestSendForAgent(
+  agentId: string
+): Promise<{ id: string; listingId: string | null } | null> {
   const [send] = await db
-    .select({ id: messageSends.id })
+    .select({ id: messageSends.id, listingId: messageSends.listingId })
     .from(messageSends)
     .where(eq(messageSends.agentId, agentId))
     .orderBy(desc(messageSends.sentAt), desc(messageSends.id))
     .limit(1);
-  return send?.id ?? null;
+  return send ?? null;
+}
+
+async function latestSendIdForAgent(agentId: string): Promise<string | null> {
+  return (await latestSendForAgent(agentId))?.id ?? null;
+}
+
+/** The preset/variant ids an outbox row can still point at (they are optional there). */
+async function existingSendRefs(
+  presetId: string,
+  variantId: string | null
+): Promise<{ presetId: string | null; variantId: string | null }> {
+  const [preset] = await db.select({ id: messagePresets.id }).from(messagePresets).where(eq(messagePresets.id, presetId));
+  if (!preset) return { presetId: null, variantId: null };
+  const [variant] = variantId
+    ? await db
+        .select({ id: messagePresetVariants.id })
+        .from(messagePresetVariants)
+        .where(and(eq(messagePresetVariants.id, variantId), eq(messagePresetVariants.presetId, presetId)))
+    : [];
+  return { presetId: preset.id, variantId: variant?.id ?? null };
 }
 
 /**
@@ -167,6 +201,27 @@ export interface ThreadQuickActionSend {
   outboxId: string | null;
   /** An email's extra note (e.g. the address is on another agent's record). */
   note?: string | null;
+}
+
+/**
+ * A scheduled auto-reply step, frozen when its candidate was rendered. The
+ * dispatcher passes this so the send uses the snapshotted name/channel/files
+ * and never resolves the preset or variant again: editing, renaming or
+ * deleting them after scheduling cannot change or break this send.
+ */
+export interface FrozenThreadStep {
+  presetId: string;
+  variantId: string | null;
+  presetName: string;
+  channel: MessageChannel;
+  presetType?: PresetType;
+  recipientName?: string | null;
+  attachments?: FrozenAttachment[];
+  inlinePhotos?: FrozenAttachment[];
+  /** Email only: the frozen subject/body/to. */
+  subject?: string | null;
+  body?: string | null;
+  to?: string | null;
 }
 
 /** The bridge's job shape: 1–20 texts, none blank, none over 2000 characters. */
@@ -261,10 +316,153 @@ function renderedPortfolioMessages(value: unknown): string[] {
 }
 
 /**
+ * Sends a scheduled auto-reply step from its frozen snapshot. Nothing here
+ * reads the reply preset or variant: the name, channel and files are the
+ * ones captured at render time, so later edits/renames/deletes can't change
+ * or break the send. A text's bytes go into imessage_files at queue time
+ * (like queueManualText) and the outbox points at those, not the preset.
+ */
+async function sendFrozenThreadStep(
+  lineId: string,
+  normalized: string,
+  agentId: string,
+  step: FrozenThreadStep,
+  opts: { text?: string | null; parts?: string[] | null; replyRunId?: string | null }
+): Promise<ThreadQuickActionSend> {
+  if (step.channel === "email") {
+    if (!step.subject || !step.body || !step.to) {
+      throw new InboxError("The scheduled email step has no subject, body or address", 400);
+    }
+    const sendId = await latestSendIdForAgent(agentId);
+    if (!sendId) throw new InboxError("No message has been sent to this agent yet", 400);
+    const frozen: FrozenQuickActionEmail = {
+      presetId: step.presetId,
+      variantId: step.variantId ?? "",
+      presetName: step.presetName,
+      presetType: step.presetType,
+      recipientName: step.recipientName ?? null,
+      subject: step.subject,
+      body: step.body,
+      to: step.to,
+      attachments: step.attachments ?? [],
+      inlinePhotos: step.inlinePhotos ?? [],
+    };
+    const result = await sendQuickActionEmail(sendId, step.presetId, undefined, { frozen });
+    if (result.error) throw new InboxError(result.error, 400);
+    return { kind: "email", outboxId: null, note: result.note ?? null };
+  }
+
+  // A text has to go to a phone; an email-only conversation has nowhere to send it.
+  if (normalized.includes("@")) {
+    throw new InboxError("This conversation is an email address, so a text can't be sent to it", 400);
+  }
+
+  const latest = await latestSendForAgent(agentId);
+  if (!latest) throw new InboxError("No message has been sent to this agent yet", 400);
+
+  const parts = jobParts(
+    opts.parts != null
+      ? splitLinkMessages(opts.parts)
+      : opts.text
+        ? splitLinkMessages(opts.text.split("\n\n"))
+        : [],
+    step.presetName
+  );
+
+  // Frozen bytes go into imessage_files, exactly like a phone-attached file;
+  // the bridge fetches them by id and never touches the (possibly deleted)
+  // preset row. A file stored without bytes is left out (reported).
+  const files = (step.attachments ?? []).flatMap((attachment) => {
+    if (attachment.dataBase64 == null) {
+      console.warn("sendThreadQuickAction: frozen attachment has no stored bytes", attachment.filename);
+      return [];
+    }
+    const data = Buffer.from(attachment.dataBase64, "base64");
+    return [
+      {
+        id: crypto.randomUUID(),
+        name: attachment.filename,
+        contentType: attachment.contentType,
+        size: data.length,
+        data,
+      },
+    ];
+  });
+
+  const refs = await existingSendRefs(step.presetId, step.variantId);
+  const afterSend = {
+    type: "quick_action_text",
+    sendId: latest.id,
+    presetId: step.presetId,
+    variantId: step.variantId ?? "",
+    presetName: step.presetName,
+    presetType: step.presetType,
+    body: parts.join("\n\n"),
+    recipientName: step.recipientName ?? null,
+    agentId,
+    listingId: latest.listingId,
+  } as unknown as NonNullable<(typeof imessageOutbox.$inferInsert)["afterSend"]>;
+
+  const [row] = await db
+    .insert(imessageOutbox)
+    .values({
+      lineId,
+      kind: "manual",
+      agentId,
+      listingId: latest.listingId,
+      presetId: refs.presetId,
+      variantId: refs.variantId,
+      recipientPhone: normalized,
+      parts,
+      partDelaysMs: delaysFor(parts),
+      replyRunId: opts.replyRunId ?? null,
+      status: "pending",
+      afterSend,
+    })
+    .returning({ id: imessageOutbox.id });
+
+  if (files.length > 0) {
+    try {
+      await db.insert(imessageFiles).values(
+        files.map((file) => ({
+          id: file.id,
+          outboxId: row.id,
+          name: file.name,
+          contentType: file.contentType,
+          size: file.size,
+          data: file.data,
+        }))
+      );
+      await db
+        .update(imessageOutbox)
+        .set({
+          attachments: files.map((file) => ({
+            fileId: file.id,
+            name: file.name,
+            contentType: file.contentType,
+          })),
+        })
+        .where(eq(imessageOutbox.id, row.id));
+    } catch (err) {
+      // No transaction on the HTTP driver: remove the queued row (cascading
+      // to any files already inserted) so the bridge never claims half a text.
+      try {
+        await db.delete(imessageOutbox).where(eq(imessageOutbox.id, row.id));
+      } catch (cleanupError) {
+        console.error("frozen attachment cleanup failed", row.id, cleanupError);
+      }
+      throw err;
+    }
+  }
+  return { kind: "text", outboxId: row.id };
+}
+
+/**
  * Queues one of a thread's quick actions, exactly as the message dialog does:
  *
- * - **email:** sends it now through sendQuickActionEmail (real email; only
- *   ever called from Lukas's confirm UI).
+ * - **email:** sends it now through sendQuickActionEmail (real email; called
+ *   from Lukas's confirm UI, or by the auto-reply dispatcher with a frozen
+ *   step).
  * - **text:** writes a manual outbox row with every rendered message of the
  *   template (links split, typing pauses stored), the preset's attachment
  *   names for the send's market, and after_send so the result route can record
@@ -274,6 +472,11 @@ function renderedPortfolioMessages(value: unknown): string[] {
  * - **Portfolio link:** sends the agent's newest existing page in the
  *   template's messages (the link is its own text), or fails: "No portfolio
  *   link for …, make one first". Queues after_send portfolio_link.
+ * - **frozen:** an auto-reply run step is sent exactly from the snapshot its
+ *   candidate carried (name/channel/subject/body/files), never by resolving
+ *   the preset/variant again: editing, renaming or deleting them after the run
+ *   was scheduled cannot change or break it. A text's frozen bytes are written
+ *   to imessage_files when the outbox row is queued, like a phone attachment.
  *
  * `opts.replyRunId` is stored on the outbox row when the text is a step of an
  * auto-reply run, so an interrupted job can cancel the rest of the run.
@@ -290,6 +493,8 @@ export async function sendThreadQuickAction(
     text?: string | null;
     parts?: string[] | null;
     replyRunId?: string | null;
+    /** An auto-reply run's frozen step: send exactly it, with no preset/variant lookup. */
+    frozen?: FrozenThreadStep;
   } = {}
 ): Promise<ThreadQuickActionSend> {
   const normalized = normalizeHandle(handle);
@@ -300,6 +505,10 @@ export async function sendThreadQuickAction(
 
   const agentId = await agentIdForThread(lineId, normalized);
   if (!agentId) throw new InboxError("No agent is linked to this conversation", 404);
+
+  if (opts.frozen) {
+    return sendFrozenThreadStep(lineId, normalized, agentId, opts.frozen, opts);
+  }
 
   const sendId = await latestSendIdForAgent(agentId);
   if (!sendId) throw new InboxError("No message has been sent to this agent yet", 400);
@@ -315,7 +524,13 @@ export async function sendThreadQuickAction(
     // rendered candidate in hand. Build the action from the preset itself
     // (the dispatcher always pins the variant it rendered).
     const [preset] = await db
-      .select({ id: messagePresets.id, name: messagePresets.name, channel: messagePresets.channel, attachments: attachmentMetaSql })
+      .select({
+        id: messagePresets.id,
+        name: messagePresets.name,
+        systemKey: messagePresets.systemKey,
+        channel: messagePresets.channel,
+        attachments: attachmentMetaSql,
+      })
       .from(messagePresets)
       .where(and(eq(messagePresets.id, presetId), eq(messagePresets.enabled, true), isNull(messagePresets.archivedAt)));
     if (!preset || !opts.variantId) throw new InboxError("That isn't one of this message's quick actions", 400);
@@ -326,6 +541,7 @@ export async function sendThreadQuickAction(
     action = {
       presetId: preset.id,
       name: preset.name,
+      systemKey: preset.systemKey,
       channel: preset.channel,
       variantId: opts.variantId,
       text: "",
@@ -354,7 +570,7 @@ export async function sendThreadQuickAction(
 
   // A pre-rendered list from the auto-reply dispatcher goes out exactly as
   // picked; only a manual action falls through to the Portfolio builder path.
-  if (opts.parts == null && action.name === PORTFOLIO_PRESET_NAME) {
+  if (opts.parts == null && action.systemKey === PORTFOLIO_PRESET_SYSTEM_KEY) {
     // Their page, created on this send when they don't have one yet, then
     // every message the builder's "Text it" sends.
     const link = await ensurePortfolioLinkForAgent(detail.agent.id);
