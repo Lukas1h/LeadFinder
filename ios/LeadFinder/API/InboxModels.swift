@@ -537,6 +537,8 @@ struct InboxAutoReply: Codable, Sendable {
     struct Run: Codable, Sendable, Identifiable {
         enum Status: String, Sendable {
             case awaitingApproval = "awaiting_approval"
+            /// Live mode: approved or fired, sends in a few minutes.
+            case scheduled
             case flagged
             case shadow
         }

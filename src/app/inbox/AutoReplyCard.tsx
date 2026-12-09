@@ -2,7 +2,7 @@
 
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Bot } from "lucide-react";
+import { Bot, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { approveRun, dismissRun } from "@/lib/autoReply/actions";
@@ -11,8 +11,9 @@ import { RenderedSteps } from "../auto-replies/RenderedSteps";
 
 /**
  * The auto-reply engine's view of the open conversation (docs/AGENT-GUIDE.md
- * "Auto replies"): an approve-mode reply waiting for one tap, a flagged run
- * that needs Lukas, or a muted shadow note of what would have gone out.
+ * "Auto replies"): an approve-mode reply waiting for one tap, a live-mode run
+ * already scheduled (still cancellable), a flagged run that needs Lukas, or a
+ * muted shadow note of what would have gone out.
  */
 export function AutoReplyCard({ run }: { run: RunRow }) {
   const router = useRouter();
@@ -60,6 +61,36 @@ export function AutoReplyCard({ run }: { run: RunRow }) {
         <Button size="sm" variant="ghost" className="h-7" disabled={pending} onClick={() => act(dismissRun, "Dismissed")}>
           Dismiss
         </Button>
+      </div>
+    );
+  }
+
+  // Live mode: the reply is already on its way. Show what goes out and when,
+  // and leave Cancel as the one thing left to do — the same dismissRun the
+  // awaiting-approval Dismiss calls, which cancels its still-pending outbox rows.
+  if (run.status === "scheduled") {
+    const when = run.scheduledFor
+      ? run.scheduledFor.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+      : null;
+    return (
+      <div className="flex flex-col gap-2 border-t bg-muted/30 px-4 py-3">
+        <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <Clock className="size-3.5" />
+          Scheduled to send{when ? ` · ${when}` : ""}
+          {chosen ? ` · ${chosen.label}` : ""}
+        </p>
+        {chosen && <RenderedSteps steps={chosen.steps} />}
+        {run.aiReason && <p className="text-[11px] text-muted-foreground">{run.aiReason}</p>}
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            onClick={() => act(dismissRun, "Canceled, it won't send")}
+          >
+            Cancel
+          </Button>
+        </div>
       </div>
     );
   }

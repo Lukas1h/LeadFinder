@@ -112,6 +112,7 @@ struct ConversationView: View {
     private func actOnAutoReply(approve: Bool) {
         guard let run = autoReply, !isActingOnAutoReply else { return }
         isActingOnAutoReply = true
+        let wasScheduled = run.phase == .scheduled
         Task {
             defer { isActingOnAutoReply = false }
             do {
@@ -120,7 +121,11 @@ struct ConversationView: View {
                 } else {
                     try await APIClient.shared.dismissAutoReply(runId: run.id)
                 }
-                showToast(approve ? "Approved, it will send shortly" : "Dismissed")
+                showToast(
+                    approve
+                        ? "Approved, it will send shortly"
+                        : wasScheduled ? "Canceled, it won't send" : "Dismissed"
+                )
                 withAnimation(.snappy) { autoReply = nil }
                 _ = await store.thread(line: line, handle: handle)
                 await loadAutoReply()
@@ -515,8 +520,9 @@ struct ConversationView: View {
 }
 
 /// The auto-reply engine's view of the open conversation, as on the web
-/// inbox: a reply waiting for one tap, a flagged run that needs Lukas, or a
-/// muted note of what shadow mode would have sent.
+/// inbox: a reply waiting for one tap, a live-mode run already scheduled (still
+/// cancellable), a flagged run that needs Lukas, or a muted note of what shadow
+/// mode would have sent.
 private struct AutoReplyCard: View {
     let run: InboxAutoReply.Run
     let isBusy: Bool
@@ -559,9 +565,68 @@ private struct AutoReplyCard: View {
             if let chosen = run.chosen {
                 awaiting(chosen)
             }
+        case .scheduled:
+            scheduled(run.chosen)
         case nil:
             EmptyView()
         }
+    }
+
+    /// A live-mode run already on its way: the chosen texts, when they go out,
+    /// and the one thing left to do — cancel it before dispatch sends.
+    private func scheduled(_ chosen: InboxAutoReply.Candidate?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text("Scheduled to send" + scheduledWhen + (chosen.map { " · \($0.label)" } ?? ""))
+            } icon: {
+                Image(systemName: "clock")
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.secondaryText)
+
+            if let chosen {
+                ForEach(Array(chosen.steps.enumerated()), id: \.offset) { _, step in
+                    stepView(step)
+                }
+            }
+
+            if let reason = run.aiReason?.nilIfBlank {
+                Text(reason)
+                    .font(.caption2)
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button(action: dismiss) {
+                    Text("Cancel")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.primaryText)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Theme.cardRaised, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+            }
+            .disabled(isBusy)
+            .opacity(isBusy ? 0.6 : 1)
+        }
+        .padding(12)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Theme.border, lineWidth: 0.5)
+        )
+    }
+
+    /// " · Today 3:42 PM", or the full day-time when it isn't today.
+    private var scheduledWhen: String {
+        guard let date = DateFormatting.parse(run.scheduledFor) else { return "" }
+        if Calendar.current.isDateInToday(date) {
+            return " · Today \(DateFormatting.time.string(from: date))"
+        }
+        return " · \(DateFormatting.dayTime.string(from: date))"
     }
 
     private func awaiting(_ chosen: InboxAutoReply.Candidate) -> some View {

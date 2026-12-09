@@ -212,7 +212,8 @@ export async function getRecentRuns(limit: number): Promise<RunRow[]> {
 
 /**
  * The run the inbox should show for an open conversation: the newest run for
- * this line + handle when it's awaiting approval, flagged, or shadow.
+ * this line + handle when it's awaiting approval, scheduled (cancellable
+ * until it sends), flagged, or shadow.
  */
 export async function getInboxReplyRun(lineId: string, handle: string): Promise<RunRow | null> {
   const [r] = (await db
@@ -223,6 +224,6 @@ export async function getInboxReplyRun(lineId: string, handle: string): Promise<
     .where(and(eq(replyRuns.lineId, lineId), eq(replyRuns.handle, handle)))
     .orderBy(desc(replyRuns.createdAt))
     .limit(1)) as RawRun[];
-  if (!r || !["awaiting_approval", "flagged", "shadow"].includes(r.status)) return null;
+  if (!r || !["awaiting_approval", "scheduled", "flagged", "shadow"].includes(r.status)) return null;
   return shape(r, await exchangeFor(r.lineId, r.handle, r.createdAt));
 }

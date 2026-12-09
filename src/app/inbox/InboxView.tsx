@@ -26,6 +26,7 @@ import { RelationshipBadge } from "../badges";
 import { timeAgo, useNow } from "../useNow";
 import type { RunRow } from "../auto-replies/data";
 import { AutoReplyCard } from "./AutoReplyCard";
+import { PendingBubbles } from "./PendingBubbles";
 import { markInboxThreadSeen, sendInboxQuickAction, sendInboxText } from "./actions";
 
 const threadHref = (lineId: string, handle: string) =>
@@ -62,10 +63,10 @@ export function InboxView({
   draft?: string;
   /** ?feed= from that button: the Follow Up feed credited when the draft is sent. */
   feed?: string | null;
-  /** The auto-reply run to show above the composer (awaiting approval, flagged, or shadow). */
+  /** The auto-reply run to show above the composer (awaiting approval, scheduled, flagged, or shadow). */
   replyRun?: RunRow | null;
 }) {
-  usePoll(!!thread?.messages.some((m) => m.pending));
+  usePoll(!!thread?.messages.some((m) => m.pending) || (thread?.pending?.length ?? 0) > 0);
   const now = useNow(30_000);
   const selected = thread ? `${thread.lineId}\u0000${thread.handle}` : null;
 
@@ -278,7 +279,7 @@ function ThreadPane({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length]);
+  }, [messages.length, thread.pending?.length]);
 
   const lastOutIndex = messages.findLastIndex((m) => m.direction === "out");
   const name = who(thread.agent?.name ?? null, thread.handle);
@@ -431,6 +432,9 @@ function ThreadPane({
             </Fragment>
           );
         })}
+        {/* Scheduled template messages, still unsent: after the real messages,
+            where their send instants belong. */}
+        <PendingBubbles messages={thread.pending} />
         <div ref={bottomRef} />
       </div>
 
