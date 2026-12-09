@@ -122,6 +122,24 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
   for (const dueRow of due) {
     const [run] = await db.select().from(replyRuns).where(eq(replyRuns.id, dueRow.id));
     if (!run || run.status !== "scheduled") continue;
+    // Claim the run before sending anything: the bridge poll and the cron
+    // dispatch concurrently, and two passes once both sent the same first
+    // step. The conditional update only lands for one caller (the lease
+    // pushes scheduled_for out of the due window); parking at a wait or
+    // finishing overwrites it. A crashed pass's lease simply expires.
+    const claimed = await db
+      .update(replyRuns)
+      .set({ scheduledFor: new Date(now.getTime() + 2 * 60_000) })
+      .where(
+        and(
+          eq(replyRuns.id, run.id),
+          eq(replyRuns.status, "scheduled"),
+          eq(replyRuns.nextStep, run.nextStep),
+          lte(replyRuns.scheduledFor, now)
+        )
+      )
+      .returning({ id: replyRuns.id });
+    if (claimed.length === 0) continue;
     result.checked++;
 
     const cancel = async (reason: string, options: { warm?: boolean } = {}) => {
