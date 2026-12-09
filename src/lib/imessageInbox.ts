@@ -1382,9 +1382,10 @@ function partSendAts(texts: string[], base: Date, delays: number[]): string[] {
  *    cursor up to the next wait, since the run parks at a wait and only then
  *    (with fresh jitter) does it know when the rest goes out. The clock starts
  *    at `scheduledFor` and steps queue sequentially, exactly like dispatch.ts.
- * 2. Outbox rows the bridge hasn't claimed yet (`pending`, and `sending` ones
- *    already on a bridge), which covers manual texts and steps a dispatch pass
- *    just queued. Rows a run already shows are skipped.
+ * 2. Cold outbox rows the bridge hasn't claimed yet (`pending`, and `sending`
+ *    ones already on a bridge). Manual rows are excluded: getThread already
+ *    renders those as pending bubbles in `messages[]`, and showing them here
+ *    too duplicates the same text. Rows a run already shows are skipped.
  */
 async function pendingThreadMessages(
   lineId: string,
@@ -1420,6 +1421,9 @@ async function pendingThreadMessages(
         and(
           eq(imessageOutbox.lineId, lineId),
           eq(imessageOutbox.recipientPhone, handle),
+          // Manual rows render as pending bubbles in `messages[]` below;
+          // listing them here too would show the same text twice.
+          eq(imessageOutbox.kind, "auto_cold"),
           inArray(imessageOutbox.status, ["pending", "sending"]),
           // A row that already produced a message shows as that bubble instead.
           sql`not exists (select 1 from imessage_messages m where m.outbox_id = ${imessageOutbox.id})`
