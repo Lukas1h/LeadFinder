@@ -28,7 +28,7 @@ import {
 import { getMessageOptions } from "@/app/messageActions";
 import { getLeadsBoard } from "@/app/leads-data";
 import { getAgentLeadOptions, getNewAgentLeads } from "@/lib/newAgents";
-import { AI_DRAFT_VARIANT_SENTINEL } from "@/lib/messageTemplate";
+import { AI_DRAFT_VARIANT_SENTINEL, checkRenderedText } from "@/lib/messageTemplate";
 import { normalizePhone } from "@/lib/normalize";
 import { toE164 } from "@/lib/phoneLineType";
 import { coldEligibility } from "./eligibility";
@@ -82,8 +82,10 @@ async function renderListingText(listingId: string): Promise<RenderedColdText | 
   const parts = [option.text.trim()];
   const second = option.secondMessage?.trim();
   if (second) parts.push(second);
-  // A template with an unfilled {{placeholder}} is a bug, not a text to send.
-  if (parts.some((part) => part.includes("{{"))) return null;
+  // A template that failed the engine (missing value, leftover tag) is a bug,
+  // not a text to send: getMessageOptions marks it with `error`.
+  if (option.error) return null;
+  if (parts.some((part) => checkRenderedText(part) !== null)) return null;
   return { presetId: option.presetId, variantId: option.variantId, parts };
 }
 
@@ -96,7 +98,8 @@ async function renderNewAgentText(agentId: string): Promise<RenderedColdText | n
   const parts = [option.text.trim()];
   const second = option.secondMessage?.trim();
   if (second) parts.push(second);
-  if (parts.some((part) => part.includes("{{"))) return null;
+  if (option.error) return null;
+  if (parts.some((part) => checkRenderedText(part) !== null)) return null;
   return { presetId: option.presetId, variantId: option.variantId, parts };
 }
 

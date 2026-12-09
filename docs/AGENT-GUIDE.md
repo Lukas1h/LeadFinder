@@ -144,7 +144,9 @@ floor, no agent, a builder, Redfin (books its own media; not even synced), a
 declined or ignored agent, and Berkshire Hathaway HomeServices NW Real Estate listings in
 the Portland market (`hasAssignedMediaInMarket`: that office assigns its agents
 a photographer, learned from Tim Sellers 2026-11-12; its Eugene/Florence
-listings and the Netarts office are unaffected), and a cold agent whose
+listings and the Netarts office are unaffected). That rule lives on the market
+row now (`markets.outreach.assignedMediaBrokers`, backfilled for Portland); the
+code regex is the fallback while the list is empty. Also: a cold agent whose
 number isn't a cell (`isNotCellLine`: `phone_line_type` landline, fixedVoip,
 nonFixedVoip, tollFree, invalid…; not `mobile` or `unknown`, since 2026-11-30).
 
@@ -192,12 +194,27 @@ bounds), `area_codes`, `drive` {startMinutes, minutesPerMile},
 `area_phrase` ({{area}}), `town_phrases` (lowercase town → its own {{area}},
 beating `area_phrase` there — Portland: vancouver → "in the Vancouver area";
 edited in the market dialog), `portfolio_area`, `page_location`, `vcard_city` /
-`vcard_note`, `jobs_per_week`, `prices`, `listings_street_only`,
-`testimonial_name_only`, `launched_at`, `killed_at`, `notes`.
-**Street-only listings and the name-only testimonial are settings on each
-agent page, not the market** (since 2026-11-29; the `listings_street_only` and
-`testimonial_name_only` columns are no longer read, and matching on the page's
-Area text was fragile). `content.testimonialNameOnly` drops the reviewer's
+`vcard_note`, `jobs_per_week`, `prices` (overrides only),
+`pricing_template` (a `pricing_templates` key, default `standard`),
+`phone` / `website_phone` (E.164: the number agents in this market see, and
+the one the public site shows; null = the old code rule: Portland 971, a
+California market 916, else 541; the website never shows 541), `area_slug` /
+`area_page` (the public `/area/<slug>` page: title, description, intro,
+region, towns), `portfolio` (`streetOnly`, `testimonialNameOnly`,
+`showTourOfHomes`, `showOffer`, `leadPhoto`, `video`: the starting defaults for
+agent pages in the market), `outreach` (`coldTextsPerWeek`, `priceFloor`,
+`assignedMediaBrokers`), `sub_regions` ([{name, towns, areaPhrase}]: named town
+groups with their own {{area}}, e.g. Roseburg inside local),
+`listings_street_only`, `testimonial_name_only` (dead since 2026-11-29; see
+below), `launched_at`, `killed_at`, `notes`. `scripts/backfill-markets.mts`
+fills the new columns from the old constants (dry run; `--write` applies);
+readers fall back to those constants only while a column is null/empty.
+
+**Street-only listings and the name-only testimonial are per-link settings,
+with the market's `portfolio` as the starting default** (the market settings
+read since 2026-12-08; the old `listings_street_only` /
+`testimonial_name_only` columns are backfilled into `portfolio` and no longer
+read). `content.testimonialNameOnly` drops the reviewer's
 brokerage line and is set exactly like `streetOnly` below. `content.streetOnly` titles
 the listing cards "Recent work" and shows only each card's street ("McMillan
 St": no house number, unit, town or state; stripped server-side so the full
@@ -213,10 +230,25 @@ per request by `getMarkets()` (`src/lib/marketsData.ts`; scripts use
 `loadMarketDefs()` + `new MarketIndex(defs)`), answers every question:
 `marketFor(place)`, `order` (tabs), `keys` (every key for tallies), `labels`,
 `shooterMarket`, `liveShooterMarkets`, `shooterDrives`, `listingDriveTime`,
-`ownerMinutes`, `balanceByShooter`, `shooterMarketForArea`, `prices(key)`.
+`ownerMinutes`, `balanceByShooter`, `shooterMarketForArea`,
+`areaPhraseForCity` / `subRegionTowns` (the market row's wording groups),
+`prices(key)` (defaults ← its `pricing_template` ← `markets.prices`).
 Client components never build one: the server sends them computed strings
 (lead cards get `driveTime` / `shooterDrives`, pickers get `{key, label}`
 lists).
+
+**Wording, phones and area pages.** `areaPhrase()` / `citiesNear()`
+(`src/lib/areaPhrase.ts`) read the market's `town_phrases` and `sub_regions`
+through the index; the `HAND_WRITTEN_PHRASES` list is only the no-index
+fallback (client previews, scripts). `agentPageRegion()`'s Roseburg/Eugene
+split reads `local.sub_regions`. `resolveLukasPhone()` (`src/lib/lukasPhones.ts`)
+reads `markets.phone` / `website_phone`: an agent's area code → a market whose
+`area_codes` contains it → that market's number; else the page's market; else
+the old code constants. Public area pages read `markets.area_slug` /
+`area_page` (`src/lib/areaPages.ts`) when a market has one (Portland,
+Sacramento, Coast, and Roseburg for local); `AREA_PAGES` fills the rest,
+including Eugene / Salem / Medford, which regional covers without a single
+slug.
 
 Every listing is in one market, computed (never stored) in this order: a
 shooter market whose `cities` has its town (and whose states include the
@@ -335,30 +367,29 @@ every tier-1 main's queue before any tier-2 one's (coast since 2026-12-07:
 Christian 1, Jenny 2, so Newport-area listings go first); unknown
 location last; Video still puts never-texted first. Texted before goes by
 owner minutes, and so does Agents you know within each of its groups.
-**Temporary, through Sat 2026-12-05** (`src/lib/sacWeekPriority.ts`): on the
-Sacramento tab those three sections are tiered first (each tier balanced on
-its own): $400–800k in Carmichael / Lincoln / Rocklin / Roseville, then one of
-the two, then neither, then $800k+ or Sacramento proper / Elk Grove last.
-It switches itself off after that; delete the file and its use in
-`src/app/leads-data.ts` then.
 Cards' drive time: from Winston for local/regional; for shooter markets
 every shooter, owner first, backups marked, drive charge as "+$N" (web
 `ShooterDrives`; the iPhone gets the joined string, e.g. "~20 min Chris ·
-~30 min Elijah"). Coast wording (Lukas, 2026-11-19, sound local): `{{area}}`
-is "here on the coast", portfolio area "the coast" (`inArea()` → "on the
-coast").
+~30 min Elijah"). Coast wording: `{{area}}` is "here on the coast" for
+Coast-market towns (the market's `area_phrase`; the backfill pins this, it does
+not replace it with the code list's "here around the coast" — that wording
+applies only to the coast towns that fall in regional), portfolio area "the
+coast" (`inArea()` → "on the coast").
 
-**Prices per market.** `markets.prices` (keys of `PortfolioPrices` in
-`src/lib/portfolioPrices.ts`: photo, drone, floorPlans, staging, twilight,
+**Prices per market.** Three layers: `DEFAULT_PORTFOLIO_PRICES` in
+`src/lib/portfolioPrices.ts` (photo, drone, floorPlans, staging, twilight,
 video, bundle, flyers — print media, the 100-flyer price ($149), shown as "Custom
 Flyers, starting at" on agent and area pages with "250 for $229 · 500 for
 $299" (`FLYER_TIERS` in the page, double-sided 8.5×11 glossy) in small print;
 same in every market (Lukas, 2026-11-30) —
-plus the pricing-sheet-only socialEdit and fullPackage; a
-missing key = the default $300 / $400 / …) is the one source of truth:
-- agent pages resolve link-locked `content.prices` → the market's prices →
-  the area template's `content.prices` → defaults (the market of the page's
-  area: `shooterMarketForArea`, else the area's town);
+plus the pricing-sheet-only socialEdit and fullPackage) ← the market's
+`pricing_templates` row (`markets.pricing_template`, default `standard`, whose
+prices are the defaults) ← `markets.prices` (overrides only). `MarketIndex.prices(key)`
+is the one effective list:
+- agent pages: a link's locked `content.prices` sits on top, then the market's
+  overrides, then its pricing template, then the area template's
+  `content.prices` (legacy), then defaults (the market of the page's area:
+  `shooterMarketForArea`, else the area's town);
 - texts and emails: `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
   `{{bundlePrice}}` ("$324") are filled from the send's market on every
   server send path (`marketMessageContext` in `src/lib/areaPhrase.ts`, the
@@ -373,9 +404,12 @@ missing key = the default $300 / $400 / …) is the one source of truth:
   the market (`attachmentsForMarket` swaps it in for that market's agents);
   a market on default prices gets none and falls back to the regular file,
   except outside Oregon: the "Featured in the Eugene Tour of Homes" line is
-  Oregon-only, so an out-of-state market always gets its own sheet without it.
-  Re-run it after changing a market's prices.
-Portland: photos $324, video $424 (since 2026-11-14).
+  Oregon-only (`markets.state`, today's rule; `portfolio.showTourOfHomes` is
+  for agent pages, not the sheet), so an out-of-state market always gets its
+  own sheet without it. The footer keeps today's rule too: 541 in Oregon, the
+  market's phone out of state. Re-run it after changing a market's prices.
+Portland: photos $324, video $424 (since 2026-11-14), as overrides on the
+standard template.
 
 **Markets page** (`/markets`, `src/app/markets/`): a performance table per
 market (listings found and open, cold texts sent → replied → interested
@@ -391,11 +425,13 @@ deletes a market or a shooter.
 skill (`.claude/skills/new-market/SKILL.md`). In short: New market on
 `/markets` (label, key, state, base town, radius; the base is geocoded and
 wording defaults to "in the <base> area"), its shooter(s) with home and
-rates, prices (then the pricing-sheet script), a Zillapi start-up source
-(`search_sources` with `market`, `coming_soon_only` true and `full_until`
-= now + 2 days: until then the sync pulls every listing, after it only
-coming-soon ones), and Zillow saved-search email alerts set up in the Paseo
-browser on Lukas's Zillow account.
+rates, prices (its `pricing_template` and any overrides, then the
+pricing-sheet script), its `phone` / `website_phone` and `portfolio` defaults,
+an optional `area_slug` / `area_page` and `outreach` rules, a Zillapi start-up
+source (`search_sources` with `market`, `coming_soon_only` true and
+`full_until` = now + 2 days: until then the sync pulls every listing, after it
+only coming-soon ones), and Zillow saved-search email alerts set up in the
+Paseo browser on Lukas's Zillow account.
 
 **Zillow email alerts** (the long-term ingest; leadfinder-zillow AgentMail
 inbox → `src/app/api/webhooks/agentmail/route.ts`). Each saved search sends
@@ -647,7 +683,69 @@ badge next to the relationship badge wherever an agent appears (web
 Matching people: match on phone or email first. Names repeat (there are 60+
 Lisas), and one person can have a phone-only and an email-only record.
 
-### Messages and contact history
+### Templates
+
+Every text and email body/subject/second text is rendered by one engine,
+`src/lib/template/` (parser, validator, fail-closed renderer); the compatibility
+entry points are `renderMessageBody` / `renderSubject` in
+`src/lib/messageTemplate.ts`. One context builder,
+`buildTemplateContext(agent, listing, market, …)` in
+`src/lib/template/context.ts`, fills every variable for every path (send
+dialogs, quick actions, emails, queue, MCP, follow-up feeds, previews), so a
+token can't be filled one way in one place and another way somewhere else.
+There are no ad-hoc `replaceAll` passes left.
+
+**Syntax**
+
+- `{{firstName}}` — a variable.
+- `{{firstName|there}}` — a default used when the value is empty/null. Registry
+  defaults also exist for the old stock fallbacks: `firstName` → "there",
+  `street` / `streetLower` → "your property", `city` → "your area", `office` →
+  "your office", `officeClient` → "someone in your office".
+- `{{#if market == "portland"}}Portland wording{{else if market == "sacramento"}}CA wording{{else}}Everything else{{/if}}`
+- `{{#unless street}}no listing{{else}}{{street}}{{/unless}}`
+- Conditions: `name`, `!name`, `name == "x"`, `name != "x"`,
+  `name in ["x", "y"]`. A condition may test any variable below (`market`,
+  `variant`, `channel`, `leadSection`, `hasListing`, `featuredShoot`…).
+- No loops, expressions or HTML. `{{photos}}` is a variable whose rendered form
+  is a photo slot for email (`lib/mailer.ts` puts the inline images there).
+- `{{area}} as well as most of the state` is kept as a compatibility phrase:
+  it renders like `{{areaWholeState}}` (drops "most of the state" outside
+  Oregon, and with no town reads "around most of Oregon").
+
+**Variables** (`src/lib/template/variables.ts`; this is the whole list — an
+unknown name is rejected when the template is saved)
+
+| Group | Variables |
+|---|---|
+| Agent | `firstName`, `fullName`, `office`, `officeClient` |
+| Listing | `street`, `streetLower`, `address`, `city` |
+| Market | `market`, `marketName`, `area`, `areaWholeState`, `state`, `photoPrice`, `videoPrice`, `dronePrice`, `bundlePrice`, `lukasPhone` |
+| Send | `variant`, `channel`, `leadSection`, `hasListing`, `featuredShoot` |
+| Links/content | `portfolioLink`, `recentWork`, `photos` |
+
+`{{portfolioLink}}` is always the agent's newest existing portfolio page
+(`src/lib/portfolioLinkEmail.ts`), never a newly made one; an agent with none
+fails the send with "No portfolio link for …, make one first". `{{recentWork}}`
+is the nearby-shoot line from `src/lib/recentWork.ts`. `{{market}}` is the
+send's market key, `{{variant}}` the variant label (A–E…), and prices come from
+the market's `prices`.
+
+**Fail closed.** The renderer returns `{ok:true,text}` or `{ok:false,errors}`.
+A missing variable with no default, an unknown variable, unbalanced
+`{{#if}}/{{/if}}`, a stray `{{`/`}}`, or a value that would put `undefined`,
+`NaN`, `[object Object]` or a tag into the output refuses the render. Every send
+path checks that result before sending or recording anything (send dialogs,
+quick actions, queue, MCP, cold-outreach API, cold follow-ups, new-agent texts);
+previews show the error text instead. The Messaging page's variant editor
+validates bodies, subjects and second texts on save with the same engine.
+`scripts/check-templates.mts` validates and sample-renders every live template
+against every market (read-only, text columns only):
+
+```
+npx tsx --env-file=.env.local scripts/check-templates.mts
+```
+
 
 - `message_presets` / `message_preset_variants`: text and email templates,
   A/B variants with `enabled`. A variant's `market` (any `markets.key`, e.g.
@@ -898,25 +996,25 @@ or test-send to an agent without his explicit ask).
   same event within 30 minutes merged so a gallery reload doesn't flood the
   conversation.
 - **Reply intents** (`lib/replyIntent.ts`, since 2026-12-08): every live
-  inbound burst is read as email | yes | decline | complex (rules fitted on
-  491 of Lukas's first replies; `exports/send-timing/reply-history.mts`),
-  stored on its newest bubble (`imessage_messages.intent`, `intent_email`).
-  An address in a reply is saved as the agent's email when they have none on
-  file and no other agent has it (`saveReplyEmail`, since 2026-12-08).
-  A **decline from a cold/ignored agent** is recorded automatically like the
-  app's Declined button (`markSendReply`, interaction "Auto-declined: …");
-  a warm agent's "no" is left to Lukas. yes / email only become a suggestion
-  in the thread (`replyTools.suggestion`: Send portfolio link / the
-  "Samples + portfolio link" email to the given address) — nothing replies
-  on its own yet. `replyTools.quickActions` are the latest send's quick
-  actions; `POST /inbox/quick-action {line, handle, presetId, email?}` sends
-  an email one at once, or queues a text one through the line with its
-  preset files and `after_send`, booked like the phone's composer once the
-  bridge confirms it (`lib/inboxActions.ts`).
+  inbound burst is still classified as email | yes | decline | complex for
+  the auto-decline (rules fitted on 491 of Lukas's first replies;
+  `exports/send-timing/reply-history.mts`). An address in a reply is saved as
+  the agent's email when they have none on file and no other agent has it
+  (`saveReplyEmail`, since 2026-12-08). A **decline from a cold/ignored
+  agent** is recorded automatically like the app's Declined button
+  (`markSendReply`, interaction "Auto-declined: …"); a warm agent's "no" is
+  left to Lukas. The classifier no longer writes
+  `imessage_messages.intent`/`intent_email` (2026-12-08) — the first reply
+  automation has its own Gemini read in `reply_runs.read` (see "Auto
+  replies"). `replyTools.quickActions` are the latest send's quick actions;
+  `POST /inbox/quick-action {line, handle, presetId, email?}` sends an email
+  one at once, or queues a text one through the line with its preset files
+  and `after_send`, booked like the phone's composer once the bridge
+  confirms it (`lib/inboxActions.ts`).
 - **Web inbox reply tools**: the thread header's Quick actions (confirm
   dialog shows exactly what goes out; email prefills the reply's address,
-  else the one on file), a suggestion card above the composer, Declined pills
-  and "Said yes" / "Sent email" hints in the list. Follow Up cards whose agent
+  else the one on file), Declined pills, and tappable addresses in bubbles
+  that open the email actions. Follow Up cards whose agent
   has a LeadFinder conversation link to `/inbox?line=&h=&draft=&feed=`
   instead of sms:; the draft's send is booked on ingest through
   `startPendingInteraction` + resolve with that feed (credits the feed,
@@ -930,8 +1028,8 @@ or test-send to an agent without his explicit ask).
   `/inbox/send` with `callerRecords: true` and reports `.sent` to the caller
   like the Messages sheet; anything else opens the Messages sheet as before.
   Files are shrunk to ≤3 MB (`prepareAttachments`), else "Send from my iPhone
-  instead". The thread has the bolt Quick actions button, the suggestion card
-  and Declined pills (`QuickActionSheets.swift`).
+  instead". The thread has the bolt Quick actions button and Declined pills
+  (`QuickActionSheets.swift`).
 - **Compose routing**: `GET /inbox?phone=` → the line already talking to
   that number (`conversationRouteForPhone`), so the iPhone/web send it from
   that conversation instead of the phone. `POST /inbox/send` takes up to 3 MB
@@ -968,6 +1066,71 @@ or test-send to an agent without his explicit ask).
 - Since 2026-12-07 the Leads page is cold agents only on every market:
   "Agents you know" is gone (web and the iPhone API's `known` is always
   empty); warm agents' listings are worked from the Follow Up feeds.
+
+### Auto replies (since 2026-12-08)
+
+The first reply to a cold text can be answered automatically, but **only with
+templates**: Gemini reads the reply and later picks one of the already-rendered
+candidate replies; it never writes message text. Mode is per market
+(`markets.auto_reply_mode`): `off`, `shadow` (record only), `approve` (one tap
+in the inbox), or `live`. Nothing flips a market's mode except Lukas.
+
+- **Trigger / pipeline** (`lib/autoReply/trigger.ts`, called from the bridge
+  ingest in `lib/imessageInbox.ts`): only a first reply burst on an automated
+  line, only where we sent a cold text (`auto_cold` outbox or an SMS
+  `message_sends` row), only for a still cold/ignored agent, and only when the
+  line's market mode isn't `off`. Each run is one `reply_runs` row. A new
+  inbound while a run is `awaiting_approval` or `scheduled` cancels it
+  (`cancelled`) and re-evaluates over the whole exchange, so the reply can't
+  answer a message the agent already replaced.
+- **Read** (`lib/autoReply/read.ts`): one Gemini 3.5 Flash call returns
+  `{ intent, confidence 0-1, stop, hostile, email, contactName, contactPhone }`
+  using the fixed intent list in `lib/autoReply/intents.ts`. `USE_MOCK_GEMINI`
+  returns a deliberately low-confidence mock, so a dev run flags instead of
+  sending.
+- **Stop / hostile / not-interested-with-stop** (`lib/autoReply/stop.ts`):
+  never answered. The agent and latest send are marked exactly like the
+  inbox's existing auto-decline (`autoDeclineInboundReply` in
+  `lib/imessageInbox.ts`), the run is `do_not_contact`, and Lukas gets a push
+  only when the reply is hostile.
+- **Rules** (`lib/autoReply/rules.ts`): enabled `reply_rules` with
+  `flow_step = 'first_reply'`, walked by `position`. Conditions cover intent,
+  market, line, the cold preset/variant, big brokerage
+  (`lib/bigBrokerages.ts` + `lib/agentBrokerage.ts`), an active listing, a new
+  agent, portfolio link, agent email, an address in the message, weekday and
+  local minute in the line's time zone, and how fast the reply came. Matching
+  rules add candidates; `handoff` sends the run to Lukas; `stopAfter` ends the
+  walk.
+- **Render** (`lib/autoReply/renderDb.ts`): every candidate step goes through
+  the strict template engine and the quick actions' variant rotation; text
+  steps may use `{{portfolioLink}}` (the agent's newest existing page, never
+  made here), and an email step needs an address (from the reply, else the
+  agent's) or it is dropped. Any render error drops that whole candidate.
+- **Pick** (`lib/autoReply/pick.ts`): a second Gemini call sees the exchange
+  and every surviving candidate's full text and returns
+  `{ choice, natural, reason }` — an index or null, never text. No matching
+  rule, no surviving candidate, a handoff, a read under 0.7 confidence, or no
+  natural choice flags the run and pushes Lukas.
+- **Modes** (`lib/autoReply/modes.ts`): `shadow` records what would have gone
+  out; `approve` waits as `awaiting_approval` with "Reply ready to approve";
+  `live` schedules 2-10 minutes out (random), moved into the line's
+  `send_days`/`send_start_minute`/`send_end_minute`/`time_zone` window when
+  outside it. `approveRun`/`dismissRun` in `lib/autoReply/actions.ts` are the
+  server actions.
+- **Dispatcher** (`lib/autoReply/dispatch.ts`): hooked into the bridge's
+  `/api/bridge/v1/next` poll and `/api/cron/imessage-lines` (every 5 min).
+  Before sending it re-checks the run is still `scheduled`, the market is
+  still live/approve, the agent isn't declined, and no newer inbound arrived.
+  Text steps become `imessage_outbox` rows through the inbox quick-action
+  path (`sendThreadQuickAction`), email steps use its existing email send, and
+  a `set_status` step changes the agent. `message_sends`/`agent_interactions`
+  are recorded exactly as a manual quick action.
+- **Old suggester removed**: the intent suggestion card and its API fields
+  (`replyTools.suggestion`, `InboxConversations.lastInboundIntent`) are gone
+  from the web inbox and iOS. Quick actions, tappable email addresses, the
+  Declined pills and auto-decline stay. `imessage_messages.intent`/
+  `intent_email` remain in the schema but are no longer written (nothing
+  reads them).
 
 ### Bookings (jobs)
 

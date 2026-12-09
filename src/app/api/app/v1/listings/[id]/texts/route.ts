@@ -31,10 +31,11 @@ export const POST = withErrors(async (req: Request, { params }: { params: Promis
   const variantId = requiredString(body.variantId, "variantId");
   const text = requiredString(body.text, "text");
 
-  const { pendingInteractionId } = await sendMessage(id, type, presetId, variantId, text);
-  if (pendingInteractionId) {
-    await resolvePendingInteraction(pendingInteractionId, "sent");
+  const result = await sendMessage(id, type, presetId, variantId, text);
+  if (result.error) return NextResponse.json({ error: result.error }, { status: 400 });
+  if (result.pendingInteractionId) {
+    await resolvePendingInteraction(result.pendingInteractionId, "sent");
   }
 
-  return NextResponse.json({ ok: true, interactionId: pendingInteractionId });
+  return NextResponse.json({ ok: true, interactionId: result.pendingInteractionId });
 });

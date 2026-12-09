@@ -1,8 +1,7 @@
 import { db } from "@/db";
 import { agents, messagePresets, messagePresetVariants } from "@/db/schema";
 import { and, eq, isNotNull, isNull, lte } from "drizzle-orm";
-import { marketMessageContext } from "@/lib/areaPhrase";
-import { renderMessageBody } from "@/lib/messageTemplate";
+import { tryRenderMessageBody } from "@/lib/messageTemplate";
 import { getMarkets } from "@/lib/marketsData";
 import { brokerageByAgent } from "@/lib/agentBrokerage";
 import { isBigBrokerage } from "@/lib/bigBrokerages";
@@ -44,7 +43,7 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
     getMarkets(),
     brokerageByAgent(),
     db
-      .select({ body: messagePresetVariants.body, secondMessage: messagePresets.secondMessage })
+      .select({ body: messagePresetVariants.body, label: messagePresetVariants.label, secondMessage: messagePresets.secondMessage })
       .from(messagePresetVariants)
       .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
       .where(
@@ -81,6 +80,18 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
     const flyers = !offeredFlyers.has(agent.id) && !isBigBrokerage(brokerage);
     // No listing here, so the agent's own town places the text, as in the flyers feed.
     const place = { city: agent.homeCity ?? null };
+    const marketKey = mk.marketFor(place);
+    const extras = { markets: mk, marketKey, variant: template?.label ?? null, channel: "sms" as const };
+    const rendered = flyers
+      ? tryRenderMessageBody(template?.body ?? FLYERS_FALLBACK, agent.name, null, place.city, null, null, extras)
+      : null;
+    const renderedSecond =
+      flyers && template?.secondMessage
+        ? tryRenderMessageBody(template.secondMessage, agent.name, null, place.city, null, null, extras)
+        : null;
+    const error =
+      (rendered && "error" in rendered ? rendered.error : undefined) ??
+      (renderedSecond && "error" in renderedSecond ? renderedSecond.error : undefined);
     const lastIn = history.lastIn.get(agent.id) ?? 0;
     items.push({
       agent,
@@ -89,9 +100,13 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
         .filter(Boolean)
         .join(" · "),
       suggestion: flyers
-        ? renderMessageBody(template?.body ?? FLYERS_FALLBACK, agent.name, null, place.city, null, marketMessageContext(mk, place))
+        ? error
+          ? `Template error: ${error}`
+          : rendered && "text" in rendered
+            ? rendered.text
+            : ""
         : `Hey${firstName ? ` ${firstName}` : ""}, it's Lukas, the photographer. Hope your fall's going well! Anything coming up I can help with?`,
-      secondText: flyers ? (template?.secondMessage ?? null) : null,
+      secondText: flyers && !error && renderedSecond && "text" in renderedSecond ? renderedSecond.text : null,
       listing: null,
       editorHref: null,
     });

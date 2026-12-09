@@ -11,7 +11,6 @@
 import { variantsForMarket, type Market } from "@/lib/markets";
 import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import { getMarkets } from "@/lib/marketsData";
-import { marketMessageContext } from "@/lib/areaPhrase";
 import { agentMarkets } from "@/lib/agentMarket";
 import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { db } from "@/db";
@@ -24,7 +23,7 @@ import {
   type MessageChannel,
   type PresetType,
 } from "@/db/schema";
-import { renderMessageBody, renderSubject } from "@/lib/messageTemplate";
+import { tryRenderMessageBody, tryRenderSubject, checkRenderedText } from "@/lib/messageTemplate";
 import { contactByChannel } from "@/lib/agentLastContact";
 // The AI drafting lives in these server-action modules; called here as plain
 // functions (they only read the DB and call the model, no revalidation).
@@ -142,6 +141,7 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
           address: listings.address,
           city: listings.city,
           state: listings.state,
+          brokerName: listings.brokerName,
           lat: listings.lat,
           lng: listings.lng,
           geocodeSource: listings.geocodeSource,
@@ -227,6 +227,25 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
     }
     const rawBody = variant?.body ?? input.body ?? "";
     const rawSubject = variant?.subject ?? input.subject ?? null;
+    const extras = {
+      markets: mk,
+      marketKey: market,
+      listingState: listing?.state ?? null,
+      variant: variant?.label ?? null,
+      channel: input.channel,
+      leadSection: null,
+      office: listing?.brokerName ?? agent.brokerage,
+    };
+    const renderedBody = ai ? null : tryRenderMessageBody(rawBody, agent.name, listing?.address ?? null, listing?.city ?? null, null, null, extras);
+    if (renderedBody && "error" in renderedBody) {
+      result.skipped.push({ target, reason: `template error: ${renderedBody.error}` });
+      continue;
+    }
+    const renderedSubject = ai || rawSubject == null ? null : tryRenderSubject(rawSubject, agent.name, extras);
+    if (renderedSubject && "error" in renderedSubject) {
+      result.skipped.push({ target, reason: `template error: ${renderedSubject.error}` });
+      continue;
+    }
     const sendAfter = new Date(start.getTime() + index * spacingMs);
 
     const [row] = await db
@@ -238,17 +257,8 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
         type: input.type,
         presetId: preset?.id ?? null,
         variantId: variant?.id ?? null,
-        subject: ai ? null : rawSubject != null ? renderSubject(rawSubject, agent.name) : null,
-        body: ai
-          ? ""
-          : renderMessageBody(
-              rawBody,
-              agent.name,
-              listing?.address ?? null,
-              listing?.city ?? null,
-              null,
-              marketMessageContext(mk, { city: listing?.city ?? null, state: listing?.state ?? null }, market)
-            ),
+        subject: renderedSubject ? renderedSubject.text : null,
+        body: renderedBody ? renderedBody.text : "",
         draftStatus: ai ? "pending" : null,
         draftInstruction: ai ? input.aiInstruction?.trim() || null : null,
         sendAfter,
@@ -335,6 +345,10 @@ export async function generatePendingDrafts(ids?: string[]): Promise<number> {
               ? await draftAiEmailPresetOption(row.listingId, row.type, instruction)
               : await draftAiPresetOption(row.listingId, row.type, instruction);
           if (!option?.text?.trim()) throw new Error("empty draft");
+          const draftError = checkRenderedText(option.text, "AI draft");
+          if (draftError) throw new Error(draftError);
+          const subjectError = option.subject ? checkRenderedText(option.subject, "AI draft subject") : null;
+          if (subjectError) throw new Error(subjectError);
           await db
             .update(queuedMessages)
             .set({

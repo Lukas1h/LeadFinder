@@ -13,8 +13,6 @@ struct ConversationView: View {
     @State private var draft = ""
     @State private var openAgent: AgentsResponse.Row?
     @State private var quickSheet: QuickActionSheetRoute?
-    /// The suggestion card was dismissed for this reply (session only).
-    @State private var dismissedSuggestionFor: String?
     @State private var toast: String?
     @FocusState private var composerFocused: Bool
 
@@ -97,73 +95,6 @@ struct ConversationView: View {
         Task {
             try? await Task.sleep(for: .seconds(2.5))
             withAnimation(.snappy) { if toast == text { toast = nil } }
-        }
-    }
-
-    // MARK: - Suggestion
-
-    /// The suggested answer, when there's a preset to send it with and it
-    /// hasn't been dismissed. Keyed on the newest inbound bubble.
-    private var activeSuggestion: (suggestion: ThreadReplySuggestion, presetId: String, quote: String?, key: String)? {
-        guard let thread, let suggestion = thread.suggestion,
-              let presetId = suggestion.resolvedPresetId(in: thread.quickActions),
-              thread.quickActions.contains(where: { $0.presetId == presetId })
-        else { return nil }
-        let inbound = thread.messages.last(where: \.isInbound)
-        let key = inbound?.id ?? presetId
-        guard dismissedSuggestionFor != key else { return nil }
-        return (suggestion, presetId, inbound?.body?.nilIfBlank, key)
-    }
-
-    @ViewBuilder
-    private var suggestionCard: some View {
-        if let active = activeSuggestion {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: active.suggestion.isEmail ? "envelope.fill" : "hand.thumbsup.fill")
-                        .font(.caption)
-                        .foregroundStyle(Theme.accent)
-                    Text(active.suggestion.label?.nilIfBlank
-                         ?? (active.suggestion.isEmail ? "They sent an email address" : "They said yes"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.primaryText)
-                        .lineLimit(2)
-                }
-                if let quote = active.quote {
-                    Text("\u{201C}\(quote)\u{201D}")
-                        .font(.caption)
-                        .italic()
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(3)
-                        .padding(.leading, 8)
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(Theme.border).frame(width: 2)
-                        }
-                }
-                HStack(spacing: 8) {
-                    Button {
-                        quickSheet = .confirm(presetId: active.presetId, email: active.suggestion.action?.email?.nilIfBlank)
-                    } label: {
-                        Text(thread?.quickActions.first { $0.presetId == active.presetId }?.name ?? "Reply")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.background)
-                            .lineLimit(1)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background(Theme.accent, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    Button("Dismiss") {
-                        withAnimation(.snappy) { dismissedSuggestionFor = active.key }
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
-                    .buttonStyle(.plain)
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .card()
         }
     }
 
@@ -395,7 +326,6 @@ struct ConversationView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
-            suggestionCard
             if thread != nil, let error = store.threadError {
                 Text(error)
                     .font(.caption)

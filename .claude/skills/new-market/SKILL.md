@@ -16,26 +16,71 @@ shooter while doing this (CLAUDE.md).
 - Area: base town + state, and which counties/towns it covers.
 - Shooter(s): name, home address, role (main/backup), what Lukas pays them per job
   (photo, photo+drone, video, drone), free drive minutes and any drive charge.
-- Prices agents pay. Suggest a number: shooter photo rate + Lukas's editing margin,
-  compared with Portland ($324 photos / $424 video, shooter $175 / $225) and the
-  default ($300 / $400). Bigger metros can carry more.
+- Prices agents pay. Every market starts from a **pricing template**
+  (`pricing_templates`, default `standard` = $300 photos / $400 video) with
+  per-market overrides in `markets.prices`. Suggest a number: shooter photo
+  rate + Lukas's editing margin, compared with Portland ($324 photos / $424
+  video, shooter $175 / $225) and the standard ($300 / $400). Bigger metros
+  can carry more. Only add a new template if a whole group of markets shares
+  prices that differ from standard.
+- Which of Lukas's numbers agents there see (`markets.phone`; the website
+  number `markets.website_phone`): Portland 971, California 916, everywhere
+  else 541, and the public website never shows 541.
 - Jobs per week target (default 1 while testing).
 
 ## 2. Create the market and shooters (Markets page or the actions directly)
 
-`/markets` → New market (label, key, state, base town, radius; the base is geocoded,
-wording defaults to "in the <base> area"). Set prices there. Then Add shooter for each,
-placed in the market, with home address and rates. Status starts as **Testing**.
-Scripted equivalent: `saveMarket` / `saveShooter` in `src/app/markets/actions.ts`.
+`/markets` → New market (label, key, state, base town, radius; the base is
+geocoded, wording defaults to "in the <base> area", and the new row starts on
+the `standard` pricing template, status **Testing**). Add the area codes the
+base town's numbers use — they place an agent with no listing
+(`lib/agentMarket.ts`) and pick Lukas's number for that agent
+(`lib/lukasPhones.ts`). Then Add shooter for each, placed in the market, with
+home address and rates. Scripted equivalent: `saveMarket` / `saveShooter` in
+`src/app/markets/actions.ts`.
 Check the towns: `marketFor` places a listing by its town (`cities`) or, for towns not
 in the Winston drive table, by geocode inside the radius. Add towns with "Add town" if
 the radius alone misses some.
 
+## 2b. Fill the rest of the row (defaults the old code used to hold)
+
+A new market otherwise inherits the *standard* defaults below; set the ones
+that differ. The code falls back to the old constants only while a column is
+null/empty, so an unfilled new market outside Portland/California shows the
+541 number and no area page.
+
+- **Pricing**: `pricing_template` (default `standard`), then `prices` as
+  overrides only. The effective list is defaults ← template ← overrides
+  (`MarketIndex.prices`), used by agent pages, texts/emails and the pricing
+  sheet.
+- **Phone**: `phone` (agents see it on pages, vCards and signatures) and
+  `website_phone` (null = `phone`; the website never shows the 541 number).
+- **Area page**: `area_slug` + `area_page` ({title, description, intro,
+  region, towns}) for a public `/area/<slug>` page. Also add the slug to the
+  main site's (lukashahnart) Service Areas/sitemap. Markets without one fall
+  back to `AREA_PAGES` in `src/lib/areaPages.ts`; regional has no single page.
+- **Portfolio defaults**: `portfolio` {streetOnly, testimonialNameOnly,
+  showTourOfHomes, showOffer, leadPhoto, video}. Set `showTourOfHomes: false`
+  outside Oregon and where the Eugene Tour badge shouldn't show; streetOnly /
+  testimonialNameOnly for markets whose agents shouldn't see Oregon names.
+  These are agent-page defaults; they do not drive the pricing sheet (that
+  keeps the Oregon-only `markets.state` rule).
+- **Outreach**: `outreach` {coldTextsPerWeek, priceFloor,
+  assignedMediaBrokers}. `assignedMediaBrokers` is a case-insensitive list of
+  brokerage names that assign their own photographer (Portland: Berkshire
+  Hathaway HomeServices NW); their listings go to Unlikely in that market.
+- **Wording**: `town_phrases` (town → `{{area}}`) and `sub_regions`
+  ([{name, towns, areaPhrase}]) only when the market's default "in the
+  <base> area" is wrong for part of it (Roseburg inside local).
+
 ## 3. Pricing sheet
 
-If the prices differ from the default: `npx tsx scripts/market-pricing-sheets.mts` (dry
+If the prices differ from the standard template: `npx tsx scripts/market-pricing-sheets.mts` (dry
 run), check the PDF with `--pdf-dir /tmp/sheets`, then `--write`. It tags the sheet with
-the market on every template that carries the regular sheet.
+the market on every template that carries the regular sheet, and keeps today's
+rule: the "Featured in the Eugene Tour of Homes" line is Oregon-only
+(`markets.state`); `portfolio.showTourOfHomes` is for agent pages, not this.
+The footer keeps today's rule: 541 in Oregon, the market's phone out of state.
 
 ## 4. Start-up ingest: Zillapi for the first 1–2 days
 

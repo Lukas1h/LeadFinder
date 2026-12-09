@@ -25,6 +25,8 @@ export async function sendAgentLeadMessage(
   text: string
 ): Promise<void> {
   const messageSendId = await recordAgentLeadSend(agentId, presetId, variantId, text);
+  // The engine refused it (or the card is gone): record nothing, start no interaction.
+  if (!messageSendId) return;
   await startPendingInteraction({ agentId, channel: "text", messageSendId });
   revalidatePath("/");
 }

@@ -1,10 +1,12 @@
 "use server";
 
 import { eq, sql } from "drizzle-orm";
+import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
-import { markets, shooters } from "@/db/schema";
+import { imessageLines, markets, pricingTemplates, shooters } from "@/db/schema";
+import type { PortfolioPrices } from "@/lib/portfolioPrices";
 import type { ShooterRates } from "@/db/schema";
 import { geocodeAddress } from "@/lib/geocode";
 import { DEFAULT_DRIVE, stateName, type MarketKind, type MarketStatus } from "@/lib/markets";
@@ -25,6 +27,7 @@ import { cleanPortfolioPrices } from "@/lib/portfolioPrices";
 /** Any market write changes the tabs, quotas and the Markets page itself. */
 function revalidateMarkets() {
   revalidatePath("/markets");
+  revalidatePath("/markets/[key]", "page");
   revalidatePath("/");
 }
 
@@ -489,5 +492,302 @@ export async function saveShooter(input: ShooterInput): Promise<{ error?: string
   revalidateMarkets();
   revalidatePath("/booked");
   revalidatePath("/finances");
+  return {};
+}
+
+// ---------------------------------------------------------------------------
+// The one-market page (/markets/[key]) and the "+ New market" dialog.
+
+/** Time zone by state for a new market; anything unlisted gets Pacific (edit it after). */
+const STATE_TIME_ZONES: Record<string, string> = {
+  OR: "America/Los_Angeles", WA: "America/Los_Angeles", CA: "America/Los_Angeles", NV: "America/Los_Angeles",
+  ID: "America/Boise", MT: "America/Denver", WY: "America/Denver", UT: "America/Denver", CO: "America/Denver",
+  NM: "America/Denver", AZ: "America/Phoenix", TX: "America/Chicago", OK: "America/Chicago", KS: "America/Chicago",
+  NE: "America/Chicago", SD: "America/Chicago", ND: "America/Chicago", MN: "America/Chicago", IA: "America/Chicago",
+  MO: "America/Chicago", AR: "America/Chicago", LA: "America/Chicago", WI: "America/Chicago", IL: "America/Chicago",
+  MS: "America/Chicago", AL: "America/Chicago", TN: "America/Chicago", AK: "America/Anchorage", HI: "Pacific/Honolulu",
+};
+
+/** The state markets default to (agent-page portfolio flags differ outside it). */
+const HOME_STATE = "OR";
+
+function slugKey(label: string): string {
+  return label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+const newMarketSchema = z.object({
+  label: z.string().trim().min(1, "Give the market a label"),
+  baseName: z.string().trim().min(1, "Enter the base town"),
+  state: stateSchema,
+  radiusMiles: z.number().positive("Radius must be more than 0").default(30),
+  pricingTemplate: z.string().trim().min(1).default("standard"),
+  areaCodes: z.array(z.string().trim().regex(/^\d{3}$/, "Area codes are three digits")).default([]),
+  /** imessage_lines.id to serve this market, or null. */
+  lineId: z.uuid().nullish(),
+});
+
+export type NewMarketInput = z.input<typeof newMarketSchema>;
+
+/**
+ * Creates a shooter market from the six-field dialog; everything else inherits
+ * (wording from the base town, status testing, 1 job a week). Redirects to the
+ * new market's page on success.
+ */
+export async function createMarket(input: NewMarketInput): Promise<{ error?: string }> {
+  const parsed = newMarketSchema.safeParse(input);
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const m = parsed.data;
+  const key = slugKey(m.label);
+  if (!key) return { error: "The label needs at least one letter or digit" };
+
+  const [clash] = await db.select({ key: markets.key }).from(markets).where(eq(markets.key, key));
+  if (clash) return { error: `A market with the key "${key}" already exists.` };
+
+  const point = await geocodeTown(m.baseName, m.state);
+  if (!point) return { error: `Couldn't find ${m.baseName}, ${m.state}. Check the spelling.` };
+
+  let phone: string | null = null;
+  if (m.lineId) {
+    const [line] = await db.select({ phone: imessageLines.phone }).from(imessageLines).where(eq(imessageLines.id, m.lineId));
+    if (!line) return { error: "That phone line no longer exists" };
+    phone = line.phone;
+  }
+
+  const name = m.baseName;
+  await db.insert(markets).values({
+    key,
+    label: m.label,
+    kind: "shooter",
+    status: "testing",
+    state: m.state,
+    timeZone: STATE_TIME_ZONES[m.state] ?? "America/Los_Angeles",
+    base: { name, ...point },
+    cities: { [name.toLowerCase()]: [point.lat, point.lng] },
+    pointArea: { radiusMiles: m.radiusMiles },
+    areaCodes: m.areaCodes,
+    drive: DEFAULT_DRIVE,
+    areaPhrase: `in the ${name} area`,
+    portfolioArea: `the ${name} area`,
+    pageLocation: `${name}, ${m.state}`,
+    vcardCity: name,
+    jobsPerWeek: 1,
+    pricingTemplate: m.pricingTemplate,
+    phone,
+    portfolio: { streetOnly: m.state !== HOME_STATE, showTourOfHomes: m.state === "OR" },
+  });
+  if (m.lineId) {
+    await db.update(imessageLines).set({ marketKey: key }).where(eq(imessageLines.id, m.lineId));
+  }
+  revalidateMarkets();
+  redirect(`/markets/${key}`);
+}
+
+const optText = z.string().trim().nullish();
+
+const marketPatchSchema = z.object({
+  // Header
+  label: z.string().trim().min(1, "Give the market a label").optional(),
+  status: statusSchema.optional(),
+  state: stateSchema.optional(),
+  states: z.array(stateSchema).optional(),
+  timeZone: timeZoneSchema.optional(),
+  base: z.object({ name: z.string().trim().min(1), lat: latSchema, lng: lngSchema }).nullish(),
+  radiusMiles: z.number().positive("Radius must be more than 0").nullish(),
+  launchedAt: z.iso.datetime({ offset: true }).nullish(),
+  notes: optText,
+  // Area
+  cities: z.record(z.string().min(1), z.tuple([latSchema, lngSchema])).optional(),
+  areaCodes: z.array(z.string().trim().regex(/^\d{3}$/, "Area codes are three digits")).optional(),
+  areaPhrase: optText,
+  townPhrases: z.record(z.string(), z.string()).optional(),
+  portfolioArea: optText,
+  pageLocation: optText,
+  vcardCity: optText,
+  vcardNote: optText,
+  subRegions: z
+    .array(z.object({ name: z.string().trim().min(1), towns: z.array(z.string().trim().min(1)), areaPhrase: z.string().trim().optional() }))
+    .optional(),
+  areaSlug: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9-]*$/, "Area slug: lowercase letters, digits and dashes")
+    .nullish(),
+  areaPage: z
+    .object({
+      title: z.string().trim().optional(),
+      description: z.string().trim().optional(),
+      intro: z.string().trim().optional(),
+      region: z.string().trim().optional(),
+      towns: z.array(z.string().trim().min(1)).optional(),
+    })
+    .nullish(),
+  // Pricing
+  pricingTemplate: z.string().trim().min(1).optional(),
+  prices: z.record(z.string(), z.number().nonnegative("Prices can't be negative")).optional(),
+  // Phones (the market's public numbers)
+  phone: optText,
+  websitePhone: optText,
+  // Outreach
+  jobsPerWeek: z.number().nonnegative("Jobs a week can't be negative").optional(),
+  outreach: z
+    .object({
+      coldTextsPerWeek: z.number().nonnegative().optional(),
+      priceFloor: z.number().nonnegative().optional(),
+      assignedMediaBrokers: z.array(z.string().trim().min(1)).optional(),
+    })
+    .optional(),
+});
+
+export type MarketPatch = z.input<typeof marketPatchSchema>;
+
+/** Writes whatever fields a market-page section's Edit dialog sends. */
+export async function updateMarketDetail(key: string, patch: MarketPatch): Promise<{ error?: string }> {
+  const parsed = marketPatchSchema.safeParse(patch);
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const p = parsed.data;
+
+  const [row] = await db.select().from(markets).where(eq(markets.key, key));
+  if (!row) return { error: "No market with that key" };
+
+  if (p.pricingTemplate && p.pricingTemplate !== "standard") {
+    const [t] = await db.select({ key: pricingTemplates.key }).from(pricingTemplates).where(eq(pricingTemplates.key, p.pricingTemplate));
+    if (!t) return { error: `No pricing template "${p.pricingTemplate}"` };
+  }
+
+  const now = new Date();
+  let killedAt: Date | null | undefined;
+  let launchedAt: Date | null | undefined =
+    p.launchedAt === undefined ? undefined : p.launchedAt === null ? null : new Date(p.launchedAt);
+  if (p.status && p.status !== row.status) {
+    killedAt = p.status === "killed" ? now : null;
+    if (launchedAt === undefined && !row.launchedAt && (p.status === "testing" || p.status === "active")) launchedAt = now;
+  }
+
+  // Stored E.164 ("+19168204640"), as imessage_lines.phone is.
+  const phoneOf = (v: string | null | undefined) => {
+    if (v === undefined) return undefined;
+    const digits = (v ?? "").replace(/\D/g, "").replace(/^1(\d{10})$/, "$1");
+    if (!digits) return null;
+    return digits.length === 10 ? `+1${digits}` : v!.trim();
+  };
+
+  await db
+    .update(markets)
+    .set(
+      compact({
+        label: p.label,
+        status: p.status,
+        killedAt,
+        launchedAt,
+        state: p.state,
+        states: p.states,
+        timeZone: p.timeZone,
+        base: p.base === undefined ? undefined : p.base,
+        pointArea:
+          p.radiusMiles === undefined
+            ? undefined
+            : p.radiusMiles === null
+              ? null
+              : { ...(row.pointArea ?? {}), radiusMiles: p.radiusMiles },
+        notes: p.notes === undefined ? undefined : text(p.notes),
+        cities: p.cities === undefined ? undefined : lowercaseCities(p.cities),
+        areaCodes: p.areaCodes,
+        areaPhrase: p.areaPhrase === undefined ? undefined : text(p.areaPhrase),
+        townPhrases: p.townPhrases === undefined ? undefined : cleanTownPhrases(p.townPhrases),
+        portfolioArea: p.portfolioArea === undefined ? undefined : text(p.portfolioArea),
+        pageLocation: p.pageLocation === undefined ? undefined : text(p.pageLocation),
+        vcardCity: p.vcardCity === undefined ? undefined : text(p.vcardCity),
+        vcardNote: p.vcardNote === undefined ? undefined : text(p.vcardNote),
+        subRegions: p.subRegions?.map((r) => ({
+          name: r.name,
+          towns: r.towns.map((t) => t.toLowerCase()),
+          ...(r.areaPhrase ? { areaPhrase: r.areaPhrase } : {}),
+        })),
+        areaSlug: p.areaSlug === undefined ? undefined : text(p.areaSlug),
+        areaPage: p.areaPage === undefined ? undefined : p.areaPage,
+        pricingTemplate: p.pricingTemplate,
+        prices: p.prices === undefined ? undefined : cleanPortfolioPrices(p.prices as Partial<PortfolioPrices>),
+        phone: phoneOf(p.phone),
+        websitePhone: phoneOf(p.websitePhone),
+        jobsPerWeek: p.jobsPerWeek,
+        outreach: p.outreach === undefined ? undefined : { ...(row.outreach ?? {}), ...p.outreach },
+        updatedAt: now,
+      })
+    )
+    .where(eq(markets.key, key));
+  revalidateMarkets();
+  return {};
+}
+
+/** Drops one price override so the market falls back to its template. */
+export async function resetMarketPrice(key: string, priceKey: string): Promise<{ error?: string }> {
+  const [row] = await db.select({ prices: markets.prices }).from(markets).where(eq(markets.key, key));
+  if (!row) return { error: "No market with that key" };
+  const next = { ...(row.prices ?? {}) } as Record<string, unknown>;
+  delete next[priceKey];
+  await db
+    .update(markets)
+    .set({ prices: cleanPortfolioPrices(next as Partial<PortfolioPrices>), updatedAt: new Date() })
+    .where(eq(markets.key, key));
+  revalidateMarkets();
+  return {};
+}
+
+const linePatchSchema = z.object({
+  marketKey: z.string().trim().nullish(),
+  label: optText,
+  kind: z.enum(["imessage_bridge", "iphone", "personal"]).optional(),
+  deviceLabel: optText,
+  appleId: optText,
+  autoSend: z.boolean().optional(),
+  dailyCap: z.number().int().nonnegative().optional(),
+  sendDays: z.array(z.number().int().min(0).max(6)).optional(),
+  sendStartMinute: z.number().int().min(0).max(1440).optional(),
+  sendEndMinute: z.number().int().min(0).max(1440).optional(),
+  timeZone: timeZoneSchema.optional(),
+  /** Only clearing is allowed here; the bridge sets it. */
+  pausedReason: z.null().optional(),
+});
+
+export type LinePatch = z.input<typeof linePatchSchema>;
+
+/** Edits one phone line's settings (never its token or send state). */
+export async function updateLine(id: string, patch: LinePatch): Promise<{ error?: string }> {
+  const parsed = linePatchSchema.safeParse(patch);
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const p = parsed.data;
+  if (p.sendStartMinute != null && p.sendEndMinute != null && p.sendEndMinute <= p.sendStartMinute) {
+    return { error: "The send window must end after it starts" };
+  }
+  if (p.marketKey) {
+    const [m] = await db.select({ key: markets.key }).from(markets).where(eq(markets.key, p.marketKey));
+    if (!m) return { error: `No market with the key "${p.marketKey}"` };
+  }
+  const result = await db
+    .update(imessageLines)
+    .set(
+      compact({
+        marketKey: p.marketKey === undefined ? undefined : text(p.marketKey),
+        label: p.label === undefined ? undefined : text(p.label),
+        kind: p.kind,
+        deviceLabel: p.deviceLabel === undefined ? undefined : text(p.deviceLabel),
+        appleId: p.appleId === undefined ? undefined : text(p.appleId),
+        autoSend: p.autoSend,
+        dailyCap: p.dailyCap,
+        sendDays: p.sendDays,
+        sendStartMinute: p.sendStartMinute,
+        sendEndMinute: p.sendEndMinute,
+        timeZone: p.timeZone,
+        pausedReason: p.pausedReason,
+      })
+    )
+    .where(eq(imessageLines.id, id))
+    .returning({ id: imessageLines.id });
+  if (result.length === 0) return { error: "No line with that id" };
+  revalidateMarkets();
   return {};
 }

@@ -44,7 +44,8 @@ export async function recordColdFollowUpSend(agentId: string, feedKey: string): 
     loadColdPresetIds(),
     getMarkets(),
   ]);
-  const { text1, text2, pitch } = renderColdTexts(candidate, segments.get(agentId), templates, mk);
+  const { text1, text2, pitch, error } = renderColdTexts(candidate, segments.get(agentId), templates, mk);
+  if (error) return null;
   // The tab it was tapped on is the pitch it claims to send: no card, no send.
   if (pitchFeedKey(pitch) !== feedKey) return null;
 

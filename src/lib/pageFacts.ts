@@ -16,8 +16,13 @@ export async function pageFacts(c: PortfolioContent, agentPhone: string | null, 
   const shooter = mk.shooterMarketForArea(area);
   const template = await templateForLinkArea(area, mk);
   const market = shooter ?? mk.get(mk.marketFor({ city: area }));
-  const prices = resolvePortfolioPrices({ ...template?.content.prices, ...market?.prices, ...c.prices });
-  const phone = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website });
+  const prices = resolvePortfolioPrices({
+    ...template?.content.prices,
+    ...market?.templatePrices,
+    ...market?.prices,
+    ...c.prices,
+  });
+  const phone = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website, market, markets: mk });
   return { area, prices, phone, marketKey: market?.key ?? null };
 }
 

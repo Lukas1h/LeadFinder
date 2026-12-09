@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { markets, shooters, type MarketRow } from "@/db/schema";
+import { markets, pricingTemplates, shooters, type MarketRow } from "@/db/schema";
 import {
   DEFAULT_DRIVE,
   MarketIndex,
@@ -16,14 +16,20 @@ import {
  * defs (lib/markets.ts). Server-only; scripts call this directly.
  */
 export async function loadMarketDefs(): Promise<MarketDef[]> {
-  const [rows, people] = await Promise.all([
+  const [rows, people, templates] = await Promise.all([
     db.select().from(markets).orderBy(asc(markets.sortOrder)),
     db.select().from(shooters).where(eq(shooters.active, true)).orderBy(asc(shooters.createdAt)),
+    db.select().from(pricingTemplates),
   ]);
-  return rows.map((row) => toDef(row, people));
+  const templatePrices = new Map(templates.map((t) => [t.key, t.prices ?? {}]));
+  return rows.map((row) => toDef(row, people, templatePrices));
 }
 
-function toDef(row: MarketRow, people: (typeof shooters.$inferSelect)[]): MarketDef {
+function toDef(
+  row: MarketRow,
+  people: (typeof shooters.$inferSelect)[],
+  templatePrices: Map<string, MarketDef["templatePrices"]>
+): MarketDef {
   const own: MarketShooter[] = people
     .filter((s) => s.marketKey === row.key && s.lat != null && s.lng != null)
     .map((s) => ({
@@ -64,6 +70,15 @@ function toDef(row: MarketRow, people: (typeof shooters.$inferSelect)[]): Market
     vcard: row.vcardCity ? { city: row.vcardCity, note: row.vcardNote ?? "" } : null,
     jobsPerWeek: row.jobsPerWeek,
     prices: row.prices ?? {},
+    pricingTemplate: row.pricingTemplate ?? "standard",
+    templatePrices: templatePrices.get(row.pricingTemplate ?? "standard") ?? {},
+    phone: row.phone,
+    websitePhone: row.websitePhone,
+    areaSlug: row.areaSlug,
+    areaPage: row.areaPage ?? null,
+    portfolio: row.portfolio ?? {},
+    outreach: row.outreach ?? {},
+    subRegions: row.subRegions ?? [],
     listingsStreetOnly: row.listingsStreetOnly ?? false,
     testimonialNameOnly: row.testimonialNameOnly ?? false,
     launchedAt: row.launchedAt?.toISOString() ?? null,

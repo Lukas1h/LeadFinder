@@ -14,26 +14,21 @@ import {
   type QuickAction,
 } from "@/app/messaging/replyActions";
 import { portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
-import { PORTFOLIO_LINK_MARKER } from "@/lib/messageTemplate";
 import { findAgentForHandle, InboxError, normalizeHandle } from "@/lib/imessageInbox";
-import type { ReplyIntent } from "@/lib/replyIntent";
 
 /**
- * The reply automation behind an inbox thread: which quick actions the latest
- * text offers, what the newest inbound answer suggests, and queueing one of
- * those answers through the line's bridge.
+ * The reply tools behind an inbox thread: which quick actions the latest text
+ * offers, and queueing one of them through the line's bridge.
  *
  * Reading (threadReplyTools) is safe and happens on every thread load. Sending
- * (sendThreadQuickAction) is only ever called from a confirm button: an email
- * goes out for real, and a text becomes a manual imessage_outbox row the
- * bridge picks up. Nothing here sends from the server except the email the
- * user explicitly confirmed.
+ * (sendThreadQuickAction) is called from a confirm button, and from the live
+ * auto-reply dispatcher (lib/autoReply/dispatch.ts) after the market's mode
+ * allowed it: an email goes out for real, and a text becomes a manual
+ * imessage_outbox row the bridge picks up.
  */
 
 /** The "Portfolio link" SMS template: its quick action sends the agent's existing link in two texts. */
 const PORTFOLIO_PRESET_NAME = "Portfolio link";
-/** The email reply Lukas sends when someone gives an address (lib/replyIntent.ts). */
-const SAMPLES_EMAIL_PRESET_NAME = "Samples + portfolio link";
 
 /** One quick action as the inbox shows it. No bytes: attachments are names only. */
 export interface ThreadQuickAction {
@@ -49,26 +44,14 @@ export interface ThreadQuickAction {
   usesPortfolioLink: boolean;
   /** The "Portfolio link" text: send it through the portfolio builder path. */
   isPortfolioLink: boolean;
+  /** Set when the template can't render; the UI shows text as the error and this action can't send. */
+  error?: string;
 }
-
-export type ThreadReplySuggestion =
-  | {
-      intent: "yes";
-      label: string;
-      action: { kind: "portfolio_link" };
-    }
-  | {
-      intent: "email";
-      label: string;
-      action: { kind: "quick_action"; presetId: string; email: string | null };
-    };
 
 export interface ThreadReplyTools {
   /** The agent's latest message_sends row, whose template supplies the quick actions. */
   sendId: string | null;
   quickActions: ThreadQuickAction[];
-  /** Only when the newest message in the thread is an inbound "yes" or an address. */
-  suggestion: ThreadReplySuggestion | null;
 }
 
 function toThreadQuickAction(action: QuickAction): ThreadQuickAction {
@@ -81,6 +64,7 @@ function toThreadQuickAction(action: QuickAction): ThreadQuickAction {
     attachments: action.attachments.map((attachment) => attachment.filename),
     usesPortfolioLink: action.usesPortfolioLink,
     isPortfolioLink: action.name === PORTFOLIO_PRESET_NAME,
+    error: action.error,
   };
 }
 
@@ -119,59 +103,21 @@ async function latestSendIdForAgent(agentId: string): Promise<string | null> {
 }
 
 /**
- * The thread's reply tools: the latest send's quick actions (exactly the ones
- * the message dialog shows, via getSendDetail), and a suggested answer when
- * the newest bubble is an inbound yes or an address.
+ * The thread's reply tools: the latest send's quick actions, exactly the ones
+ * the message dialog shows (via getSendDetail). The old intent suggestion card
+ * is gone; the auto-reply pipeline (lib/autoReply/) reads first replies now.
  */
 export async function threadReplyTools(lineId: string, handle: string): Promise<ThreadReplyTools> {
   const normalized = normalizeHandle(handle);
   if (!normalized) throw new InboxError("handle is required");
 
   const agentId = await agentIdForThread(lineId, normalized);
-  if (!agentId) return { sendId: null, quickActions: [], suggestion: null };
+  if (!agentId) return { sendId: null, quickActions: [] };
 
   const sendId = await latestSendIdForAgent(agentId);
   const detail = sendId ? await getSendDetail(sendId) : null;
   const quickActions = detail?.quickActions.map(toThreadQuickAction) ?? [];
-
-  const [newest] = await db
-    .select({
-      direction: imessageMessages.direction,
-      intent: imessageMessages.intent,
-      intentEmail: imessageMessages.intentEmail,
-    })
-    .from(imessageMessages)
-    .where(and(eq(imessageMessages.lineId, lineId), eq(imessageMessages.handle, normalized)))
-    .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
-    .limit(1);
-
-  let suggestion: ThreadReplySuggestion | null = null;
-  if (newest?.direction === "in") {
-    const intent = newest.intent as ReplyIntent | null;
-    if (intent === "yes") {
-      suggestion = {
-        intent: "yes",
-        label: "They said yes → Send portfolio link",
-        action: { kind: "portfolio_link" },
-      };
-    } else if (intent === "email") {
-      const emailAction =
-        quickActions.find((action) => action.channel === "email" && action.name === SAMPLES_EMAIL_PRESET_NAME) ??
-        quickActions.find((action) => action.channel === "email");
-      if (emailAction) {
-        const email = newest.intentEmail ?? null;
-        suggestion = {
-          intent: "email",
-          label: email
-            ? `Sent their email → Email samples + portfolio link to ${email}`
-            : "Sent their email → Email samples + portfolio link",
-          action: { kind: "quick_action", presetId: emailAction.presetId, email },
-        };
-      }
-    }
-  }
-
-  return { sendId, quickActions, suggestion };
+  return { sendId, quickActions };
 }
 
 export interface ThreadQuickActionSend {
@@ -200,7 +146,7 @@ export async function sendThreadQuickAction(
   lineId: string,
   handle: string,
   presetId: string,
-  opts: { email?: string | null } = {}
+  opts: { email?: string | null; variantId?: string | null; text?: string | null } = {}
 ): Promise<ThreadQuickActionSend> {
   const normalized = normalizeHandle(handle);
   if (!normalized) throw new InboxError("handle is required");
@@ -220,9 +166,12 @@ export async function sendThreadQuickAction(
 
   const action = detail.quickActions.find((candidate) => candidate.presetId === presetId);
   if (!action) throw new InboxError("That isn't one of this message's quick actions", 400);
+  if (action.error) throw new InboxError(action.error, 400);
 
   if (action.channel === "email") {
-    const result = await sendQuickActionEmail(sendId, presetId, opts.email ?? undefined);
+    const result = await sendQuickActionEmail(sendId, presetId, opts.email ?? undefined, {
+      variantId: opts.variantId ?? undefined,
+    });
     if (result.error) throw new InboxError(result.error, 400);
     return { kind: "email", outboxId: null, note: result.note ?? null };
   }
@@ -240,9 +189,8 @@ export async function sendThreadQuickAction(
     const texts = await portfolioLinkTexts(detail.agent.id, link.url);
     if (texts.error) throw new InboxError(texts.error, 400);
     const parts = [texts.first, texts.second]
-      // portfolioLinkTexts fills the second; an older one-text body carries the
-      // marker itself (recordPortfolioLinkText fills both when it records).
-      .map((part) => part?.replaceAll(PORTFOLIO_LINK_MARKER, link.url).trim())
+      // portfolioLinkTexts fills both through the engine; this is just trimming.
+      .map((part) => part?.trim())
       .filter((part): part is string => !!part);
     if (parts.length === 0) throw new InboxError("The Portfolio link template has no text", 400);
 
@@ -263,8 +211,12 @@ export async function sendThreadQuickAction(
     return { kind: "portfolio_link", outboxId: row.id };
   }
 
-  const text = action.text.trim();
+  // The auto-reply dispatcher passes the candidate it picked, including the
+  // exact variant, so what Gemini chose is what goes out; a manual quick action
+  // passes neither and keeps the previewed text.
+  const text = (opts.text ?? action.text).trim();
   if (!text) throw new InboxError(`"${action.name}" has no text to send`, 400);
+  const variantId = opts.variantId ?? action.variantId;
 
   // Names and content types only — the bridge fetches each file one at a time
   // from /api/bridge/v1/attachment. These are already the send's market files
@@ -283,7 +235,7 @@ export async function sendThreadQuickAction(
       agentId: detail.agent.id,
       listingId: detail.listing?.id ?? null,
       presetId: action.presetId,
-      variantId: action.variantId,
+      variantId,
       recipientPhone: normalized,
       parts: [text],
       status: "pending",
@@ -292,7 +244,7 @@ export async function sendThreadQuickAction(
         type: "quick_action_text",
         sendId,
         presetId: action.presetId,
-        variantId: action.variantId,
+        variantId,
       },
     })
     .returning({ id: imessageOutbox.id });

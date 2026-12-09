@@ -1,6 +1,12 @@
 import { estimateDriveMinutes, estimateDriveTime } from "@/lib/driveTime";
-import { DEFAULT_PORTFOLIO_PRICES, resolvePortfolioPrices, type PortfolioPrices } from "@/lib/portfolioPrices";
-import type { ShooterRates } from "@/db/schema";
+import { DEFAULT_PORTFOLIO_PRICES, resolveMarketPortfolioPrices, type PortfolioPrices } from "@/lib/portfolioPrices";
+import type {
+  MarketAreaPage,
+  MarketOutreachSettings,
+  MarketPortfolioSettings,
+  MarketSubRegion,
+  ShooterRates,
+} from "@/db/schema";
 
 /**
  * The markets Lukas works. Since 2026-11-25 they live in the `markets` table
@@ -114,8 +120,26 @@ export interface MarketDef {
   vcard: { city: string; note: string } | null;
   /** Bookings a week Lukas wants here, on top of home: the quota is worked back from it (lib/goal.ts). */
   jobsPerWeek: number;
-  /** Price overrides (a missing key = DEFAULT_PORTFOLIO_PRICES). */
+  /** Price overrides (a missing key = the pricing template, then the defaults). */
   prices: Partial<PortfolioPrices>;
+  /** The pricing template this market starts from ("standard" always exists). */
+  pricingTemplate: string;
+  /** That template's prices, from `pricing_templates`; empty = the defaults. */
+  templatePrices: Partial<PortfolioPrices>;
+  /** Lukas's number agents in this market see; null = fall back to the code rule. */
+  phone: string | null;
+  /** The number the public website shows; null = `phone`. */
+  websitePhone: string | null;
+  /** Public area page slug (`/area/<slug>`), null = none. */
+  areaSlug: string | null;
+  /** That area page's content; null = fall back to `AREA_PAGES` in lib/areaPages.ts. */
+  areaPage: MarketAreaPage | null;
+  /** Portfolio-page defaults for agents in this market. */
+  portfolio: MarketPortfolioSettings;
+  /** Outreach rules (price floor, weekly cold texts, brokers with their own media). */
+  outreach: MarketOutreachSettings;
+  /** Named town groups inside the market, each with its own {{area}} wording. */
+  subRegions: MarketSubRegion[];
   /** Agent pages: "Recent work" cards that name only the street (no number, town or state). */
   listingsStreetOnly: boolean;
   /** Agent pages: the testimonial without the reviewer's brokerage. */
@@ -529,10 +553,10 @@ export class MarketIndex {
     );
   }
 
-  /** The prices agents in a market pay: the market's overrides on top of the defaults. */
+  /** The prices agents in a market pay: defaults ← its pricing template ← its overrides. */
   prices(market: Market | null | undefined): PortfolioPrices {
     const m = this.get(market);
-    return m ? resolvePortfolioPrices(m.prices) : { ...DEFAULT_PORTFOLIO_PRICES };
+    return m ? resolveMarketPortfolioPrices(m.templatePrices, m.prices) : { ...DEFAULT_PORTFOLIO_PRICES };
   }
 
   /** The {{area}} wording of a shooter market's town, or null (lib/areaPhrase.ts falls back to the home wording). */
@@ -541,10 +565,57 @@ export class MarketIndex {
     return m ? marketAreaPhrase(m, city) : null;
   }
 
+  /**
+   * Any market's {{area}} for a town: a shooter market by its cities first,
+   * then any market's town_phrases (local / regional / coast), then a named
+   * sub-region's phrasing. Null when no market knows the town.
+   */
+  areaPhraseForCity(city: string | null | undefined, state?: string | null): string | null {
+    const key = normalizeCity(city);
+    if (!key) return null;
+    const shooter = this.shooterAreaPhrase(key, state);
+    if (shooter) return shooter;
+    for (const m of this.all) {
+      const own = m.townPhrases?.[key];
+      if (own) return own;
+    }
+    for (const m of this.all) {
+      for (const s of m.subRegions ?? []) {
+        if (s.areaPhrase && s.towns.includes(key)) return s.areaPhrase;
+      }
+    }
+    return null;
+  }
+
   /** Every town grouped with this one by a shooter market, or null (lib/areaPhrase.ts citiesNear). */
   shooterCitiesNear(city: string | null | undefined): string[] | null {
     const m = this.shooterMarketForCity(city);
     return m ? Object.keys(m.cities) : null;
+  }
+
+  /** Every town a non-shooter market's sub-region groups with this one, or null. */
+  subRegionTownsNear(city: string | null | undefined): string[] | null {
+    const key = normalizeCity(city);
+    if (!key) return null;
+    for (const m of this.all) {
+      for (const s of m.subRegions ?? []) {
+        if (s.towns.includes(key)) return s.towns;
+      }
+    }
+    return null;
+  }
+
+  /** Every town in the sub-regions whose name contains `namePart` (agentPage.ts's Roseburg split). */
+  subRegionTowns(namePart: string): string[] | null {
+    const needle = namePart.trim().toLowerCase();
+    const towns: string[] = [];
+    for (const m of this.all) {
+      for (const s of m.subRegions ?? []) {
+        if (!s.name.toLowerCase().includes(needle)) continue;
+        for (const t of s.towns) if (!towns.includes(t)) towns.push(t);
+      }
+    }
+    return towns.length > 0 ? towns : null;
   }
 }
 

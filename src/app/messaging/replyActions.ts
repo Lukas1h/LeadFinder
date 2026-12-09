@@ -28,13 +28,19 @@ import { attachmentMetaSql, attachmentsForMarket, withContentTypes, type Attachm
 import { variantsForMarket, type Market, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { withDriveLines, type WithDriveLines } from "@/lib/driveLines";
-import { marketMessageContext } from "@/lib/areaPhrase";
 import { agentMarkets } from "@/lib/agentMarket";
 import { resolvePendingInteraction, startPendingInteraction } from "@/app/agents/interactionActions";
 import { revalidatePath } from "next/cache";
 import { sendEmail } from "@/lib/mailer";
-import { fillPortfolioLink, portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
-import { PHOTOS_MARKER, PORTFOLIO_LINK_MARKER, RECENT_WORK_MARKER, renderMessageBody, renderSubject } from "@/lib/messageTemplate";
+import { portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
+import {
+  PHOTOS_MARKER,
+  PHOTOS_SLOT,
+  PORTFOLIO_LINK_MARKER,
+  tryRenderMessageBody,
+  tryRenderSubject,
+  checkRenderedText,
+} from "@/lib/messageTemplate";
 import { recentWorkLine } from "@/lib/recentWork";
 import { emailFilesFor, splitEmailFiles } from "@/lib/emailPhotos";
 import { noPortfolioLinkMessage } from "@/lib/portfolioLink";
@@ -89,6 +95,8 @@ export interface QuickAction {
   builderHref: string | null;
   /** An email with {{portfolioLink}}: the phone shows the Create portfolio step before it sends. */
   usesPortfolioLink: boolean;
+  /** Set when the template can't render; text holds the error and the action must not send. */
+  error?: string;
 }
 
 /**
@@ -98,7 +106,7 @@ export interface QuickAction {
  * agent gets the Portland prices and pricing sheet.
  */
 async function nextVariants(presetIds: string[], market: Market | null = null) {
-  if (presetIds.length === 0) return new Map<string, { id: string; subject: string | null; body: string; market: string | null }>();
+  if (presetIds.length === 0) return new Map<string, { id: string; label: string; subject: string | null; body: string; market: string | null }>();
   const rows = await db
     .select({
       id: messagePresetVariants.id,
@@ -164,29 +172,41 @@ async function loadQuickActions(
         const opensBuilder = preset.name === PORTFOLIO_PRESET_NAME;
         if (opensBuilder && !who.agentId) return [];
         const files = splitEmailFiles(attachmentsForMarket(withContentTypes(preset.attachments), variant.market), variant.inlinePhotos);
+        const extras = {
+          markets: mk,
+          marketKey: market,
+          listingState: who.state,
+          variant: variant.label,
+          channel: preset.channel,
+          portfolioLink: preset.channel === "email" ? portfolioPreview : null,
+          recentWork,
+          // A preview: show how many photos go in the body, not the send marker.
+          photos: files.inlinePhotos.length > 0 ? `[${files.inlinePhotos.length} photos shown here]` : "",
+        };
+        const rendered = tryRenderMessageBody(
+          variant.body,
+          who.agentName,
+          who.address,
+          who.city,
+          null,
+          null,
+          extras
+        );
+        const renderedSubject = variant.subject ? tryRenderSubject(variant.subject, who.agentName, extras) : null;
         return [
           {
             presetId: preset.id,
             name: preset.name,
             channel: preset.channel,
             variantId: variant.id,
-            // A preview: the email itself shows the photos where the marker is.
-            text: renderMessageBody(
-              variant.body,
-              who.agentName,
-              who.address,
-              who.city,
-              null,
-              marketMessageContext(mk, { city: who.city, state: who.state }, market)
-            )
-              .replaceAll(PHOTOS_MARKER, files.inlinePhotos.length > 0 ? `[${files.inlinePhotos.length} photos shown here]` : "")
-              .replaceAll(RECENT_WORK_MARKER, recentWork)
-              // An email's link is the agent's newest existing page (or the error its send fails with).
-              .replaceAll(PORTFOLIO_LINK_MARKER, preset.channel === "email" ? portfolioPreview : PORTFOLIO_LINK_MARKER),
-            subject: variant.subject ? renderSubject(variant.subject, who.agentName) : null,
+            text: "text" in rendered ? rendered.text : rendered.error,
+            subject: renderedSubject ? ("text" in renderedSubject ? renderedSubject.text : renderedSubject.error) : null,
             attachments: files.attachments,
             builderHref: opensBuilder ? `/portfolio-links/new?agent=${who.agentId}` : null,
             usesPortfolioLink: preset.channel === "email" && variant.body.includes(PORTFOLIO_LINK_MARKER),
+            error:
+              ("error" in rendered ? rendered.error : undefined) ??
+              (renderedSubject && "error" in renderedSubject ? renderedSubject.error : undefined),
           },
         ];
       })
@@ -223,6 +243,17 @@ export async function getSendDetail(sendId: string): Promise<SendDetail | null> 
   const market = row.listing ? mk.marketFor(row.listing) : row.agent ? await agentMarket(row.agent.id) : null;
   const quickActions = await loadQuickActions(mk, row.quickActionPresetIds, who, market);
 
+  const renderedFallback = row.send.body
+    ? null
+    : tryRenderMessageBody(
+        row.body,
+        who.agentName,
+        who.address,
+        who.city,
+        null,
+        null,
+        { markets: mk, marketKey: market, listingState: who.state, channel: row.send.channel }
+      );
   return {
     id: row.send.id,
     channel: row.send.channel,
@@ -231,16 +262,7 @@ export async function getSendDetail(sendId: string): Promise<SendDetail | null> 
     respondedAt: row.send.respondedAt,
     result: row.send.result,
     presetName: row.presetName,
-    text:
-      row.send.body ??
-      renderMessageBody(
-        row.body,
-        who.agentName,
-        who.address,
-        who.city,
-        null,
-        marketMessageContext(mk, { city: who.city, state: who.state }, market)
-      ),
+    text: row.send.body ?? (renderedFallback && "text" in renderedFallback ? renderedFallback.text : renderedFallback?.error ?? ""),
     recipientName: who.agentName,
     agent: row.agent,
     listing: row.listing ? withDriveLines(row.listing, mk) : null,
@@ -453,7 +475,7 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
   let variant = (await nextVariants([preset.id], market)).get(preset.id);
   if (opts.variantId && opts.variantId !== variant?.id) {
     const [pinned] = await db
-      .select({ id: messagePresetVariants.id, subject: messagePresetVariants.subject, body: messagePresetVariants.body, market: messagePresetVariants.market })
+      .select({ id: messagePresetVariants.id, label: messagePresetVariants.label, subject: messagePresetVariants.subject, body: messagePresetVariants.body, market: messagePresetVariants.market })
       .from(messagePresetVariants)
       .where(and(eq(messagePresetVariants.id, opts.variantId), eq(messagePresetVariants.presetId, preset.id), eq(messagePresetVariants.enabled, true)));
     if (pinned) variant = pinned;
@@ -469,18 +491,27 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
   }
 
   const name = greetingName(row.send, agent.name, row.listingAgentName);
-  const rendered = renderMessageBody(
-    variant.body,
-    name,
-    row.address,
-    row.city,
-    null,
-    marketMessageContext(mk, { city: row.city, state: row.listingState }, market)
-  ).replaceAll(RECENT_WORK_MARKER, await recentWorkLine(row.city, mk));
   // {{portfolioLink}} is the agent's newest existing link. None = this exact
   // sentence as the preview/send error; nothing is made and nothing is sent.
-  const filled = await fillPortfolioLink(rendered, agent.id, agent.name);
-  if ("error" in filled) return { error: filled.error } as const;
+  let portfolioLink: string | null = null;
+  if (variant.body.includes(PORTFOLIO_LINK_MARKER)) {
+    const link = await portfolioLinkForAgent(agent.id);
+    if ("error" in link) return { error: link.error } as const;
+    portfolioLink = link.url;
+  }
+  const extras = {
+    markets: mk,
+    marketKey: market,
+    listingState: row.listingState,
+    variant: variant.label,
+    channel: "email" as const,
+    portfolioLink,
+    recentWork: await recentWorkLine(row.city, mk),
+  };
+  const rendered = tryRenderMessageBody(variant.body, name, row.address, row.city, null, null, extras);
+  if ("error" in rendered) return { error: rendered.error } as const;
+  const renderedSubject = tryRenderSubject(variant.subject ?? "", name, extras);
+  if ("error" in renderedSubject) return { error: renderedSubject.error } as const;
   const files = await emailFilesFor(variant.id, preset.attachments);
   return {
     row,
@@ -489,8 +520,8 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
     variant,
     email,
     name,
-    subject: renderSubject(variant.subject ?? "", name),
-    body: filled.text,
+    subject: renderedSubject.text,
+    body: rendered.text,
     files,
   } as const;
 }
@@ -512,7 +543,9 @@ export async function previewQuickActionEmail(
     preview: {
       to: p.email,
       subject: p.subject,
-      body: p.body.replaceAll(PHOTOS_MARKER, p.files.inlinePhotos.length > 0 ? `[${p.files.inlinePhotos.length} photos shown here]` : ""),
+      body: p.body
+        .replaceAll(PHOTOS_MARKER, p.files.inlinePhotos.length > 0 ? `[${p.files.inlinePhotos.length} photos shown here]` : "")
+        .replaceAll(PHOTOS_SLOT, p.files.inlinePhotos.length > 0 ? `[${p.files.inlinePhotos.length} photos shown here]` : ""),
       variantId: p.variant.id,
       attachments: p.files.attachments.map((a) => a.filename ?? "file"),
       inlinePhotos: p.files.inlinePhotos.length,
@@ -548,11 +581,11 @@ export async function sendQuickActionEmail(
     if (owner) emailOwner = owner.name ?? "another agent";
   }
 
-  // {{portfolioLink}} is already the newest existing link (prepareQuickActionEmail),
-  // or this returns the sentence to show instead; nothing has been sent yet.
-  const filled = await fillPortfolioLink(p.body, agent.id, agent.name);
-  if ("error" in filled) return { error: filled.error };
-  const body = filled.text;
+  // {{portfolioLink}} was already filled by prepareQuickActionEmail (or it
+  // returned the sentence to show instead); nothing has been sent yet.
+  const body = p.body;
+  const textError = checkRenderedText(body, "Email body");
+  if (textError) return { error: textError };
 
   try {
     await sendEmail({ to: email, toName: name, subject, text: body, ...files });
@@ -608,7 +641,7 @@ export async function recordQuickActionText(
   if (!preset) return { error: "That template is gone" };
   if (preset.channel !== "sms") return { error: `"${preset.name}" is an email, not a text` };
   const [variant] = await db
-    .select({ id: messagePresetVariants.id, body: messagePresetVariants.body })
+    .select({ id: messagePresetVariants.id, label: messagePresetVariants.label, body: messagePresetVariants.body, market: messagePresetVariants.market })
     .from(messagePresetVariants)
     .where(and(eq(messagePresetVariants.id, variantId), eq(messagePresetVariants.presetId, presetId)));
   if (!variant) return { error: "That variant doesn't belong to the template" };
@@ -617,6 +650,14 @@ export async function recordQuickActionText(
   const name = greetingName(row.send, agent.name, row.listingAgentName);
   const mk = await getMarkets();
   const market = await sendMarket(mk, row);
+  const rendered = tryRenderMessageBody(variant.body, name, row.address, row.city, null, null, {
+    markets: mk,
+    marketKey: market,
+    listingState: row.listingState,
+    variant: variant.label,
+    channel: "sms",
+  });
+  if ("error" in rendered) return { error: rendered.error };
   const now = new Date();
   await db.update(agents).set({ lastContactedAt: now }).where(eq(agents.id, agent.id));
   const [sent] = await db
@@ -629,14 +670,7 @@ export async function recordQuickActionText(
       type: preset.type,
       channel: "sms",
       sentAt: now,
-      body: renderMessageBody(
-        variant.body,
-        name,
-        row.address,
-        row.city,
-        null,
-        marketMessageContext(mk, { city: row.city, state: row.listingState }, market)
-      ),
+      body: rendered.text,
       recipientName: name,
     })
     .returning({ id: messageSends.id });
@@ -671,7 +705,7 @@ export async function portfolioLinkTexts(
   if ("error" in link) return { error: link.error };
   const ctx = await portfolioLinkContext(agentId, link.url);
   if ("error" in ctx) return { error: ctx.error };
-  return { first: ctx.first, second: ctx.secondTemplate.replaceAll(PORTFOLIO_LINK_MARKER, link.url), phone: ctx.agent.phone! };
+  return { first: ctx.first, second: ctx.secondTemplate, phone: ctx.agent.phone! };
 }
 
 async function portfolioLinkContext(agentId: string, url: string) {
@@ -704,18 +738,29 @@ async function portfolioLinkContext(agentId: string, url: string) {
   // The agent's market brings its prices; {{area}} still falls back to the
   // Oregon wording because a portfolio link has no listing town.
   const mk = await getMarkets();
-  const marketContext = marketMessageContext(mk, { city: null }, await agentMarket(agent.id));
+  const market = await agentMarket(agent.id);
+  const extras = {
+    markets: mk,
+    marketKey: market,
+    variant: variant.label,
+    channel: "sms" as const,
+    featuredShoot: !!link?.content.featuredBookingId,
+    portfolioLink: url,
+  };
   const secondTemplate = preset.secondMessage?.trim()
-    ? renderMessageBody(preset.secondMessage, name, null, null, null, marketContext)
-    : "";
+    ? tryRenderMessageBody(preset.secondMessage, name, null, null, null, null, extras)
+    : null;
+  if (secondTemplate && "error" in secondTemplate) return { error: secondTemplate.error } as const;
+  const first = tryRenderMessageBody(variant.body, name, null, null, null, null, extras);
+  if ("error" in first) return { error: first.error } as const;
   return {
     agent,
     preset,
     variant,
     latest,
     name,
-    first: renderMessageBody(variant.body, name, null, null, null, marketContext),
-    secondTemplate,
+    first: first.text,
+    secondTemplate: secondTemplate?.text ?? "",
   };
 }
 
@@ -741,8 +786,8 @@ export async function recordPortfolioLinkText(
   const ctx = await portfolioLinkContext(agentId, link.url);
   if ("error" in ctx) return { error: ctx.error };
   const { agent, preset, variant, latest, name, first } = ctx;
-  const second = ctx.secondTemplate.replaceAll(PORTFOLIO_LINK_MARKER, link.url);
-  const firstText = first.replaceAll(PORTFOLIO_LINK_MARKER, link.url);
+  const second = ctx.secondTemplate;
+  const firstText = first;
 
   const now = new Date();
   if (latest) await recordReply(latest, agent, "samples", `Replied. Sent "${preset.name}".`);

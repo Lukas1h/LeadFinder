@@ -1687,6 +1687,28 @@ export const markets = pgTable("markets", {
   jobsPerWeek: real("jobs_per_week").notNull().default(0),
   // What agents here pay (lib/portfolioPrices.ts keys); a missing key = the default.
   prices: jsonb("prices").$type<Partial<PortfolioPrices>>().notNull().default({}),
+  // Market consolidation (2026-12-08, exports/cleanup-audit/04-markets.md):
+  // a market row holds everything about the market; code keeps only the
+  // standard defaults. Effective prices = DEFAULT_PORTFOLIO_PRICES, then the
+  // pricing template's prices, then `prices` above (overrides only).
+  pricingTemplate: text("pricing_template").notNull().default("standard"),
+  // Auto replies to agents' texts in this market (AUTO_REPLY_MODES; schema
+  // bottom). Off until Lukas turns it on.
+  autoReplyMode: text("auto_reply_mode").notNull().default("off"),
+  // Lukas's number agents in this market see (website, agent pages, vCard,
+  // signatures); websitePhone only when the public site shows another one.
+  phone: text("phone"),
+  websitePhone: text("website_phone"),
+  // Public area page (/area/<areaSlug>, unique by convention); null = none.
+  areaSlug: text("area_slug"),
+  areaPage: jsonb("area_page").$type<MarketAreaPage>(),
+  // Portfolio-page defaults for agents in this market.
+  portfolio: jsonb("portfolio").$type<MarketPortfolioSettings>().notNull().default({}),
+  // Outreach rules: weekly targets, price floor, brokers to skip/prefer.
+  outreach: jsonb("outreach").$type<MarketOutreachSettings>().notNull().default({}),
+  // Named town groups inside the market (e.g. Roseburg within local) with
+  // their own {{area}} wording.
+  subRegions: jsonb("sub_regions").$type<MarketSubRegion[]>().notNull().default([]),
   // Agent pages here (Lukas, 2026-11-27, for Sacramento while every job is in
   // Oregon): "Recent work" with each card naming only its street, no number
   // or town, so an out-of-state agent doesn't read "Oregon" and pass.
@@ -1698,6 +1720,37 @@ export const markets = pgTable("markets", {
   notes: text("notes"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type MarketAreaPage = {
+  title?: string;
+  description?: string;
+  intro?: string;
+  region?: string;
+  towns?: string[];
+};
+export type MarketPortfolioSettings = {
+  streetOnly?: boolean;
+  testimonialNameOnly?: boolean;
+  showTourOfHomes?: boolean;
+  showOffer?: boolean;
+  leadPhoto?: string;
+  video?: string;
+};
+export type MarketOutreachSettings = {
+  coldTextsPerWeek?: number;
+  priceFloor?: number;
+  assignedMediaBrokers?: string[];
+};
+export type MarketSubRegion = { name: string; towns: string[]; areaPhrase?: string };
+
+// Standard price lists a market starts from (key "standard" always exists).
+export const pricingTemplates = pgTable("pricing_templates", {
+  key: text("key").primaryKey(),
+  label: text("label").notNull(),
+  prices: jsonb("prices").$type<Partial<PortfolioPrices>>().notNull().default({}),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export type MarketRow = typeof markets.$inferSelect;
@@ -1990,6 +2043,10 @@ export const imessageLines = pgTable("imessage_lines", {
   phone: text("phone").notNull().unique(),
   appleId: text("apple_id"),
   label: text("label"),
+  // What the number is: a Mac running the bridge, an iPhone Lukas texts from
+  // by hand, or his personal number. Only imessage_bridge lines have a token.
+  kind: text("kind").notNull().default("imessage_bridge"),
+  deviceLabel: text("device_label"),
   tokenHash: text("token_hash").notNull(),
   autoSend: boolean("auto_send").notNull().default(false),
   dailyCap: integer("daily_cap").notNull().default(40),
@@ -2112,3 +2169,105 @@ export const imessageFiles = pgTable("imessage_files", {
   data: bytea("data").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// Auto replies (2026-12-08). An agent's reply to a cold text is read by
+// Gemini (intent, stop/hostile flags, extracted email/name — never text it
+// writes); ordered reply_rules whose conditions match offer candidate
+// responses made only of templates; every candidate is rendered with the
+// strict engine (a failed render drops it); then Gemini picks the candidate
+// that reads as the most natural reply, or none → Lukas is flagged. Each
+// evaluation is one reply_runs row. Mode is per market
+// (markets.auto_reply_mode): off | shadow (log only) | approve (one tap in the
+// inbox) | live. See lib/autoReply/ and docs/AGENT-GUIDE.md "Auto replies".
+// ---------------------------------------------------------------------------
+
+export const AUTO_REPLY_MODES = ["off", "shadow", "approve", "live"] as const;
+export type AutoReplyMode = (typeof AUTO_REPLY_MODES)[number];
+
+/** One step of a candidate response, run in order. */
+export type ReplyStep =
+  | { type: "text"; presetId: string; variantId?: string | null }
+  | { type: "email"; presetId: string; variantId?: string | null }
+  | { type: "set_status"; relationshipStatus: string };
+
+export type ReplyCandidate = { label: string; steps: ReplyStep[] };
+
+/** All set fields must match; unset = no constraint. */
+export type ReplyRuleConditions = {
+  intents?: string[];
+  markets?: string[];
+  lineIds?: string[];
+  coldPresetIds?: string[];
+  coldVariantIds?: string[];
+  bigBrokerage?: boolean;
+  hasActiveListing?: boolean;
+  newAgent?: boolean;
+  hasPortfolioLink?: boolean;
+  hasEmail?: boolean;
+  messageHasEmail?: boolean;
+  weekdays?: number[]; // 0 = Sunday, line's time zone
+  localMinuteFrom?: number;
+  localMinuteTo?: number;
+  maxReplyMinutes?: number; // reply came within N minutes of our cold text
+};
+
+export const replyRules = pgTable("reply_rules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  // Lower runs first. Matching rules add their candidates; `stopAfter` ends
+  // the walk; `handoff` sends the run straight to Lukas.
+  position: integer("position").notNull().default(100),
+  enabled: boolean("enabled").notNull().default(true),
+  // Which point in a conversation this rule answers. Only "first_reply" is
+  // evaluated today; later steps of multi-step flows use other keys.
+  flowStep: text("flow_step").notNull().default("first_reply"),
+  conditions: jsonb("conditions").$type<ReplyRuleConditions>().notNull().default({}),
+  candidates: jsonb("candidates").$type<ReplyCandidate[]>().notNull().default([]),
+  handoff: boolean("handoff").notNull().default(false),
+  stopAfter: boolean("stop_after").notNull().default(false),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type ReplyRule = typeof replyRules.$inferSelect;
+
+export const REPLY_RUN_STATUSES = [
+  "evaluating",
+  "flagged", // needs Lukas: no rule, no natural candidate, AI unsure, handoff, error
+  "do_not_contact", // stop/hostile: marked, nothing sent
+  "shadow", // would have sent `chosen`; nothing sent
+  "awaiting_approval",
+  "scheduled",
+  "sent",
+  "cancelled", // agent texted again (re-run) or Lukas dismissed
+  "failed",
+] as const;
+export type ReplyRunStatus = (typeof REPLY_RUN_STATUSES)[number];
+
+export const replyRuns = pgTable("reply_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  lineId: uuid("line_id").references(() => imessageLines.id, { onDelete: "set null" }),
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+  handle: text("handle").notNull(),
+  // The newest inbound message this run read (the whole exchange so far is read).
+  messageId: uuid("message_id").references(() => imessageMessages.id, { onDelete: "set null" }),
+  flowStep: text("flow_step").notNull().default("first_reply"),
+  mode: text("mode").notNull(),
+  status: text("status").notNull().default("evaluating"),
+  // Gemini's read: { intent, confidence, stop, hostile, email, contactName, contactPhone }.
+  read: jsonb("read").$type<Record<string, unknown>>(),
+  ruleIds: uuid("rule_ids").array().notNull().default(sql`'{}'::uuid[]`),
+  // Rendered candidates: [{ label, ruleId, steps: [{ type, presetId, variantId, text|subject+body|status }] }].
+  candidates: jsonb("candidates").$type<unknown[]>().notNull().default([]),
+  chosenIndex: integer("chosen_index"),
+  aiReason: text("ai_reason"),
+  flagReason: text("flag_reason"),
+  scheduledFor: timestamp("scheduled_for", { withTimezone: true }),
+  outboxIds: uuid("outbox_ids").array().notNull().default(sql`'{}'::uuid[]`),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type ReplyRun = typeof replyRuns.$inferSelect;

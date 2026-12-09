@@ -4,7 +4,6 @@ import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import { attachmentMetaSql, attachmentsForMarket } from "@/lib/attachments";
 import { variantsForMarket, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
-import { marketMessageContext } from "@/lib/areaPhrase";
 import { db } from "@/db";
 import {
   agents,
@@ -24,13 +23,15 @@ import {
   DEFAULT_COLD_EMAIL_BODY,
   BLANK_EMAIL_SUBJECT,
   BLANK_EMAIL_BODY,
-  renderMessageBody,
-  renderSubject,
+  tryRenderMessageBody,
+  tryRenderSubject,
+  checkRenderedText,
   AI_DRAFT_VARIANT_SENTINEL,
   PORTFOLIO_LINK_MARKER,
 } from "@/lib/messageTemplate";
 import { sendEmail } from "@/lib/mailer";
-import { fillPortfolioLink } from "@/lib/portfolioLinkEmail";
+import { portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
+import { noPortfolioLinkMessage } from "@/lib/portfolioLink";
 import { emailFilesFor } from "@/lib/emailPhotos";
 import { draftEmailMessage } from "@/lib/draftMessage";
 import type { PresetOption, MessageOptions } from "@/app/messageActions";
@@ -208,35 +209,38 @@ export async function getComposeEmailOptions(listingContext?: {
     if (group.length === 0) return [];
 
     const picked = pickNextVariant(group, rotation, (r) => r.variantId) ?? group[0];
+    const extras = {
+      markets: mk,
+      marketKey: listingMarket ?? picked.market,
+      listingState: listing?.state ?? null,
+      variant: picked.label,
+      channel: "email" as const,
+      leadSection: picked.leadSection,
+      office: listing?.brokerName ?? null,
+    };
+    const rendered = listingContext
+      ? tryRenderMessageBody(
+          picked.body,
+          listingContext.agentName,
+          listingContext.address,
+          listingContext.city,
+          null,
+          null,
+          extras
+        )
+      : null;
+    const renderedSubject = listingContext ? tryRenderSubject(picked.subject ?? "", listingContext.agentName, extras) : null;
 
     return {
       presetId: picked.presetId,
       presetName: picked.presetName,
       variantId: picked.variantId,
       variantLabel: picked.label,
-      // Un-substituted when there's no listing context (the standalone
-      // Compose flow) — there's no agent name yet at load time there, it's
-      // whatever's currently typed into Compose's Name field, so
-      // ComposeEmailDialog renders {{firstName}} client-side as that field
-      // changes instead. With listingContext, render against the actual
-      // agent/listing now, same as getMessageOptions' SMS path.
-      text: listingContext
-        ? renderMessageBody(
-            picked.body,
-            listingContext.agentName,
-            listingContext.address,
-            listingContext.city,
-            null,
-            // Same market the variant was picked for (the listing's, else the
-            // city's), so wording and prices agree.
-            marketMessageContext(
-              mk,
-              { city: listingContext.city, state: listing?.state ?? null },
-              listingMarket
-            )
-          )
-        : picked.body,
-      subject: listingContext ? renderSubject(picked.subject ?? "", listingContext.agentName) : picked.subject ?? "",
+      text: rendered ? ("text" in rendered ? rendered.text : rendered.error) : picked.body,
+      subject: renderedSubject ? ("text" in renderedSubject ? renderedSubject.text : renderedSubject.error) : (picked.subject ?? ""),
+      error:
+        (rendered && "error" in rendered ? rendered.error : undefined) ??
+        (renderedSubject && "error" in renderedSubject ? renderedSubject.error : undefined),
       attachments: attachmentsForMarket(picked.attachments, picked.market),
       type: picked.presetType,
       recommended: picked.presetId === recommendedPresetId,
@@ -431,19 +435,49 @@ export interface SendListingEmailInput {
  */
 export async function sendListingEmail(input: SendListingEmailInput): Promise<{ error?: string }> {
   const email = normalizeEmail(input.agentEmail);
-  const subject = input.subject.trim();
-  let body = input.body.trim();
+  const subjectInput = input.subject.trim();
+  let bodyInput = input.body.trim();
   if (!EMAIL_RE.test(email)) return { error: "Enter a valid email address" };
+  if (!subjectInput) return { error: "Subject is required" };
+  if (!bodyInput) return { error: "Message body is required" };
+  const [listing] = await db
+    .select({
+      agentId: listings.agentId,
+      address: listings.address,
+      city: listings.city,
+      state: listings.state,
+      brokerName: listings.brokerName,
+    })
+    .from(listings)
+    .where(eq(listings.id, input.listingId));
+  const mk = await getMarkets();
+  const market = listing ? mk.marketFor(listing) : null;
+  let portfolioLink: string | null = null;
+  if (bodyInput.includes(PORTFOLIO_LINK_MARKER)) {
+    // {{portfolioLink}}: the listing's agent's page, else whoever has this address.
+    const [byEmail] = listing?.agentId ? [] : await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
+    const linkAgentId = listing?.agentId ?? byEmail?.id ?? null;
+    if (!linkAgentId) return { error: noPortfolioLinkMessage(input.agentName) };
+    const link = await portfolioLinkForAgent(linkAgentId);
+    if ("error" in link) return { error: link.error };
+    portfolioLink = link.url;
+  }
+  const extras = {
+    markets: mk,
+    marketKey: market,
+    listingState: listing?.state ?? null,
+    channel: "email" as const,
+    office: listing?.brokerName ?? null,
+    portfolioLink,
+  };
+  const renderedSubject = tryRenderSubject(subjectInput, input.agentName, extras);
+  if ("error" in renderedSubject) return { error: renderedSubject.error };
+  const renderedBody = tryRenderMessageBody(bodyInput, input.agentName, listing?.address ?? null, listing?.city ?? null, null, null, extras);
+  if ("error" in renderedBody) return { error: renderedBody.error };
+  const subject = renderedSubject.text.trim();
+  const body = renderedBody.text.trim();
   if (!subject) return { error: "Subject is required" };
   if (!body) return { error: "Message body is required" };
-  if (body.includes(PORTFOLIO_LINK_MARKER)) {
-    // {{portfolioLink}}: the listing's agent's page, else whoever has this address.
-    const [listing] = await db.select({ agentId: listings.agentId }).from(listings).where(eq(listings.id, input.listingId));
-    const [byEmail] = listing?.agentId ? [] : await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
-    const filled = await fillPortfolioLink(body, listing?.agentId ?? byEmail?.id ?? null, input.agentName);
-    if ("error" in filled) return { error: filled.error };
-    body = filled.text;
-  }
 
   const [preset] = await db
     .select({ attachments: messagePresets.attachments, pitchesListing: messagePresets.pitchesListing })
@@ -616,19 +650,31 @@ export interface SendComposeEmailInput {
 export async function sendComposeEmail(input: SendComposeEmailInput): Promise<{ error?: string }> {
   const name = input.name.trim() ? normalizeName(input.name) : "";
   const email = normalizeEmail(input.email);
-  const subject = input.subject.trim();
-  let body = input.body.trim();
+  const subjectInput = input.subject.trim();
+  const bodyInput = input.body.trim();
 
   if (!name) return { error: "Name is required" };
   if (!EMAIL_RE.test(email)) return { error: "Enter a valid email address" };
+  if (!subjectInput) return { error: "Subject is required" };
+  if (!bodyInput) return { error: "Message body is required" };
+  const [known] = await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
+  let portfolioLink: string | null = null;
+  if (bodyInput.includes(PORTFOLIO_LINK_MARKER)) {
+    if (!known?.id) return { error: noPortfolioLinkMessage(name) };
+    const link = await portfolioLinkForAgent(known.id);
+    if ("error" in link) return { error: link.error };
+    portfolioLink = link.url;
+  }
+  const renderedSubject = tryRenderSubject(subjectInput, name, { channel: "email", portfolioLink });
+  if ("error" in renderedSubject) return { error: renderedSubject.error };
+  const renderedBody = tryRenderMessageBody(bodyInput, name, null, null, null, null, { channel: "email", portfolioLink });
+  if ("error" in renderedBody) return { error: renderedBody.error };
+  const subject = renderedSubject.text.trim();
+  const body = renderedBody.text.trim();
   if (!subject) return { error: "Subject is required" };
   if (!body) return { error: "Message body is required" };
-  if (body.includes(PORTFOLIO_LINK_MARKER)) {
-    const [known] = await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
-    const filled = await fillPortfolioLink(body, known?.id ?? null, name);
-    if ("error" in filled) return { error: filled.error };
-    body = filled.text;
-  }
+  const textError = checkRenderedText(body, "Message");
+  if (textError) return { error: textError };
 
   const [preset] = await db
     .select({ attachments: messagePresets.attachments })

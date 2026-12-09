@@ -12,9 +12,14 @@ function present(v: TemplateValue): boolean {
 
 function format(name: string, v: TemplateValue): string {
   if (isVariableName(name) && VARIABLES[name].type === "money" && typeof v === "number") {
-    return `$${Number.isInteger(v) ? v : v.toFixed(2)}`;
+    return `$${v.toLocaleString("en-US")}`;
   }
   return String(v);
+}
+
+/** Any forbidden leftover in text that is already rendered (no tags should remain). */
+export function renderedTextError(text: string): string | null {
+  return LEAK.test(text) ? "Text contains {{, }}, undefined or NaN" : null;
 }
 
 function test(c: Condition, ctx: TemplateContext): boolean {
@@ -46,7 +51,11 @@ export function renderTemplate(template: string, ctx: TemplateContext, opts: Val
           if (LEAK.test(text)) errors.push(`Value of "${n.name}" contains a forbidden token`);
           s += text;
         } else if (n.fallback !== null) s += n.fallback;
-        else errors.push(`Missing value for "${n.name}" (no default)`);
+        else if (isVariableName(n.name)) {
+          const spec = VARIABLES[n.name];
+          if ("default" in spec) s += spec.default;
+          else errors.push(`Missing value for "${n.name}" (no default)`);
+        } else errors.push(`Missing value for "${n.name}" (no default)`);
       } else {
         const hit = n.branches.find((b) => test(b.cond, ctx));
         s += emit(hit ? hit.body : n.otherwise ?? []);

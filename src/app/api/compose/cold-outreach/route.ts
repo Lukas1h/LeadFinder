@@ -4,9 +4,8 @@ import { db } from "@/db";
 import { agents, messagePresets, messagePresetVariants, messageSends } from "@/db/schema";
 import { eq, and, isNull } from "drizzle-orm";
 import { sendEmail } from "@/lib/mailer";
-import { renderSubject, renderMessageBody } from "@/lib/messageTemplate";
+import { tryRenderSubject, tryRenderMessageBody } from "@/lib/messageTemplate";
 import { getMarkets } from "@/lib/marketsData";
-import { marketMessageContext } from "@/lib/areaPhrase";
 import { agentMarkets } from "@/lib/agentMarket";
 import { getComposeEmailOptions } from "@/app/composeEmailActions";
 import { normalizeEmail, normalizeName, normalizePhone } from "@/lib/normalize";
@@ -88,19 +87,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ status: "skipped", reason: "already contacted" });
   }
 
-  const subject = renderSubject(variant.subject ?? "", name);
   // No listing in this flow: an agent already on file brings their market's
   // prices; otherwise the default (regional) wording and prices apply.
   const mk = await getMarkets();
   const market = existing ? (await agentMarkets([existing.id])).get(existing.id) ?? null : null;
-  const text = renderMessageBody(
-    variant.body,
-    name,
-    null,
-    null,
-    null,
-    marketMessageContext(mk, { city: null }, market)
-  );
+  const extras = { markets: mk, marketKey: market, channel: "email" as const };
+  const renderedSubject = tryRenderSubject(variant.subject ?? "", name, extras);
+  if ("error" in renderedSubject) return NextResponse.json({ status: "failed", error: renderedSubject.error }, { status: 422 });
+  const rendered = tryRenderMessageBody(variant.body, name, null, null, null, null, extras);
+  if ("error" in rendered) return NextResponse.json({ status: "failed", error: rendered.error }, { status: 422 });
+  const subject = renderedSubject.text;
+  const text = rendered.text;
 
   try {
     await sendEmail({ to: email, toName: name, subject, text, attachments: attachmentsForMarket(preset.attachments, null) });

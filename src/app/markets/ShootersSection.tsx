@@ -24,13 +24,24 @@ type MarketOption = { key: string; label: string };
 
 const NONE = "__none";
 
-export function ShootersSection({ shooters, markets }: { shooters: ShooterRow[]; markets: MarketOption[] }) {
+export function ShootersSection({
+  shooters,
+  markets,
+  defaultMarketKey,
+  title = "Shooters",
+}: {
+  shooters: ShooterRow[];
+  markets: MarketOption[];
+  /** A new shooter starts placed in this market (the market page). */
+  defaultMarketKey?: string;
+  title?: string;
+}) {
   const label = (key: string | null) => (key ? (markets.find((m) => m.key === key)?.label ?? key) : "Unplaced");
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-medium text-foreground">Shooters</h2>
-        <ShooterDialog markets={markets} />
+        <h2 className="text-sm font-medium text-foreground">{title}</h2>
+        <ShooterDialog markets={markets} defaultMarketKey={defaultMarketKey} />
       </div>
       {shooters.length === 0 ? (
         <p className="text-sm text-muted-foreground">No shooters on file.</p>
@@ -120,7 +131,15 @@ function parseFees(text: string): { fees: Record<string, number>; bad: string[] 
 
 const str = (v: number | null | undefined) => (v == null ? "" : String(v));
 
-function ShooterDialog({ markets, shooter }: { markets: MarketOption[]; shooter?: ShooterRow }) {
+function ShooterDialog({
+  markets,
+  shooter,
+  defaultMarketKey,
+}: {
+  markets: MarketOption[];
+  shooter?: ShooterRow;
+  defaultMarketKey?: string;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -128,7 +147,7 @@ function ShooterDialog({ markets, shooter }: { markets: MarketOption[]; shooter?
   const init = () => ({
     name: shooter?.name ?? "",
     label: shooter?.label ?? "",
-    marketKey: shooter?.marketKey ?? NONE,
+    marketKey: shooter ? (shooter.marketKey ?? NONE) : (defaultMarketKey ?? NONE),
     role: shooter?.role ?? "main",
     phone: shooter?.phone ?? "",
     email: shooter?.email ?? "",

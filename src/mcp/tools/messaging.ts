@@ -5,10 +5,10 @@ import { and, desc, eq, isNotNull, isNull, lte, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { agents, listings, messagePresets, messagePresetVariants, messageSends } from "@/db/schema";
 import { sendEmail } from "@/lib/mailer";
-import { fillPortfolioLink } from "@/lib/portfolioLinkEmail";
-import { renderMessageBody, renderSubject } from "@/lib/messageTemplate";
+import { portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
+import { noPortfolioLinkMessage } from "@/lib/portfolioLink";
+import { tryRenderMessageBody, tryRenderSubject, checkRenderedText, PORTFOLIO_LINK_MARKER } from "@/lib/messageTemplate";
 import { getMarkets } from "@/lib/marketsData";
-import { marketMessageContext } from "@/lib/areaPhrase";
 import { agentMarkets } from "@/lib/agentMarket";
 import type { MarketIndex } from "@/lib/markets";
 import { getFollowUpAfterDays } from "@/lib/settings";
@@ -59,15 +59,34 @@ async function sendBulkTemplateEmail(
     return { name, email, status: "skipped", reason: "already contacted", agentId: existingAgent.id };
   }
 
-  const subject = renderSubject(variant.subject ?? "", name);
+  const subjectResult = tryRenderSubject(variant.subject ?? "", name, {
+    markets: mk,
+    marketKey: variant.market,
+    channel: "email",
+  });
+  if ("error" in subjectResult) return { name, email, status: "failed", reason: subjectResult.error };
   // No listing here, so the variant's own market is the only market hint —
   // a Portland variant brings Portland prices, a regular one the defaults.
   // {{portfolioLink}} is the agent's newest existing page; none = this contact
   // fails before SMTP, with the sentence Lukas sees.
-  const rendered = renderMessageBody(variant.body, name, null, null, null, marketMessageContext(mk, { city: null }, variant.market));
-  const filled = await fillPortfolioLink(rendered, existingAgent?.id ?? null, name);
-  if ("error" in filled) return { name, email, status: "failed", reason: filled.error };
-  const body = filled.text;
+  let portfolioLink: string | null = null;
+  if (variant.body.includes(PORTFOLIO_LINK_MARKER)) {
+    if (!existingAgent?.id) return { name, email, status: "failed", reason: noPortfolioLinkMessage(name) };
+    const link = await portfolioLinkForAgent(existingAgent.id);
+    if ("error" in link) return { name, email, status: "failed", reason: link.error };
+    portfolioLink = link.url;
+  }
+  const rendered = tryRenderMessageBody(variant.body, name, null, null, null, null, {
+    markets: mk,
+    marketKey: variant.market,
+    channel: "email",
+    portfolioLink,
+  });
+  if ("error" in rendered) return { name, email, status: "failed", reason: rendered.error };
+  const subject = subjectResult.text;
+  const body = rendered.text;
+  const textError = checkRenderedText(body);
+  if (textError) return { name, email, status: "failed", reason: textError };
 
   try {
     await sendEmail({ to: email, toName: name, subject, text: body, attachments: attachmentsForMarket(variant.attachments, variant.market) });
@@ -254,21 +273,33 @@ export function registerMessagingTools(server: McpServer): void {
         }
       }
 
-      const subject = subjectOverride ?? renderSubject(variant.subject ?? "", name);
       // No listing: an agent on file brings their market's prices; otherwise
       // the variant's own market is the only hint, else the defaults.
       const mk = await getMarkets();
       const market = existingAgent
         ? (await agentMarkets([existingAgent.id])).get(existingAgent.id) ?? variant.market
         : variant.market;
-      const filled = await fillPortfolioLink(
-        bodyOverride ??
-          renderMessageBody(variant.body, name, null, null, null, marketMessageContext(mk, { city: null }, market)),
-        existingAgent?.id ?? null,
-        name
-      );
-      if ("error" in filled) return errorText(filled.error);
-      const body = filled.text;
+      const subjectInput = subjectOverride ?? variant.subject ?? "";
+      const bodyInput = bodyOverride ?? variant.body;
+      let portfolioLink: string | null = null;
+      if (bodyInput.includes(PORTFOLIO_LINK_MARKER)) {
+        if (!existingAgent?.id) return errorText(noPortfolioLinkMessage(name));
+        const link = await portfolioLinkForAgent(existingAgent.id);
+        if ("error" in link) return errorText(link.error);
+        portfolioLink = link.url;
+      }
+      const extras = {
+        markets: mk,
+        marketKey: market,
+        channel: "email" as const,
+        portfolioLink,
+      };
+      const renderedSubject = tryRenderSubject(subjectInput, name, extras);
+      if ("error" in renderedSubject) return errorText(renderedSubject.error);
+      const renderedBody = tryRenderMessageBody(bodyInput, name, null, null, null, null, extras);
+      if ("error" in renderedBody) return errorText(renderedBody.error);
+      const subject = renderedSubject.text;
+      const body = renderedBody.text;
       if (!subject.trim()) return errorText("Subject is empty — pass subjectOverride or use a preset with a subject");
       if (!body.trim()) return errorText("Body is empty");
 

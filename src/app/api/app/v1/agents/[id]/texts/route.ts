@@ -43,6 +43,9 @@ export const POST = withErrors(async (req: Request, { params }: { params: Promis
       : newAgentVariantId
         ? await recordNewAgentSend(id, newAgentVariantId)
         : null;
+  if (presetId && variantId && text && !messageSendId) {
+    return NextResponse.json({ error: "That text couldn't be recorded — its template doesn't render." }, { status: 400 });
+  }
 
   const interactionId = await startPendingInteraction({ agentId: id, channel: "text", followUpFeed, messageSendId });
   if (interactionId) await resolvePendingInteraction(interactionId, "sent");

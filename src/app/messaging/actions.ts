@@ -13,6 +13,7 @@ import {
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { attachmentMetaSql, encodeAttachment, withContentTypes, type AttachmentMeta } from "@/lib/attachments";
+import { validateTemplate } from "@/lib/template";
 
 export interface PresetCriteriaInput {
   minScore: number | null;
@@ -47,11 +48,25 @@ function followUpColumns(input: PresetFollowUpInput) {
   };
 }
 
+/** Save-time engine check: [] means the template can be sent. Unknown variables and bad syntax are refused. */
+async function templateErrors(text: string, label: string): Promise<string[]> {
+  const mk = await getMarkets();
+  return validateTemplate(text, { marketKeys: mk.keys }).map((error) => `${label}: ${error}`);
+}
+
+async function secondMessageError(secondMessage: string | null | undefined): Promise<string | null> {
+  const text = secondMessage?.trim();
+  if (!text) return null;
+  return (await templateErrors(text, "Second text"))[0] ?? null;
+}
+
 export async function createPreset(
   input: { name: string; type: PresetType; channel: MessageChannel } & PresetCriteriaInput & PresetFollowUpInput
 ) {
   const name = input.name.trim();
   if (!name) return { error: "Name is required" };
+  const secondError = await secondMessageError(input.secondMessage);
+  if (secondError) return { error: secondError };
 
   await db.insert(messagePresets).values({
     name,
@@ -76,6 +91,8 @@ export async function createPreset(
 export async function updatePreset(id: string, input: { name: string } & PresetCriteriaInput & PresetFollowUpInput) {
   const name = input.name.trim();
   if (!name) return { error: "Name is required" };
+  const secondError = await secondMessageError(input.secondMessage);
+  if (secondError) return { error: secondError };
 
   await db
     .update(messagePresets)
@@ -140,6 +157,12 @@ export async function createVariant(
   if (input.weight !== undefined && !(Number.isFinite(input.weight) && input.weight > 0)) {
     return { error: "Weight must be a number above 0" };
   }
+  const bodyErrors = await templateErrors(body, "Message");
+  if (bodyErrors.length) return { error: bodyErrors[0] };
+  if (subject) {
+    const subjectErrors = await templateErrors(subject, "Subject");
+    if (subjectErrors.length) return { error: subjectErrors[0] };
+  }
 
   const [preset] = await db
     .select({ channel: messagePresets.channel })
@@ -171,6 +194,12 @@ export async function updateVariant(
   if (!body) return { error: "Message body is required" };
   if (input.weight !== undefined && !(Number.isFinite(input.weight) && input.weight > 0)) {
     return { error: "Weight must be a number above 0" };
+  }
+  const bodyErrors = await templateErrors(body, "Message");
+  if (bodyErrors.length) return { error: bodyErrors[0] };
+  if (subject) {
+    const subjectErrors = await templateErrors(subject, "Subject");
+    if (subjectErrors.length) return { error: subjectErrors[0] };
   }
 
   const [variant] = await db
@@ -383,7 +412,11 @@ export async function patchPreset(
     set.name = name;
   }
   if (input.enabled != null) set.enabled = input.enabled;
-  if (input.secondMessage !== undefined) set.secondMessage = input.secondMessage?.trim() || null;
+  if (input.secondMessage !== undefined) {
+    const secondError = await secondMessageError(input.secondMessage);
+    if (secondError) return { error: secondError };
+    set.secondMessage = input.secondMessage?.trim() || null;
+  }
   if (input.quickActionPresetIds) {
     const ids = [...new Set(input.quickActionPresetIds)];
     if (ids.includes(id)) return { error: "A template can't be its own quick action" };

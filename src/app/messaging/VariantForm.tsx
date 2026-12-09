@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { MessagePresetVariant, MessageChannel } from "@/db/schema";
 import { createVariant, updateVariant } from "./actions";
-import { renderMessageBody, renderSubject } from "@/lib/messageTemplate";
+import { tryRenderMessageBody, tryRenderSubject } from "@/lib/messageTemplate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -47,6 +47,11 @@ export function VariantForm({
 
   const isEditing = !!variant;
   const isEmail = channel === "email";
+  const previewChannel = isEmail ? ("email" as const) : ("sms" as const);
+  const subjectPreview = tryRenderSubject(subject, "Sarah Nantucket", { channel: previewChannel });
+  const bodyPreview = tryRenderMessageBody(body, "Sarah Nantucket", "827 Nantucket Ave", "Eugene", null, null, {
+    channel: previewChannel,
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -194,7 +199,7 @@ export function VariantForm({
                 <Label className="text-xs text-muted-foreground">Preview</Label>
                 {isEmail && subject.trim() && (
                   <p className="text-sm font-medium rounded-t-lg border border-input border-b-0 bg-muted/40 px-2.5 py-2">
-                    {renderSubject(subject, "Sarah Nantucket")}
+                    {"text" in subjectPreview ? subjectPreview.text : `Template error: ${subjectPreview.error}`}
                   </p>
                 )}
                 <p
@@ -202,7 +207,7 @@ export function VariantForm({
                     isEmail && subject.trim() ? "rounded-b-lg" : "rounded-lg"
                   }`}
                 >
-                  {renderMessageBody(body, "Sarah Nantucket", "827 Nantucket Ave", "Eugene")}
+                  {"text" in bodyPreview ? bodyPreview.text : `Template error: ${bodyPreview.error}`}
                 </p>
               </div>
             )}

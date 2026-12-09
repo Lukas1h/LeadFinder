@@ -1,8 +1,7 @@
 /**
  * The canonical template variables (exports/cleanup-audit/03-templates.md).
  * Every template — text, email, quick action, follow-up feed — may use only
- * these; validate.ts rejects anything else at save time. NOT WIRED IN YET:
- * lib/messageTemplate.ts is still the live renderer.
+ * these; validate.ts rejects anything else at save time.
  */
 export type VariableType = "string" | "money" | "boolean" | "enum";
 
@@ -10,21 +9,23 @@ export interface VariableSpec {
   type: VariableType;
   description: string;
   example: string | number | boolean;
+  /** Used when the context has no value and the tag has no `{{name|default}}`. Missing with no default fails the render. */
+  default?: string;
   /** Allowed values for an enum (market keys are checked against the markets passed to validate instead). */
   values?: readonly string[];
 }
 
 export const VARIABLES = {
   // Agent
-  firstName: { type: "string", description: "Agent's first name", example: "Sarah" },
+  firstName: { type: "string", description: "Agent's first name", example: "Sarah", default: "there" },
   fullName: { type: "string", description: "Agent's full name", example: "Sarah Nantucket" },
-  office: { type: "string", description: "Agent's brokerage, no legal suffix", example: "Keller Williams Realty" },
-  officeClient: { type: "string", description: "First name of a client of his in the agent's office", example: "Kelly" },
+  office: { type: "string", description: "Agent's brokerage, no legal suffix", example: "Keller Williams Realty", default: "your office" },
+  officeClient: { type: "string", description: "First name of a client of his in the agent's office", example: "Kelly", default: "someone in your office" },
   // Listing
-  street: { type: "string", description: "Natural street name", example: "Nantucket Ave" },
-  streetLower: { type: "string", description: "Street, all lowercase (typed-on-a-phone look)", example: "nantucket ave" },
+  street: { type: "string", description: "Natural street name", example: "Nantucket Ave", default: "your property" },
+  streetLower: { type: "string", description: "Street, all lowercase (typed-on-a-phone look)", example: "nantucket ave", default: "your property" },
   address: { type: "string", description: "Full listing address", example: "827 Nantucket Ave" },
-  city: { type: "string", description: "Listing (or agent) city", example: "Eugene" },
+  city: { type: "string", description: "Listing (or agent) city", example: "Eugene", default: "your area" },
   // Market
   market: { type: "enum", description: "Market key of the send (markets.key)", example: "portland" },
   marketName: { type: "string", description: "Market display name", example: "Portland" },

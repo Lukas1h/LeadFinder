@@ -3,7 +3,12 @@
  * contact" card) shows. Client-safe: no db imports, so the builder can show
  * what "Auto" will pick.
  *
- * Rule (Lukas, 2026-11-27): the agent's own area code decides.
+ * The number now lives on the market row (`markets.phone`, `website_phone`)
+ * and is read through the per-request `MarketIndex` (lib/marketsData.ts). The
+ * constants below are the pre-2026-12-08 fallback, used only while a column
+ * is still null (and by client components, which never build an index).
+ *
+ * Old rule (Lukas, 2026-11-27): the agent's own area code decides.
  * - 541 (and its 458 overlay) → his 541 number
  * - 503 / 971 (Portland) → (971) 480-3552
  * - any California area code → (916) 820-4640 (until there are more CA numbers)
@@ -14,6 +19,8 @@
  * cards) never shows the 541 number, his personal one (Lukas, 2026-12-07):
  * a California market → 916, anything else → 971.
  */
+
+import type { MarketDef, MarketIndex } from "@/lib/markets";
 
 export interface LukasPhone {
   e164: string;
@@ -46,10 +53,16 @@ export function areaCodeOf(phone: string | null | undefined): string | null {
   return ten.length === 10 ? ten.slice(0, 3) : null;
 }
 
-/** Lukas's number for an agent's phone, or null when its area code isn't one of his rules. */
-export function lukasPhoneForAgentPhone(phone: string | null | undefined): string | null {
+/** Lukas's number for an agent's phone: its area code → that market's phone, else the old code rules. */
+export function lukasPhoneForAgentPhone(
+  phone: string | null | undefined,
+  markets?: MarketIndex | null
+): string | null {
   const code = areaCodeOf(phone);
   if (!code) return null;
+  // The market whose area_codes hold this one, when it has a number on file.
+  const m = markets?.all.find((x) => x.areaCodes.includes(code) && x.phone);
+  if (m?.phone) return m.phone;
   if (code === "541" || code === "458") return LUKAS_PHONE_541;
   if (PORTLAND_CODES.has(code)) return LUKAS_PHONE_971;
   if (CALIFORNIA_CODES.has(code)) return LUKAS_PHONE_916;
@@ -64,6 +77,8 @@ export function isLukasPhone(e164: string | null | undefined): e164 is string {
 /**
  * The number an agent page shows: the page's own pick (content.myPhone),
  * else the agent's area code, else the page's market (key + state), else 541.
+ * Pass `markets` (the request's MarketIndex) to read the market row; without
+ * one, the old constants still answer.
  */
 export function resolveLukasPhone(input: {
   myPhone?: string | null;
@@ -72,11 +87,20 @@ export function resolveLukasPhone(input: {
   marketState?: string | null;
   /** An area page / the website rather than an agent's own link. */
   website?: boolean;
+  /** The market row itself, when the caller already has it. */
+  market?: MarketDef | null;
+  /** The request's markets, for the area-code and market-key lookups. */
+  markets?: MarketIndex | null;
 }): string {
-  if (isLukasPhone(input.myPhone)) return input.myPhone;
-  if (input.website) return (input.marketState ?? "").toUpperCase() === "CA" ? LUKAS_PHONE_916 : LUKAS_PHONE_971;
-  const byAgent = lukasPhoneForAgentPhone(input.agentPhone);
+  const m = input.market ?? input.markets?.get(input.marketKey) ?? null;
+  const own = [m?.phone, m?.websitePhone].filter((p): p is string => !!p);
+  if (input.myPhone && (isLukasPhone(input.myPhone) || own.includes(input.myPhone))) return input.myPhone;
+  if (input.website) {
+    return m?.websitePhone ?? m?.phone ?? ((input.marketState ?? "").toUpperCase() === "CA" ? LUKAS_PHONE_916 : LUKAS_PHONE_971);
+  }
+  const byAgent = lukasPhoneForAgentPhone(input.agentPhone, input.markets);
   if (byAgent) return byAgent;
+  if (m?.phone) return m.phone;
   if (input.marketKey === "portland") return LUKAS_PHONE_971;
   if ((input.marketState ?? "").toUpperCase() === "CA") return LUKAS_PHONE_916;
   return LUKAS_PHONE_541;

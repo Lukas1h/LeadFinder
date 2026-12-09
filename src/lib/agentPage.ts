@@ -3,6 +3,8 @@
 // video, listings, …) live in portfolioLinks.content; everything here is the
 // same on every page. Photos are static files in public/agent-page/.
 
+import type { MarketIndex } from "@/lib/markets";
+
 const PF = "/agent-page/";
 
 // Lukas's headshot for the agent page's About block and the contact card;
@@ -80,8 +82,12 @@ export const PORTLAND_SHOOTER_PHOTOS: { name: string; photos: AgentPagePhoto[] }
 
 // Douglas County towns; anything else counts as the Eugene side. Used to pick
 // which of Lukas's jobs count as "near" an agent when prefilling listings.
-const ROSEBURG_AREA = ["roseburg", "sutherlin", "winston", "myrtle creek", "oakland", "glide", "green", "canyonville", "douglas"];
+// The local market's `sub_regions` (backfilled from this list by
+// scripts/backfill-markets.mts) is the source when a MarketIndex is passed;
+// this list is the fallback.
+export const ROSEBURG_AREA = ["roseburg", "sutherlin", "winston", "myrtle creek", "oakland", "glide", "green", "canyonville", "douglas"];
 
-export function agentPageRegion(place: string): "eugene" | "roseburg" {
-  return ROSEBURG_AREA.some((c) => place.toLowerCase().includes(c)) ? "roseburg" : "eugene";
+export function agentPageRegion(place: string, mk?: MarketIndex | null): "eugene" | "roseburg" {
+  const towns = mk?.subRegionTowns("roseburg") ?? ROSEBURG_AREA;
+  return towns.some((c) => place.toLowerCase().includes(c)) ? "roseburg" : "eugene";
 }

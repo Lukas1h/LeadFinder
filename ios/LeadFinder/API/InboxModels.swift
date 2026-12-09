@@ -225,10 +225,6 @@ struct InboxConversations: Codable, Sendable {
         /// "cold", "warm", "declined", "ignored", "worked_once", "regular" or
         /// nil. Optional because an older server doesn't send it.
         var relationshipStatus: String?
-        /// What the classifier read the newest inbound burst as: "email",
-        /// "yes", "decline", "complex" or nil (nothing read yet, or an older
-        /// server). A hint for the reply bar, not a decision.
-        var lastInboundIntent: String?
 
         var id: String { "\(lineId)/\(handle)" }
 
@@ -292,9 +288,8 @@ struct InboxThread: Codable, Sendable {
     /// sends no field) still decodes.
     var activities: [ThreadActivity]?
     var agent: ThreadAgent?
-    /// The reply bar's data: the latest send's quick actions and, when the
-    /// newest bubble is an inbound yes or an address, a suggested answer.
-    /// Nil from an older server, which just means no reply bar.
+    /// The reply bar's data: the latest send's quick actions. Nil from an
+    /// older server, which just means no reply bar.
     var replyTools: ThreadReplyTools?
 
     /// The next text is still waiting to go out.
@@ -305,10 +300,6 @@ struct InboxThread: Codable, Sendable {
 
     /// The quick actions to offer, empty when there are none to offer.
     var quickActions: [ThreadQuickAction] { replyTools?.quickActions ?? [] }
-
-    /// The suggested answer, when the server read the newest reply as a yes or
-    /// an address.
-    var suggestion: ThreadReplySuggestion? { replyTools?.suggestion }
 }
 
 // MARK: - Tracked activity
@@ -335,18 +326,14 @@ struct ThreadReplyTools: Codable, Sendable {
     var sendId: String?
     /// Exactly the quick actions the web's message dialog shows.
     var quickActions: [ThreadQuickAction]
-    /// Only when the newest stored message is inbound and read as "yes" or
-    /// "email".
-    var suggestion: ThreadReplySuggestion?
 
     private enum CodingKeys: String, CodingKey {
-        case sendId, quickActions, suggestion
+        case sendId, quickActions
     }
 
-    init(sendId: String? = nil, quickActions: [ThreadQuickAction] = [], suggestion: ThreadReplySuggestion? = nil) {
+    init(sendId: String? = nil, quickActions: [ThreadQuickAction] = []) {
         self.sendId = sendId
         self.quickActions = quickActions
-        self.suggestion = suggestion
     }
 
     /// A server that predates the reply bar sends no `replyTools` at all, and
@@ -356,7 +343,6 @@ struct ThreadReplyTools: Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sendId = try container.decodeIfPresent(String.self, forKey: .sendId)
         quickActions = try container.decodeIfPresent([ThreadQuickAction].self, forKey: .quickActions) ?? []
-        suggestion = try container.decodeIfPresent(ThreadReplySuggestion.self, forKey: .suggestion)
     }
 }
 
@@ -382,43 +368,6 @@ struct ThreadQuickAction: Codable, Sendable, Identifiable {
 
     var isEmail: Bool { channel == "email" }
     var isText: Bool { channel == "sms" }
-}
-
-/// "They said yes" or "they gave an email": the reply the classifier's read
-/// makes worth offering, with a one-tap action. A hint only — the button is
-/// the confirm step, and an email action really sends.
-struct ThreadReplySuggestion: Codable, Sendable {
-    struct Action: Codable, Sendable {
-        /// "portfolio_link" or "quick_action".
-        var kind: String
-        var presetId: String?
-        /// The address found in the reply, for an email action.
-        var email: String?
-    }
-
-    /// "yes" or "email".
-    var intent: String
-    var label: String?
-    var action: Action?
-
-    var isYes: Bool { intent == "yes" }
-    var isEmail: Bool { intent == "email" }
-
-    /// The preset to pass to `sendInboxQuickAction`. A portfolio-link
-    /// suggestion carries no preset id of its own: it is the thread's
-    /// "Portfolio link" action (`isPortfolioLink`) that gets sent.
-    func resolvedPresetId(in quickActions: [ThreadQuickAction]) -> String? {
-        switch action?.kind {
-        case "quick_action":
-            return action?.presetId?.nilIfBlank
-        case "portfolio_link":
-            return quickActions.first(where: \.isPortfolioLink)?.presetId
-        default:
-            // An action kind this build doesn't know; a yes can still be
-            // answered with the portfolio link if the thread offers one.
-            return isYes ? quickActions.first(where: \.isPortfolioLink)?.presetId : nil
-        }
-    }
 }
 
 // MARK: - GET inbox?phone=

@@ -69,7 +69,7 @@ export async function loadBookingFormContext(params: { p?: string | null; a?: st
       };
     }
   }
-  const page = params.a ? getAreaPage(params.a) : null;
+  const page = params.a ? await getAreaPage(params.a) : null;
   const content = page ? await areaPageContent(page) : { area: "Eugene" };
   const f = await pageFacts(content, null, true);
   return {

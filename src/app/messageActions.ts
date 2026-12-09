@@ -4,7 +4,6 @@ import type { AttachmentMeta } from "@/lib/attachments";
 import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import { variantsForMarket, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
-import { marketMessageContext } from "@/lib/areaPhrase";
 import { clientOffices, officeClientFor, officeKey, sameArea } from "@/lib/clientOffices";
 import { db } from "@/db";
 import {
@@ -23,7 +22,8 @@ import {
 import { and, count, eq, isNull, sum } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import {
-  renderMessageBody,
+  tryRenderMessageBody,
+  checkRenderedText,
   DEFAULT_INITIAL_BODY,
   DEFAULT_FOLLOWUP_BODY,
   BLANK_SMS_BODY,
@@ -132,6 +132,8 @@ export interface PresetOption {
   blank?: boolean;
   /** Texts only: copied to the clipboard on Send, to paste as a second text (see messagePresets.secondMessage). */
   secondMessage?: string | null;
+  /** Set when this option failed to render; the dialog shows it instead of text and the send is refused. */
+  error?: string;
 }
 
 export interface MessageOptions {
@@ -273,23 +275,39 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
   const presets: PresetOption[] = offered.map((group) => {
     const picked = pickNextVariant(group, rotation, (r) => r.variantId) ?? group[0];
 
+    const extras = {
+      markets: mk,
+      marketKey: listingMarket,
+      listingState: listing.state,
+      variant: picked.label,
+      channel: "sms" as const,
+      leadSection: picked.leadSection,
+      office: listing.brokerName,
+    };
+    const rendered = tryRenderMessageBody(
+      picked.body,
+      listing.agentName,
+      listing.address,
+      listing.city,
+      officeClient?.name ?? null,
+      null,
+      extras
+    );
+    const second =
+      picked.skipSecondMessage || !picked.secondMessage?.trim()
+        ? null
+        : tryRenderMessageBody(picked.secondMessage, listing.agentName, listing.address, listing.city, officeClient?.name ?? null, null, extras);
+    const secondText = second && "text" in second ? second.text : null;
     return {
       presetId: picked.presetId,
       presetName: picked.presetName,
       variantId: picked.variantId,
       variantLabel: picked.label,
-      text: renderMessageBody(
-        picked.body,
-        listing.agentName,
-        listing.address,
-        listing.city,
-        officeClient?.name ?? null,
-        // Same market the variant was picked for, so wording and prices agree.
-        marketMessageContext(mk, { city: listing.city, state: listing.state }, listingMarket)
-      ),
+      text: "text" in rendered ? rendered.text : rendered.error,
+      error: "error" in rendered ? rendered.error : second && "error" in second ? second.error : undefined,
       recommended: picked.presetId === recommendedPresetId || (blankForTexted && picked.protected),
       blank: picked.protected,
-      secondMessage: picked.skipSecondMessage ? null : picked.secondMessage,
+      secondMessage: secondText,
     };
   });
 
@@ -458,6 +476,8 @@ async function buildAiDraftOption(
     mk,
   });
   if (!text) return null;
+  const draftError = checkRenderedText(text, "AI draft");
+  if (draftError) return null;
 
   return {
     presetId: preset.id,
@@ -488,7 +508,9 @@ export async function sendMessage(
   presetId: string,
   variantId: string,
   finalText: string
-) {
+): Promise<{ pendingInteractionId?: string | null; error?: string }> {
+  const textError = checkRenderedText(finalText);
+  if (textError) return { error: textError };
   const now = new Date();
 
   let resolvedVariantId = variantId;

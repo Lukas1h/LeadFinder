@@ -88,6 +88,11 @@ export interface LeadSectionInput {
   lastContactedAt?: Date | null;
   /** The attached agent's agents.phone_line_type (lib/phoneLineType.ts), when checked. */
   phoneLineType?: string | null;
+  /**
+   * The market's `outreach.assignedMediaBrokers` (markets table), when the
+   * caller has the index. Empty/missing = the old Portland constant below.
+   */
+  assignedMediaBrokers?: string[] | null;
 }
 
 function daysSince(date: Date | null | undefined): number | null {
@@ -152,21 +157,36 @@ export function hasInHouseMedia(brokerName: string | null | undefined): boolean 
  * Berkshire Hathaway franchises aren't known to work that way. Unlike
  * hasInHouseMedia, these still sync in; they just aren't pitched.
  *
- * The market key comes from mk.marketFor() on the caller's side (the markets
- * table is the source now); a fresh section decision without one skips the
- * rule rather than guessing.
+ * The list lives on the market row now (`markets.outreach.assignedMediaBrokers`,
+ * backfilled for Portland by scripts/backfill-markets.mts); the constant below
+ * is the fallback while that column is empty. The market key comes from
+ * mk.marketFor() on the caller's side; a fresh section decision without one
+ * skips the rule rather than guessing.
  */
 const PORTLAND_ASSIGNED_MEDIA_BROKER = /\bberkshire hathaway home\s?services (nw|northwest)\b/i;
 
+/** Lowercased, punctuation-free, "Home Services" collapsed, for matching a stored broker name. */
+function normalizeBroker(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/home\s?services?/g, "homeservices")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 export function hasAssignedMediaInMarket(
   listing: Pick<LeadSectionInput, "brokerName">,
-  market: Market | null | undefined
+  market: Market | null | undefined,
+  assignedMediaBrokers?: string[] | null
 ): boolean {
-  return (
-    !!listing.brokerName &&
-    PORTLAND_ASSIGNED_MEDIA_BROKER.test(listing.brokerName) &&
-    market === "portland"
-  );
+  const broker = listing.brokerName?.trim();
+  if (!broker) return false;
+  const configured = (assignedMediaBrokers ?? []).map(normalizeBroker).filter(Boolean);
+  if (configured.length > 0) {
+    const normalized = normalizeBroker(broker);
+    return configured.some((b) => normalized.includes(b));
+  }
+  return PORTLAND_ASSIGNED_MEDIA_BROKER.test(broker) && market === "portland";
 }
 
 /**
@@ -197,7 +217,7 @@ export function isLeadUnlikely(listing: LeadSectionInput): boolean {
   if (hasNoAgent(listing)) return true;
   if (isBuilderListing(listing.brokerName)) return true;
   if (hasInHouseMedia(listing.brokerName)) return true;
-  if (hasAssignedMediaInMarket(listing, listing.market)) return true;
+  if (hasAssignedMediaInMarket(listing, listing.market, listing.assignedMediaBrokers)) return true;
   // The number on file isn't a cell (a switchboard, a brokerage texting line):
   // a cold text there reaches nobody. Cold agents only — someone he knows is
   // reached some other way.
@@ -309,15 +329,19 @@ export async function refreshLeadSections(ids: string[], mk?: MarketIndex): Prom
 
   // leadSection() rather than leadSectionForListing(): this is a projected row,
   // not a full Listing, and the section rules only ever read these fields.
-  const decided = rows.map((r) => ({
-    id: r.id,
-    section: leadSection({
-      ...r,
-      market: index.marketFor({ city: r.city, state: r.state }),
-      relationshipStatus: r.relationshipStatus,
-      lastContactedAt: r.agentId ? lastContact.get(r.agentId) ?? null : null,
-    }),
-  }));
+  const decided = rows.map((r) => {
+    const market = index.marketFor({ city: r.city, state: r.state });
+    return {
+      id: r.id,
+      section: leadSection({
+        ...r,
+        market,
+        assignedMediaBrokers: index.get(market)?.outreach.assignedMediaBrokers ?? null,
+        relationshipStatus: r.relationshipStatus,
+        lastContactedAt: r.agentId ? lastContact.get(r.agentId) ?? null : null,
+      }),
+    };
+  });
   const changed = decided.filter((r) => {
     const stored = rows.find((x) => x.id === r.id)?.leadSection ?? null;
     return stored !== r.section;

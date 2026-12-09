@@ -151,10 +151,9 @@ final class InboxStore {
     /// text shows up as a pending bubble. **An email quick action sends real
     /// email**, so the caller must be the confirm button.
     ///
-    /// `presetId` comes from `thread.quickActions` (or
-    /// `suggestion.resolvedPresetId(in:)`); `email` overrides the address on
-    /// file for an email action. Returns false, with `threadError` set, when the
-    /// send failed.
+    /// `presetId` comes from `thread.quickActions`; `email` overrides the
+    /// address on file for an email action. Returns false, with `threadError`
+    /// set, when the send failed.
     @discardableResult
     func sendQuickAction(presetId: String, email: String? = nil) async -> Bool {
         guard let line = openLineId, let handle = openHandle, !isSendingQuickAction else { return false }

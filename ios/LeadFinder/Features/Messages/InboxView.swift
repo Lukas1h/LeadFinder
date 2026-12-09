@@ -105,8 +105,7 @@ struct InboxView: View {
                                     preview: conversation.sentLast ? "You: \(conversation.preview)" : conversation.preview,
                                     date: conversation.lastAt,
                                     unread: conversation.unread,
-                                    status: conversation.agentId == nil ? nil : conversation.relationshipStatus,
-                                    hint: hint(conversation)
+                                    status: conversation.agentId == nil ? nil : conversation.relationshipStatus
                                 )
                             }
                             .buttonStyle(.plain)
@@ -119,15 +118,6 @@ struct InboxView: View {
             .padding(.vertical, 12)
         }
         .refreshable { await appState.inbox.refresh() }
-    }
-}
-
-/// A short green note for a reply the classifier read as a yes or an address.
-private func hint(_ conversation: InboxConversations.Conversation) -> String? {
-    switch conversation.lastInboundIntent {
-    case "yes": return "Said yes"
-    case "email": return "Sent email"
-    default: return nil
     }
 }
 
@@ -195,7 +185,6 @@ struct ConversationRow: View {
     let unread: Int
     /// The agent's relationshipStatus; nil shows no chip.
     var status: String?
-    var hint: String?
 
     private var isUnread: Bool { unread > 0 }
 
@@ -215,12 +204,6 @@ struct ConversationRow: View {
                     Text(DateFormatting.relative(date))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(isUnread ? Theme.accent : Theme.tertiaryText)
-                }
-                if let hint {
-                    Label(hint, systemImage: "checkmark.circle.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Theme.positive)
-                        .lineLimit(1)
                 }
                 HStack(alignment: .top, spacing: 6) {
                     Text(preview)

@@ -88,7 +88,12 @@ export async function AgentPageView({
   // prices still sit on top, so an agent who has seen a price keeps it.
   const template = await templateForLinkArea(area, mk);
   const market = shooter ?? mk.get(mk.marketFor({ city: area }));
-  const prices = resolvePortfolioPrices({ ...template?.content.prices, ...market?.prices, ...c.prices });
+  const prices = resolvePortfolioPrices({
+    ...template?.content.prices,
+    ...market?.templatePrices,
+    ...market?.prices,
+    ...c.prices,
+  });
 
   // The closing full-width photo stays put; the lead photo jumps to the front of the rest.
   const closing = AGENT_PAGE_PHOTOS[AGENT_PAGE_PHOTOS.length - 1];
@@ -111,7 +116,7 @@ export async function AgentPageView({
   // Which of Lukas's numbers this page (and its vCard) shows: the link's own
   // pick, else by the agent's area code, else the market (lib/lukasPhones.ts).
   // An area page (no slug) is the website: never the personal 541 number.
-  const PHONE = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website: !slug });
+  const PHONE = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website: !slug, market, markets: mk });
 
   // The booking form (src/app/book): the agent's own link prefills them; an
   // area page passes its own (?a=<area>). Relative, so it works on both

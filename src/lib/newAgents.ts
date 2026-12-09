@@ -28,8 +28,7 @@ import {
 import { getMarkets } from "@/lib/marketsData";
 import { variantsForMarket, type Market, type MarketIndex } from "@/lib/markets";
 import { isNotCellLine } from "@/lib/leadSections";
-import { marketMessageContext } from "@/lib/areaPhrase";
-import { renderMessageBody } from "@/lib/messageTemplate";
+import { tryRenderMessageBody, checkRenderedText } from "@/lib/messageTemplate";
 import { normalizeName } from "@/lib/normalize";
 import { presetSections } from "@/lib/presetSections";
 import { clientOffices, officeKey, type OfficeClient } from "@/lib/clientOffices";
@@ -91,11 +90,7 @@ function brandClientFor(
   return null;
 }
 
-/** {{office}}: the agent's brokerage without its legal suffix ("Keller Williams Realty Mid-Willamette"). */
-function fillOffice(body: string, brokerage: string | null): string {
-  const office = (brokerage ?? "").replace(/,?\s*\b(LLC|PLLC|Inc\.?|Co\.?|Corp\.?|Ltd\.?)$/i, "").trim();
-  return body.replaceAll("{{office}}", office || "your office");
-}
+/** {{office}} is filled by the template context (lib/template/context.ts), which strips the legal suffix. */
 
 export interface NewAgentLead {
   agent: Agent;
@@ -225,16 +220,26 @@ function renderTexts(
   agent: Agent,
   market: Market,
   mk: MarketIndex
-): { text1: string; text2: string | null } {
+): { text1: string; text2: string | null; error?: string } {
   // Rosters often shout the town ("ROSEVILLE"); a text shouldn't. Mixed-case
   // names (McKinleyville) are left alone, as in placeOf and normalizeName.
   const homeCity = agent.homeCity?.trim();
   const city = homeCity ? normalizeName(homeCity) : null;
-  const context = marketMessageContext(mk, { city, state: agent.licenseState }, market);
-  const text1 = renderMessageBody(variant.body, agent.name, null, city, null, context);
+  const extras = {
+    markets: mk,
+    marketKey: market,
+    listingState: agent.licenseState,
+    variant: variant.label,
+    channel: "sms" as const,
+    leadSection: NEW_AGENT_SECTION,
+    office: agent.brokerage,
+  };
+  const text1 = tryRenderMessageBody(variant.body, agent.name, null, city, null, null, extras);
+  if ("error" in text1) return { text1: text1.error, text2: null, error: text1.error };
   const second = template.secondMessage?.trim();
-  const text2 = second ? renderMessageBody(second, agent.name, null, city, null, context) : null;
-  return { text1, text2 };
+  const text2 = second ? tryRenderMessageBody(second, agent.name, null, city, null, null, extras) : null;
+  if (text2 && "error" in text2) return { text1: text1.text, text2: text2.error, error: text2.error };
+  return { text1: text1.text, text2: text2?.text ?? null };
 }
 
 /** "Roseville, CA" — the city title-cased, the issuing state as stored. */
@@ -327,7 +332,8 @@ export async function recordNewAgentSend(agentId: string, variantId: string): Pr
   const variant = variantsForMarket(template.variants, agentMarket).find((v) => v.id === variantId);
   if (!variant) return null;
 
-  const { text1, text2 } = renderTexts(template, variant, agent, agentMarket, mk);
+  const { text1, text2, error } = renderTexts(template, variant, agent, agentMarket, mk);
+  if (error) return null;
   const [send] = await db
     .insert(messageSends)
     .values({
@@ -365,6 +371,8 @@ export interface AgentLeadOption {
   recommended: boolean;
   blank?: boolean;
   secondMessage?: string | null;
+  /** Set when the template failed to render; text holds the error and the option can't be sent. */
+  error?: string;
 }
 
 /**
@@ -380,7 +388,6 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
   const [agent] = await loadCardRows(agentId);
   if (!agent) return [];
   const market = mk.marketFor({ city: agent.homeCity, state: agent.licenseState });
-  const context = marketMessageContext(mk, { city: agent.homeCity, state: agent.licenseState }, market);
 
   const rows = await db
     .select({
@@ -431,17 +438,31 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
     if (forMarket.length === 0) continue;
     const picked = pickNextVariant(forMarket, rotation, (r) => r.variantId) ?? forMarket[0];
     const second = picked.secondMessage?.trim();
-    const render = (body: string) =>
-      renderMessageBody(fillOffice(body, brand?.office ?? agent.brokerage), agent.name, null, agent.homeCity, officeClient?.name ?? null, context);
+    const extras = {
+      markets: mk,
+      marketKey: market,
+      listingState: agent.licenseState,
+      variant: picked.label,
+      channel: "sms" as const,
+      leadSection: NEW_AGENT_SECTION,
+      office: brand?.office ?? agent.brokerage,
+    };
+    const rendered = tryRenderMessageBody(picked.body, agent.name, null, agent.homeCity, officeClient?.name ?? null, null, extras);
+    const renderedSecond = second
+      ? tryRenderMessageBody(second, agent.name, null, agent.homeCity, officeClient?.name ?? null, null, extras)
+      : null;
     options.push({
       presetId: picked.presetId,
       presetName: picked.presetName,
       variantId: picked.variantId,
       variantLabel: picked.label,
-      text: render(picked.body),
+      text: "text" in rendered ? rendered.text : rendered.error,
+      error:
+        ("error" in rendered ? rendered.error : undefined) ??
+        (renderedSecond && "error" in renderedSecond ? renderedSecond.error : undefined),
       recommended: picked.sameOffice,
       blank: picked.protected,
-      secondMessage: second ? render(second) : null,
+      secondMessage: renderedSecond && "text" in renderedSecond ? renderedSecond.text : null,
     });
   }
   // Recommended first (the office template when it applies, else the
@@ -470,6 +491,7 @@ export async function recordAgentLeadSend(
 ): Promise<string | null> {
   const [agent] = await loadCardRows(agentId);
   if (!agent) return null;
+  if (checkRenderedText(body, "Text")) return null;
   const [row] = await db
     .select({ leadSection: messagePresets.leadSection, protected: messagePresets.protected })
     .from(messagePresetVariants)

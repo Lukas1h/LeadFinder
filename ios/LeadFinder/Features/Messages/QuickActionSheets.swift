@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// What the conversation's quick-action sheet opens on: the full list, or
-/// straight to one action's confirm step (from the suggestion card).
+/// What the conversation's quick-action sheet opens on: the full list, or the
+/// email actions for an address tapped in a message.
 enum QuickActionSheetRoute: Identifiable {
     case list
-    case confirm(presetId: String, email: String?)
     /// An address tapped in a message: the email actions, each confirming to it.
     case emailTo(email: String)
 
@@ -12,7 +11,6 @@ enum QuickActionSheetRoute: Identifiable {
         switch self {
         case .list: return "list"
         case let .emailTo(email): return "email-\(email)"
-        case let .confirm(presetId, _): return "confirm-\(presetId)"
         }
     }
 }
@@ -51,12 +49,6 @@ struct QuickActionsSheet: View {
                     } else {
                         list(actions, title: email, email: email)
                     }
-                case let .confirm(presetId, email):
-                    if let action = thread.quickActions.first(where: { $0.presetId == presetId }) {
-                        QuickActionConfirmView(thread: thread, action: action, suggestedEmail: email, onSent: onSent)
-                    } else {
-                        EmptyStateView(icon: "bolt.slash", title: "That action isn't available anymore")
-                    }
                 }
             }
             .toolbar {
@@ -74,7 +66,7 @@ struct QuickActionsSheet: View {
     }
 
     /// Each action pushes its confirm step; nothing is sent from the list.
-    /// `email` (a tapped address) overrides the suggestion's address.
+    /// `email` is a tapped address, when the sheet came from one.
     private func list(_ actions: [ThreadQuickAction], title: String, email: String?) -> some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -84,7 +76,7 @@ struct QuickActionsSheet: View {
                         QuickActionConfirmView(
                             thread: thread,
                             action: action,
-                            suggestedEmail: email ?? suggestedEmail(for: action),
+                            suggestedEmail: email,
                             onSent: onSent
                         )
                     } label: {
@@ -99,14 +91,6 @@ struct QuickActionsSheet: View {
         .background(Theme.background)
         .navigationTitle(title)
         .titleDisplay(.inline)
-    }
-
-    /// The address the suggestion found, when the suggestion points at this action.
-    private func suggestedEmail(for action: ThreadQuickAction) -> String? {
-        guard let suggestion = thread.suggestion,
-              suggestion.resolvedPresetId(in: thread.quickActions) == action.presetId
-        else { return nil }
-        return suggestion.action?.email?.nilIfBlank
     }
 
     private func row(_ action: ThreadQuickAction) -> some View {

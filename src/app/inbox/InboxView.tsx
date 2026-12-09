@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, MessageCircle, Paperclip, Send, Snowflake, Sparkles, Zap } from "lucide-react";
+import { ChevronLeft, ChevronRight, MessageCircle, Paperclip, Send, Snowflake, Zap } from "lucide-react";
 import { toast } from "sonner";
 import type { InboxConversations, InboxThread, ThreadActivity, ThreadBubble } from "@/lib/imessageInbox";
 import type { ThreadQuickAction } from "@/lib/inboxActions";
@@ -128,9 +128,6 @@ export function InboxView({
                     now={now}
                     unread={c.unread}
                     status={c.relationshipStatus}
-                    hint={
-                      c.lastInboundIntent === "yes" ? "Said yes" : c.lastInboundIntent === "email" ? "Sent email" : null
-                    }
                     active={selected === `${c.lineId}\u0000${c.handle}`}
                   />
                 ))
@@ -164,7 +161,6 @@ function ConversationRow({
   unread,
   active,
   status = null,
-  hint = null,
 }: {
   href: string;
   title: string;
@@ -175,8 +171,6 @@ function ConversationRow({
   active: boolean;
   /** The agent's relationship status, shown as the same badge everywhere (none for an unknown number). */
   status?: AgentRelationshipStatus | null;
-  /** What the newest reply asks for ("Said yes", "Sent email"). */
-  hint?: string | null;
 }) {
   return (
     <Link
@@ -199,9 +193,6 @@ function ConversationRow({
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="line-clamp-2 text-xs text-muted-foreground">{snippet ?? "(attachment)"}</p>
-            {hint && (
-              <p className="mt-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{hint}</p>
-            )}
           </div>
           {unread > 1 && (
             <span className="shrink-0 rounded-full bg-primary px-1.5 text-[10px] font-semibold leading-4 text-primary-foreground">
@@ -252,18 +243,7 @@ function ThreadPane({
   // An address tapped in a message: pick an email quick action to send there.
   const [emailTarget, setEmailTarget] = useState<string | null>(null);
   const emailActions = thread.replyTools.quickActions.filter((a) => a.channel === "email");
-  const [suggestionDismissed, setSuggestionDismissed] = useState(false);
-  const { quickActions, suggestion } = thread.replyTools;
-  const suggested = suggestion
-    ? suggestion.action.kind === "portfolio_link"
-      ? { action: quickActions.find((a) => a.isPortfolioLink), email: "", button: "Send portfolio link" }
-      : {
-          action: quickActions.find((a) => a.presetId === (suggestion.action as { presetId: string }).presetId),
-          email: (suggestion.action as { email: string | null }).email ?? "",
-          button: "Email samples + portfolio link",
-        }
-    : null;
-  const lastInbound = thread.messages.findLast((m) => m.direction === "in");
+  const { quickActions } = thread.replyTools;
   const [sending, startTransition] = useTransition();
   const [messages, addOptimistic] = useOptimistic(thread.messages, (state, body: string) => [
     ...state,
@@ -447,36 +427,6 @@ function ThreadPane({
         <div ref={bottomRef} />
       </div>
 
-      {suggestion && suggested?.action && !suggestionDismissed && (
-        <div className="mx-3 mb-2 rounded-xl border bg-muted/40 p-3">
-          <div className="flex items-start justify-between gap-2">
-            <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-              <Sparkles className="size-4 shrink-0 text-primary" />
-              {suggestion.label}
-            </p>
-            <button
-              type="button"
-              onClick={() => setSuggestionDismissed(true)}
-              className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
-            >
-              Dismiss
-            </button>
-          </div>
-          {lastInbound?.body && (
-            <blockquote className="mt-2 line-clamp-3 border-l-2 pl-2 text-xs text-muted-foreground">
-              {lastInbound.body}
-            </blockquote>
-          )}
-          <Button
-            size="sm"
-            className="mt-2"
-            onClick={() => setConfirming({ action: suggested.action!, email: suggested.email })}
-          >
-            {suggested.button}
-          </Button>
-        </div>
-      )}
-
       <QuickActionsDialog
         open={emailTarget != null}
         onOpenChange={(o) => !o && setEmailTarget(null)}
@@ -496,7 +446,6 @@ function ThreadPane({
         onClose={() => setConfirming(null)}
         onSent={() => {
           setConfirming(null);
-          setSuggestionDismissed(true);
           router.refresh();
         }}
       />

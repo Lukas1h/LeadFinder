@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
 import {
   InboxError,
@@ -13,7 +13,9 @@ import {
  * hasAttachments, sentAt, deliveredAt, error }] }`, at most 200 rows per call
  * (the bridge's own batch size). Every row is keyed by Apple's guid, so
  * re-sending a poll after a timeout is harmless. Nothing here sends anything;
- * ingestBridgeMessages only stores and credits.
+ * ingestBridgeMessages only stores and credits. A first reply to a cold text is
+ * evaluated for the auto-reply pipeline after the ack (next/server after), so
+ * the bridge's 10 s poll isn't held by Gemini.
  */
 
 const MAX_MESSAGES = 200;
@@ -83,6 +85,20 @@ export async function POST(req: Request) {
 
   try {
     const result = await ingestBridgeMessages(auth, parsed);
+    if (result.autoReplies.length > 0) {
+      // Gemini reads/picks are slow; the bridge only waits 10 s for this poll.
+      // Evaluate the first replies after the ack, on the server's own budget.
+      after(async () => {
+        const { evaluateInboundReply } = await import("@/lib/autoReply/trigger");
+        for (const pending of result.autoReplies) {
+          try {
+            await evaluateInboundReply(pending);
+          } catch (err) {
+            console.error("auto-reply evaluation failed", pending.line.id, pending.messageId, err);
+          }
+        }
+      });
+    }
     return NextResponse.json({ ok: true, stored: result.stored });
   } catch (err) {
     if (err instanceof InboxError) return NextResponse.json({ error: err.message }, { status: err.status });

@@ -1,7 +1,6 @@
-import { firstName, naturalStreetName } from "@/lib/sms";
-import { areaPhrase } from "@/lib/areaPhrase";
-import type { MarketMessageContext } from "@/lib/markets";
-import { DEFAULT_PORTFOLIO_PRICES, formatPrice } from "@/lib/portfolioPrices";
+import type { Market, MarketIndex } from "@/lib/markets";
+import { buildTemplateContext, type BuildTemplateContextInput } from "@/lib/template/context";
+import { renderTemplate, renderedTextError } from "@/lib/template/render";
 
 // sendMessage's variantId sentinel for an AI-drafted send — that variant
 // doesn't exist yet (each AI draft is one-off), so sendMessage creates it
@@ -13,6 +12,8 @@ export const AI_DRAFT_VARIANT_SENTINEL = "draft";
 
 /** Where an email variant's inline photos go (messagePresetVariants.inlinePhotos). Taken out of anything sent without them. */
 export const PHOTOS_MARKER = "{{photos}}";
+/** The rendered form of {{photos}} — lib/mailer.ts splits on this, never on template tags. */
+export { PHOTOS_SLOT } from "@/lib/template/context";
 
 /** A job he just finished near the agent's town (lib/recentWork.ts), or a nudge to the site with nothing nearby. */
 export const RECENT_WORK_MARKER = "{{recentWork}}";
@@ -25,64 +26,123 @@ export const RECENT_WORK_MARKER = "{{recentWork}}";
  */
 export const PORTFOLIO_LINK_MARKER = "{{portfolioLink}}";
 
+/** Extra values one path can provide beyond the legacy (name, address, city, officeClient, market) arguments. */
+export interface MessageRenderExtras {
+  /** Markets index, for {{area}} and prices (the call site no longer builds a market context itself). */
+  markets?: MarketIndex | null;
+  /** The send's market key (variant's market, else the listing's / agent's). */
+  marketKey?: Market | null;
+  /** Listing/agent state, for {{area}}/{{state}} when the market key doesn't decide it. */
+  listingState?: string | null;
+  variant?: string | null;
+  channel?: "sms" | "email" | null;
+  leadSection?: string | null;
+  featuredShoot?: boolean | null;
+  portfolioLink?: string | null;
+  recentWork?: string | null;
+  /** Rendered photos line for a preview; emails default to PHOTOS_SLOT. */
+  photos?: string | null;
+  /** Brokerage override (new-agent brand office); otherwise the agent's is used when supplied. */
+  office?: string | null;
+}
+
+export interface RenderedMessage {
+  text: string;
+}
+export interface RenderError {
+  error: string;
+}
+
+/** Compatibility: old templates spell this phrase out; the engine has one variable for it. */
+function normalizeBody(body: string): string {
+  return body.replaceAll("{{area}} as well as most of the state", "{{areaWholeState}}");
+}
+
 /**
- * Renders a preset variant body, substituting {{firstName}}, {{street}}
- * ({{streetLower}} for the same, all lowercase),
- * {{city}} and {{area}} — the per-city "where I work" phrase the AI drafts
- * use too ("in the Portland area", "here in Roseburg", "here around the
- * coast"; see areaPhrase). With no city it's "around Oregon" — and the
- * "{{area}} as well as most of the state" line becomes "around most of
- * Oregon" rather than naming the state twice.
- *
- * `market` (lib/areaPhrase.ts marketMessageContext, server side) brings the
- * market's own {{area}} wording and prices: {{photoPrice}}, {{videoPrice}},
- * {{dronePrice}}, {{bundlePrice}} ("$324"). Out of state, "{{area}} as well
- * as most of the state" drops the "most of the state" claim. Without it
- * (client previews) it's the home wording and the default prices.
+ * The value a template body would render to, or the error its send must show
+ * instead. Fail-closed: nothing with a missing value, unknown variable or a
+ * leftover {{/}}/undefined/NaN comes back as text.
  */
+export function tryRenderMessageBody(
+  body: string,
+  agentName: string | null,
+  address: string | null,
+  city: string | null = null,
+  officeClient: string | null = null,
+  market: BuildTemplateContextInput["marketContext"] = null,
+  extras: MessageRenderExtras = {}
+): RenderedMessage | RenderError {
+  const ctx = buildTemplateContext({
+    agent: { name: agentName, brokerage: extras.office },
+    listing: { address, city, state: extras.listingState },
+    marketContext: market,
+    market: extras.marketKey,
+    markets: extras.markets,
+    office: extras.office,
+    officeClient,
+    variant: extras.variant,
+    channel: extras.channel,
+    leadSection: extras.leadSection,
+    featuredShoot: extras.featuredShoot,
+    portfolioLink: extras.portfolioLink,
+    recentWork: extras.recentWork,
+    photos: extras.photos,
+  });
+  const r = renderTemplate(normalizeBody(body), ctx);
+  return r.ok ? { text: r.text } : { error: r.errors.join("; ") };
+}
+
+/** Strict form: throws instead of returning an error. Send paths use tryRenderMessageBody. */
 export function renderMessageBody(
   body: string,
   agentName: string | null,
   address: string | null,
   city: string | null = null,
   officeClient: string | null = null,
-  market: MarketMessageContext | null = null
+  market: BuildTemplateContextInput["marketContext"] = null,
+  extras: MessageRenderExtras = {}
 ): string {
-  const name = firstName(agentName);
-  const street = naturalStreetName(address) ?? "your property";
-  const cityName = city?.trim() ? city.trim() : "your area";
-  const area = market ? market.areaPhrase : areaPhrase(city);
-  const state = market?.stateName ?? "Oregon";
-  const prices = market?.prices ?? DEFAULT_PORTFOLIO_PRICES;
-  const wholeState =
-    market && !market.coversState
-      ? area ?? `around ${state}`
-      : area
-        ? `${area} as well as most of the state`
-        : `around most of ${state}`;
-  return body
-    .replaceAll("{{firstName}}", name ?? "there")
-    .replaceAll("{{street}}", street)
-    // All lowercase ("ne alberta st"), like it was typed on a phone (2026-12-01).
-    .replaceAll("{{streetLower}}", street.toLowerCase())
-    .replaceAll("{{city}}", cityName)
-    .replaceAll("{{area}} as well as most of the state", wholeState)
-    .replaceAll("{{area}}", area ?? `around ${state}`)
-    .replaceAll("{{photoPrice}}", formatPrice(prices.photo))
-    .replaceAll("{{videoPrice}}", formatPrice(prices.video))
-    .replaceAll("{{dronePrice}}", formatPrice(prices.drone))
-    .replaceAll("{{bundlePrice}}", formatPrice(prices.bundle))
-    .replaceAll("{{officeClient}}", firstName(officeClient) ?? "someone in your office");
+  const r = tryRenderMessageBody(body, agentName, address, city, officeClient, market, extras);
+  if ("error" in r) throw new Error(`Template render refused: ${r.error}`);
+  return r.text;
 }
 
 /**
- * Renders an email variant's subject line — only {{firstName}}, no
- * {{street}}, since subjects are short and the cold-compose flow (the only
- * place subjects are used) has no listing/address to fill one in with.
+ * Subject lines use the same engine and the same registry, but have no
+ * listing to fill {{street}} from. Anything they use must be in `extras` (or
+ * have a registry default); otherwise the subject fails closed.
  */
-export function renderSubject(subject: string, agentName: string | null): string {
-  const name = firstName(agentName);
-  return subject.replaceAll("{{firstName}}", name ?? "there");
+export function tryRenderSubject(
+  subject: string,
+  agentName: string | null,
+  extras: MessageRenderExtras = {}
+): RenderedMessage | RenderError {
+  const ctx = buildTemplateContext({
+    agent: { name: agentName, brokerage: extras.office },
+    listing: { state: extras.listingState },
+    market: extras.marketKey,
+    markets: extras.markets,
+    office: extras.office,
+    variant: extras.variant,
+    channel: extras.channel ?? "email",
+    leadSection: extras.leadSection,
+    featuredShoot: extras.featuredShoot,
+    portfolioLink: extras.portfolioLink,
+  });
+  const r = renderTemplate(subject, ctx);
+  return r.ok ? { text: r.text } : { error: r.errors.join("; ") };
+}
+
+export function renderSubject(subject: string, agentName: string | null, extras: MessageRenderExtras = {}): string {
+  const r = tryRenderSubject(subject, agentName, extras);
+  if ("error" in r) throw new Error(`Template render refused: ${r.error}`);
+  return r.text;
+}
+
+/** Fail a send whose text is already rendered (a composer edit) if it still contains a leak. */
+export function checkRenderedText(text: string, label = "Message"): string | null {
+  const error = renderedTextError(text);
+  return error ? `${label}: ${error}` : null;
 }
 
 // Seed copy for the two presets ensureDefaultPresets creates on first use —

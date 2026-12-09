@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { imessageLines } from "@/db/schema";
+import { dispatchDueRuns } from "@/lib/autoReply/dispatch";
 import { isInWindow } from "@/lib/autoOutreach/pacing";
 import { notifyLineOffline } from "@/lib/push";
 
@@ -21,6 +22,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const now = new Date();
+
+  // Auto replies are scheduled independently of a line being on auto_send
+  // (a manual line can still answer a reply); this is the browser-free
+  // dispatcher's second hook, after the bridge's own poll.
+  let autoReplies: Awaited<ReturnType<typeof dispatchDueRuns>> | null = null;
+  try {
+    autoReplies = await dispatchDueRuns(now);
+  } catch (err) {
+    console.error("auto-reply dispatch failed", err);
+  }
+
   const lines = await db.select().from(imessageLines).where(eq(imessageLines.autoSend, true));
   const notified: string[] = [];
   for (const line of lines) {
@@ -30,5 +42,5 @@ export async function GET(request: NextRequest) {
     await notifyLineOffline(line.phone, line.lastSeenAt, line.timeZone);
     notified.push(line.phone);
   }
-  return NextResponse.json({ checked: lines.length, notified });
+  return NextResponse.json({ checked: lines.length, notified, autoReplies });
 }

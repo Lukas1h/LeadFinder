@@ -1,7 +1,6 @@
 import { db } from "@/db";
 import { messagePresets, messagePresetVariants } from "@/db/schema";
-import { marketMessageContext } from "@/lib/areaPhrase";
-import { renderMessageBody } from "@/lib/messageTemplate";
+import { tryRenderMessageBody } from "@/lib/messageTemplate";
 import type { MarketIndex } from "@/lib/markets";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { AgentSegment } from "./segment";
@@ -180,19 +179,15 @@ export function renderColdTexts(
   templates: Map<string, string>,
   /** The markets, on the server: {{area}} and the prices come from the listing's market. */
   mk?: MarketIndex | null
-): { text1: string; text2: string; pitch: ColdPitch } {
+): { text1: string; text2: string; pitch: ColdPitch; error?: string } {
   const pitch = pickPitch(c, seg);
   const text1Name = COLD_TEXT1_PRESETS[c.trigger];
   const text2Name = COLD_PITCH_PRESETS[pitch];
   const body = (name: string) => templates.get(name) ?? COLD_FALLBACKS[name] ?? "";
-  // Without mk (a preview) it's the home wording and the default prices, as
-  // renderMessageBody does on the client.
-  const market = mk
-    ? marketMessageContext(mk, { city: c.listing.city, state: c.listing.state }, c.market)
-    : null;
-  return {
-    text1: renderMessageBody(body(text1Name), c.agent.name, c.listing.address, c.listing.city, null, market),
-    text2: renderMessageBody(body(text2Name), c.agent.name, c.listing.address, c.listing.city, null, market),
-    pitch,
-  };
+  const extras = { markets: mk ?? null, marketKey: c.market, listingState: c.listing.state, channel: "sms" as const };
+  const text1 = tryRenderMessageBody(body(text1Name), c.agent.name, c.listing.address, c.listing.city, null, null, extras);
+  const text2 = tryRenderMessageBody(body(text2Name), c.agent.name, c.listing.address, c.listing.city, null, null, extras);
+  if ("error" in text1) return { text1: text1.error, text2: "", pitch, error: text1.error };
+  if ("error" in text2) return { text1: text1.text, text2: text2.error, pitch, error: text2.error };
+  return { text1: text1.text, text2: text2.text, pitch };
 }

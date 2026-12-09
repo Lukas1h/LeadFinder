@@ -18,7 +18,7 @@ import { logInteraction, resolvePendingInteraction, startPendingInteraction } fr
 import { markSendReply } from "@/app/messaging/replyActions";
 import { markLatestSendResponded, setAgentRelationshipStatus } from "@/lib/agentIdentity";
 import { EMAIL_RE, normalizeEmail, normalizePhone } from "@/lib/normalize";
-import { classifyReply, type ReplyClassification, type ReplyIntent } from "@/lib/replyIntent";
+import { classifyReply, type ReplyClassification } from "@/lib/replyIntent";
 import { toE164 } from "@/lib/phoneLineType";
 import { notifyImessageReply } from "@/lib/push";
 import { LUKAS_PHONES } from "@/lib/lukasPhones";
@@ -57,6 +57,16 @@ export interface BridgeIncomingMessage {
   error?: number;
 }
 
+/** A cold first reply the route should evaluate once the bridge has its ack. */
+export interface PendingAutoReply {
+  line: ImessageLine;
+  agentId: string;
+  handle: string;
+  messageId: string;
+  inboundAt: Date;
+  relationshipBefore: AgentRelationshipStatus;
+}
+
 export interface IngestBridgeResult {
   /** Every row accepted (new or re-sent). */
   stored: number;
@@ -68,6 +78,12 @@ export interface IngestBridgeResult {
   loggedOutbound: number;
   /** Inbound rows that created (or joined) a reply interaction. */
   loggedInbound: number;
+  /**
+   * First replies to cold texts (lib/autoReply/trigger.ts). The route runs
+   * these in next/server after() so the bridge's 10 s poll isn't held by two
+   * Gemini calls; it's an internal field, not part of the bridge response.
+   */
+  autoReplies: PendingAutoReply[];
 }
 
 /** A bridge/manual-input problem the route should answer with a 4xx rather than a 500. */
@@ -394,14 +410,6 @@ async function classifyInboundBurst(
     .reverse()
     .join("\n");
   const classification = classifyReply(text);
-
-  // The newest row ends the burst; that's where the inbox reads it from.
-  if (rows[0]) {
-    await db
-      .update(imessageMessages)
-      .set({ intent: classification.intent, intentEmail: classification.email })
-      .where(eq(imessageMessages.id, rows[0].id));
-  }
   return { text, classification };
 }
 
@@ -537,25 +545,37 @@ async function recordInboundReply(
   return true;
 }
 
+/** The fields both the inbox classifier and lib/autoReply/stop.ts provide. */
+export interface AutoDeclineInput {
+  agentId: string;
+  agentName?: string | null;
+  relationshipStatus: AgentRelationshipStatus;
+  handle: string;
+  sentAt: Date;
+  body: string | null;
+  /** The joined first-reply burst, for the "Auto-declined: …" note. */
+  burstText: string;
+}
+
 /**
- * A reply classified "decline" (lib/replyIntent.ts): mark the agent and their
- * latest send exactly as the app's "Declined" button does — markSendReply, so
+ * A reply classified decline/stop/hostile: mark the agent and their latest
+ * send exactly as the app's "Declined" button does — markSendReply, so
  * worked_once/regular clients are not downgraded — but log the interaction as
  * "Auto-declined: <first 80 chars>" rather than a warmed-up conversation.
+ *
+ * Shared by the inbox's existing reply classifier and the auto-reply pipeline's
+ * STOP path, so the two can't drift. Returns whether this call created the
+ * interaction (false when an earlier bubble of the burst already did).
  */
-async function recordDeclinedReply(
-  message: NormalizedMessage,
-  agent: HandleAgent,
-  burstText: string
-): Promise<boolean> {
-  const existing = await findBurstInteraction(agent.id, message.handle, message.sentAt, true);
+export async function autoDeclineInboundReply(input: AutoDeclineInput): Promise<boolean> {
+  const existing = await findBurstInteraction(input.agentId, input.handle, input.sentAt, true);
   if (existing) {
-    await appendToBurst(existing, message.body?.trim() ?? null, AUTO_DECLINED_PREFIX);
+    await appendToBurst(existing, input.body?.trim() ?? null, AUTO_DECLINED_PREFIX);
     return false;
   }
 
-  const note = `${AUTO_DECLINED_PREFIX} ${oneLine(burstText).slice(0, 80) || "(no text)"}`;
-  const send = await latestSendBefore(agent.id, message.sentAt);
+  const note = `${AUTO_DECLINED_PREFIX} ${oneLine(input.burstText).slice(0, 80) || "(no text)"}`;
+  const send = await latestSendBefore(input.agentId, input.sentAt);
 
   if (send) {
     const started = new Date();
@@ -569,7 +589,7 @@ async function recordDeclinedReply(
         .from(agentInteractions)
         .where(
           and(
-            eq(agentInteractions.agentId, agent.id),
+            eq(agentInteractions.agentId, input.agentId),
             eq(agentInteractions.channel, "text"),
             eq(agentInteractions.direction, "inbound"),
             eq(agentInteractions.note, "Replied: not interested."),
@@ -581,7 +601,7 @@ async function recordDeclinedReply(
       if (logged) {
         await db
           .update(agentInteractions)
-          .set({ note, occurredAt: message.sentAt })
+          .set({ note, occurredAt: input.sentAt })
           .where(eq(agentInteractions.id, logged.id));
       }
       return true;
@@ -590,19 +610,35 @@ async function recordDeclinedReply(
 
   // No send to credit (or no agent on it): still record the decline.
   await db.insert(agentInteractions).values({
-    agentId: agent.id,
+    agentId: input.agentId,
     listingId: send?.listingId ?? null,
     channel: "text",
     direction: "inbound",
     note,
-    occurredAt: message.sentAt,
+    occurredAt: input.sentAt,
     source: "app",
   });
-  await markLatestSendResponded(agent.id, message.sentAt);
-  if (!CLIENT_STATUSES.includes(agent.relationshipStatus)) {
-    await setAgentRelationshipStatus(agent.id, "declined");
+  await markLatestSendResponded(input.agentId, input.sentAt);
+  if (!CLIENT_STATUSES.includes(input.relationshipStatus)) {
+    await setAgentRelationshipStatus(input.agentId, "declined");
   }
   return true;
+}
+
+async function recordDeclinedReply(
+  message: NormalizedMessage,
+  agent: HandleAgent,
+  burstText: string
+): Promise<boolean> {
+  return autoDeclineInboundReply({
+    agentId: agent.id,
+    agentName: agent.name,
+    relationshipStatus: agent.relationshipStatus,
+    handle: message.handle,
+    sentAt: message.sentAt,
+    body: message.body,
+    burstText,
+  });
 }
 
 /**
@@ -653,7 +689,7 @@ export async function ingestBridgeMessages(
   }
   const rows = [...byGuid.values()];
   if (rows.length === 0) {
-    return { stored: 0, inserted: 0, linkedOutbox: 0, loggedOutbound: 0, loggedInbound: 0 };
+    return { stored: 0, inserted: 0, linkedOutbox: 0, loggedOutbound: 0, loggedInbound: 0, autoReplies: [] };
   }
 
   const existingRows = await db
@@ -693,6 +729,7 @@ export async function ingestBridgeMessages(
   let linkedOutbox = 0;
   let loggedOutbound = 0;
   let loggedInbound = 0;
+  const autoReplies: PendingAutoReply[] = [];
 
   // --- Outbound: link what an outbox row sent, log what Lukas typed himself ---
   const outbound = rows.filter((row) => row.direction === "out");
@@ -810,14 +847,28 @@ export async function ingestBridgeMessages(
     if (agent) {
       try {
         // What the whole burst says (not just this bubble) decides the
-        // bookkeeping: a decline is auto-recorded, a yes/address is only a UI
-        // suggestion in the inbox.
+        // bookkeeping: a decline is auto-recorded; the auto-reply pipeline
+        // reads a cold first reply and (in shadow/approve/live) records a run.
         const burst = await classifyInboundBurst(line.id, message.handle, message.sentAt);
         if (burst.classification.email) await saveReplyEmail(agent.id, burst.classification.email);
         // Auto-decline only answers to cold outreach: the rules were fitted on
         // first replies, and inside a live conversation "I'm good with that
         // price" would read as a decline. A warm agent's "no" is Lukas's call.
         const coldReply = agent.relationshipStatus === "cold" || agent.relationshipStatus === "ignored";
+        const messageId = idByGuid.get(message.guid);
+        if (messageId && coldReply) {
+          // The reply run itself never sends; it records what the market's
+          // auto_reply_mode would do. The route runs this after the bridge's
+          // ack (next/server after), so two Gemini calls don't hold the poll.
+          autoReplies.push({
+            line,
+            agentId: agent.id,
+            handle: message.handle,
+            messageId,
+            inboundAt: message.sentAt,
+            relationshipBefore: agent.relationshipStatus,
+          });
+        }
         const logged =
           burst.classification.intent === "decline" && coldReply
             ? await recordDeclinedReply(message, agent, burst.text)
@@ -847,6 +898,7 @@ export async function ingestBridgeMessages(
     linkedOutbox,
     loggedOutbound,
     loggedInbound,
+    autoReplies,
   };
 }
 
@@ -884,8 +936,6 @@ export interface InboxConversation {
   lastBody: string | null;
   lastDirection: string;
   unread: number;
-  /** lib/replyIntent.ts's read of the newest inbound burst (null before the classifier ran). */
-  lastInboundIntent: ReplyIntent | null;
 }
 
 export interface InboxConversations {
@@ -921,12 +971,6 @@ interface CountRow {
   relationship_status: AgentRelationshipStatus | null;
 }
 
-interface IntentRow {
-  line_id: string;
-  handle: string;
-  intent: string | null;
-}
-
 function toDate(value: string | Date): Date {
   return value instanceof Date ? value : new Date(value);
 }
@@ -945,11 +989,8 @@ function conversationKey(lineId: string, handle: string): string {
  */
 export async function listConversations(options: { lineId?: string } = {}): Promise<InboxConversations> {
   const lineFilter = options.lineId ? sql`where m.line_id = ${options.lineId}` : sql``;
-  const intentFilter = options.lineId
-    ? sql`where m.line_id = ${options.lineId} and m.direction = 'in'`
-    : sql`where m.direction = 'in'`;
 
-  const [latestResult, countResult, intentResult] = await Promise.all([
+  const [latestResult, countResult] = await Promise.all([
     db.execute(sql`
       select distinct on (m.line_id, m.handle)
         m.line_id,
@@ -985,24 +1026,10 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
       ) c
       left join agents a on a.id = c.agent_id
     `),
-    // One row per conversation: the intent on its newest inbound bubble (the
-    // ingest writes it there, lib/replyIntent.ts).
-    db.execute(sql`
-      select distinct on (m.line_id, m.handle)
-        m.line_id,
-        m.handle,
-        m.intent
-      from imessage_messages m
-      ${intentFilter}
-      order by m.line_id, m.handle, m.sent_at desc, m.id desc
-    `),
   ]);
 
   const latestByKey = new Map(
     (latestResult.rows as unknown as LatestRow[]).map((row) => [conversationKey(row.line_id, row.handle), row] as const)
-  );
-  const intentByKey = new Map(
-    (intentResult.rows as unknown as IntentRow[]).map((row) => [conversationKey(row.line_id, row.handle), row.intent] as const)
   );
 
   const cold: ColdConversation[] = [];
@@ -1041,7 +1068,6 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
       lastBody: latest.last_body,
       lastDirection: latest.direction,
       unread: Number(row.unread),
-      lastInboundIntent: (intentByKey.get(conversationKey(row.line_id, row.handle)) ?? null) as ReplyIntent | null,
     });
   }
 

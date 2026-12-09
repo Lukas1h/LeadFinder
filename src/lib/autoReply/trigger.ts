@@ -1,0 +1,462 @@
+import { and, asc, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
+import { db } from "@/db";
+import {
+  agents,
+  imessageMessages,
+  imessageOutbox,
+  listings,
+  markets,
+  messageSends,
+  portfolioLinks,
+  replyRules,
+  replyRuns,
+  type AgentRelationshipStatus,
+  type ImessageLine,
+  type ReplyRunStatus,
+} from "@/db/schema";
+import { brokerageForAgent } from "@/lib/agentBrokerage";
+import { isBigBrokerage } from "@/lib/bigBrokerages";
+import { broadcastPush } from "@/lib/push";
+import { localTime } from "./modes";
+import { isLowConfidence, shouldDoNotContact } from "./intents";
+import { decideRun, type SendWindow } from "./modes";
+import { pickCandidate } from "./pick";
+import { readReply } from "./read";
+import { renderMatchedCandidates } from "./renderDb";
+import { gatherCandidates } from "./rules";
+import { markDoNotContact } from "./stop";
+import type { ExchangeMessage } from "./types";
+
+/**
+ * Step 1/8 of the reply pipeline: decide whether this inbound burst is the
+ * first reply to a cold text on an automated line, then read it, match rules,
+ * render candidates, pick one, and record the run in the market's mode.
+ *
+ * Called from the bridge ingest (lib/imessageInbox.ts) after the bubbles are
+ * stored. Nothing here sends: a live run is only scheduled, and
+ * lib/autoReply/dispatch.ts sends due ones. The run row is the durable record.
+ */
+
+export interface EvaluateInboundInput {
+  line: ImessageLine;
+  agentId: string;
+  handle: string;
+  /** The inbound bubble the bridge just reported. The newest bubble of the burst runs the evaluation. */
+  messageId: string;
+  inboundAt: Date;
+  /** The agent's status before ingest warms them; only cold/ignored agents are answered. */
+  relationshipBefore: AgentRelationshipStatus;
+}
+
+const FIRST_REPLY = "first_reply";
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Same burst window the inbox uses: a reply's bubbles land within ten minutes. */
+const BURST_WINDOW_MS = 10 * 60 * 1000;
+const MAX_EXCHANGE_MESSAGES = 60;
+const ACTIVE_LISTING_STATUSES = new Set(["new", "saved", "contacted", "replied", "quoted"]);
+
+function inboxUrl(lineId: string, handle: string): string {
+  return `/inbox?line=${encodeURIComponent(lineId)}&h=${encodeURIComponent(handle)}`;
+}
+
+function chosenPreview(candidate: { steps: { type: string; text?: string; body?: string; subject?: string }[] }): string {
+  for (const step of candidate.steps) {
+    if (step.type === "text" && step.text) return step.text.replace(/\s+/g, " ").slice(0, 120);
+    if (step.type === "email" && step.body) return `Email: ${step.subject ?? ""}`.trim();
+  }
+  return "A reply is ready.";
+}
+
+async function notify(title: string, body: string, url: string): Promise<void> {
+  try {
+    await broadcastPush({ title, body, url });
+  } catch (err) {
+    // A missing VAPID key or a dead subscription must never fail the run.
+    console.error("autoReply push failed", err);
+  }
+}
+
+export async function evaluateInboundReply(input: EvaluateInboundInput): Promise<{ runId: string | null }> {
+  let runId: string | null = null;
+  try {
+    const line = input.line;
+    if (!line.marketKey || input.handle.includes("@")) return { runId: null };
+
+    const [market] = await db
+      .select({ key: markets.key, label: markets.label, mode: markets.autoReplyMode })
+      .from(markets)
+      .where(eq(markets.key, line.marketKey));
+    if (!market || market.mode === "off") return { runId: null };
+
+    const [newest] = await db
+      .select({ id: imessageMessages.id, sentAt: imessageMessages.sentAt, body: imessageMessages.body })
+      .from(imessageMessages)
+      .where(
+        and(
+          eq(imessageMessages.lineId, line.id),
+          eq(imessageMessages.handle, input.handle),
+          eq(imessageMessages.direction, "in")
+        )
+      )
+      .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
+      .limit(1);
+    // The bridge reports a burst bubble by bubble. Only the newest one runs the
+    // evaluation, so a three-line reply is read and answered once.
+    if (!newest || newest.id !== input.messageId) return { runId: null };
+
+    const [lastOutbound] = await db
+      .select({ sentAt: imessageMessages.sentAt })
+      .from(imessageMessages)
+      .where(
+        and(
+          eq(imessageMessages.lineId, line.id),
+          eq(imessageMessages.handle, input.handle),
+          eq(imessageMessages.direction, "out"),
+          lte(imessageMessages.sentAt, newest.sentAt)
+        )
+      )
+      .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
+      .limit(1);
+    if (!lastOutbound) return { runId: null };
+
+    const burstStart = new Date(Math.max(newest.sentAt.getTime() - DAY_MS, lastOutbound.sentAt.getTime()));
+
+    // Any inbound older than this burst means the agent already answered at
+    // some point (even if automation was off then), so this isn't the first
+    // reply. Later automated follow-up flows get their own rule keys; this one
+    // only handles the first answer to a cold text.
+    const earlierBurstCutoff = new Date(newest.sentAt.getTime() - BURST_WINDOW_MS);
+    const [earlierInbound] = await db
+      .select({ id: imessageMessages.id })
+      .from(imessageMessages)
+      .where(
+        and(
+          eq(imessageMessages.lineId, line.id),
+          eq(imessageMessages.handle, input.handle),
+          eq(imessageMessages.direction, "in"),
+          lt(imessageMessages.sentAt, earlierBurstCutoff)
+        )
+      )
+      .limit(1);
+    if (earlierInbound) return { runId: null };
+
+    if (input.relationshipBefore !== "cold" && input.relationshipBefore !== "ignored") {
+      return { runId: null };
+    }
+
+    const [agent] = await db
+      .select({
+        id: agents.id,
+        name: agents.name,
+        email: agents.email,
+        brokerage: agents.brokerage,
+        homeCity: agents.homeCity,
+        licenseState: agents.licenseState,
+        newAgentAddedAt: agents.newAgentAddedAt,
+        relationshipStatus: agents.relationshipStatus,
+      })
+      .from(agents)
+      .where(eq(agents.id, input.agentId));
+    if (!agent) return { runId: null };
+
+    // Which cold text is being answered: the auto_cold outbox row, or the
+    // message_sends row a confirmed cold text created (record.ts). Newest wins
+    // when both exist.
+    const [coldOutbox] = await db
+      .select({
+        id: imessageOutbox.id,
+        createdAt: imessageOutbox.createdAt,
+        sentAt: imessageOutbox.sentAt,
+        presetId: imessageOutbox.presetId,
+        variantId: imessageOutbox.variantId,
+        listingId: imessageOutbox.listingId,
+      })
+      .from(imessageOutbox)
+      .where(
+        and(
+          eq(imessageOutbox.lineId, line.id),
+          eq(imessageOutbox.recipientPhone, input.handle),
+          eq(imessageOutbox.kind, "auto_cold"),
+          inArray(imessageOutbox.status, ["sent", "sending"]),
+          lte(imessageOutbox.createdAt, newest.sentAt)
+        )
+      )
+      .orderBy(desc(imessageOutbox.createdAt))
+      .limit(1);
+
+    const [coldSend] = await db
+      .select({
+        id: messageSends.id,
+        sentAt: messageSends.sentAt,
+        presetId: messageSends.presetId,
+        variantId: messageSends.variantId,
+        listingId: messageSends.listingId,
+      })
+      .from(messageSends)
+      .where(
+        and(
+          eq(messageSends.agentId, agent.id),
+          eq(messageSends.channel, "sms"),
+          lte(messageSends.sentAt, newest.sentAt)
+        )
+      )
+      .orderBy(desc(messageSends.sentAt))
+      .limit(1);
+
+    const outboxAt = coldOutbox ? coldOutbox.sentAt ?? coldOutbox.createdAt : null;
+    const sendAt = coldSend?.sentAt ?? null;
+    const useOutbox = outboxAt != null && (sendAt == null || outboxAt.getTime() >= sendAt.getTime());
+    const coldPresetId = useOutbox ? coldOutbox?.presetId ?? null : coldSend?.presetId ?? null;
+    const coldVariantId = useOutbox ? coldOutbox?.variantId ?? null : coldSend?.variantId ?? null;
+    const coldListingId = useOutbox ? coldOutbox?.listingId ?? null : coldSend?.listingId ?? null;
+    const coldAt = useOutbox ? outboxAt : sendAt;
+    if (!coldAt) return { runId: null };
+
+    const [priorRun] = await db
+      .select({ id: replyRuns.id, status: replyRuns.status })
+      .from(replyRuns)
+      .where(
+        and(
+          eq(replyRuns.lineId, line.id),
+          eq(replyRuns.handle, input.handle),
+          eq(replyRuns.flowStep, FIRST_REPLY)
+        )
+      )
+      .orderBy(desc(replyRuns.createdAt))
+      .limit(1);
+    if (priorRun) {
+      // A new inbound invalidates a queued or awaiting reply: cancel it and
+      // re-run over the whole exchange, as the design asks.
+      if (priorRun.status === "awaiting_approval" || priorRun.status === "scheduled") {
+        await db
+          .update(replyRuns)
+          .set({ status: "cancelled", decidedAt: new Date() })
+          .where(eq(replyRuns.id, priorRun.id));
+      } else {
+        return { runId: null };
+      }
+    }
+
+    const exchangeStart = new Date(Math.min(coldAt.getTime(), burstStart.getTime()));
+    const rawExchange = await db
+      .select({
+        direction: imessageMessages.direction,
+        body: imessageMessages.body,
+        sentAt: imessageMessages.sentAt,
+      })
+      .from(imessageMessages)
+      .where(
+        and(
+          eq(imessageMessages.lineId, line.id),
+          eq(imessageMessages.handle, input.handle),
+          gte(imessageMessages.sentAt, exchangeStart),
+          lte(imessageMessages.sentAt, newest.sentAt)
+        )
+      )
+      .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
+      .limit(MAX_EXCHANGE_MESSAGES);
+    const exchange: ExchangeMessage[] = rawExchange
+      .reverse()
+      .map((row) => ({
+        direction: row.direction === "in" ? ("in" as const) : ("out" as const),
+        body: row.body,
+        sentAt: row.sentAt,
+      }));
+
+    const [run] = await db
+      .insert(replyRuns)
+      .values({
+        lineId: line.id,
+        agentId: agent.id,
+        handle: input.handle,
+        messageId: newest.id,
+        flowStep: FIRST_REPLY,
+        mode: market.mode,
+        status: "evaluating",
+      })
+      .returning({ id: replyRuns.id });
+    runId = run.id;
+
+    const brokerage = await brokerageForAgent(agent.id, agent.brokerage);
+
+    // Listing context: the cold text's listing first, else the agent's newest
+    // open one. "Active listing" is any listing still in the working pipeline.
+    const agentListings = await db
+      .select({
+        id: listings.id,
+        address: listings.address,
+        city: listings.city,
+        state: listings.state,
+        status: listings.status,
+      })
+      .from(listings)
+      .where(eq(listings.agentId, agent.id))
+      .orderBy(desc(listings.foundAt))
+      .limit(20);
+    let primaryListing = coldListingId ? agentListings.find((row) => row.id === coldListingId) ?? null : null;
+    if (!primaryListing && coldListingId) {
+      const [row] = await db
+        .select({
+          id: listings.id,
+          address: listings.address,
+          city: listings.city,
+          state: listings.state,
+          status: listings.status,
+        })
+        .from(listings)
+        .where(eq(listings.id, coldListingId));
+      primaryListing = row ?? null;
+    }
+    primaryListing ??= agentListings[0] ?? null;
+
+    const [portfolioLink] = await db
+      .select({ id: portfolioLinks.id })
+      .from(portfolioLinks)
+      .where(eq(portfolioLinks.agentId, agent.id))
+      .limit(1);
+
+    const context = {
+      agentName: agent.name,
+      brokerage,
+      address: primaryListing?.address ?? null,
+      city: primaryListing?.city ?? agent.homeCity,
+      marketLabel: market.label,
+      linePhone: line.phone,
+    };
+    const read = await readReply(exchange, context);
+
+    const local = localTime(newest.sentAt, line.timeZone);
+    const facts = {
+      intent: read?.intent ?? "other",
+      market: line.marketKey,
+      lineId: line.id,
+      coldPresetId,
+      coldVariantId,
+      bigBrokerage: isBigBrokerage(brokerage),
+      hasActiveListing: agentListings.some((row) => ACTIVE_LISTING_STATUSES.has(row.status)),
+      newAgent: agent.newAgentAddedAt != null,
+      hasPortfolioLink: !!portfolioLink,
+      hasEmail: !!agent.email?.trim(),
+      messageHasEmail: !!read?.email,
+      weekday: local.weekday,
+      localMinute: local.minute,
+      replyMinutes: Math.max(0, Math.round((newest.sentAt.getTime() - lastOutbound.sentAt.getTime()) / 60000)),
+    };
+
+    const rules = await db
+      .select()
+      .from(replyRules)
+      .where(and(eq(replyRules.enabled, true), eq(replyRules.flowStep, FIRST_REPLY)))
+      .orderBy(asc(replyRules.position), asc(replyRules.createdAt));
+
+    const gathered = gatherCandidates(rules, facts);
+
+    const renderContext = {
+      agentId: agent.id,
+      agentName: agent.name,
+      agentEmail: agent.email,
+      agentBrokerage: brokerage,
+      address: primaryListing?.address ?? null,
+      city: primaryListing?.city ?? agent.homeCity,
+      state: primaryListing?.state ?? agent.licenseState,
+      marketKey: line.marketKey,
+      readEmail: read?.email ?? null,
+    };
+    const rendered = await renderMatchedCandidates(gathered.candidates, renderContext);
+
+    // STOP / hostile never gets a reply and is recorded by the same path the
+    // inbox's auto-decline uses.
+    const doNotContact = !!read && shouldDoNotContact(read);
+    if (read && doNotContact) {
+      await markDoNotContact({
+        agentId: agent.id,
+        agentName: agent.name,
+        relationshipStatus: input.relationshipBefore,
+        handle: input.handle,
+        sentAt: newest.sentAt,
+        body: newest.body,
+        burstText: exchange
+          .filter((row) => row.direction === "in")
+          .map((row) => row.body?.trim())
+          .filter((body): body is string => !!body)
+          .join("\n"),
+      });
+    }
+
+    // No second call when there is nothing to choose from, the read is too
+    // uncertain to answer, a rule hands this to Lukas, or the agent asked not
+    // to be contacted. The decision below flags/do-not-contacts those.
+    const pick =
+      read && !isLowConfidence(read) && !doNotContact && !gathered.handoff && rendered.candidates.length > 0
+        ? await pickCandidate(exchange, rendered.candidates, context)
+        : null;
+
+    const window: SendWindow = {
+      sendDays: line.sendDays,
+      sendStartMinute: line.sendStartMinute,
+      sendEndMinute: line.sendEndMinute,
+      timeZone: line.timeZone,
+    };
+    const decision = decideRun({
+      mode: market.mode,
+      read,
+      candidateCount: rendered.candidates.length,
+      handoff: gathered.handoff,
+      pick,
+      now: new Date(),
+      window,
+    });
+
+    const chosenIndex =
+      decision.status === "shadow" || decision.status === "awaiting_approval" || decision.status === "scheduled"
+        ? pick?.choice ?? null
+        : null;
+    const chosen = chosenIndex == null ? null : rendered.candidates[chosenIndex] ?? null;
+
+    await db
+      .update(replyRuns)
+      .set({
+        read: (read as unknown as Record<string, unknown> | null) ?? null,
+        ruleIds: gathered.ruleIds,
+        candidates: rendered.candidates as unknown[],
+        chosenIndex,
+        aiReason: pick?.reason ?? null,
+        flagReason: decision.flagReason ?? null,
+        status: decision.status as ReplyRunStatus,
+        scheduledFor: decision.scheduledFor ?? null,
+        decidedAt: new Date(),
+      })
+      .where(eq(replyRuns.id, run.id));
+
+    const name = agent.name || input.handle;
+    const url = inboxUrl(line.id, input.handle);
+    if (decision.status === "flagged") {
+      await notify("Reply needs you", `${name}: ${decision.flagReason ?? "Auto reply flagged"}`, url);
+    } else if (decision.status === "awaiting_approval" && chosen) {
+      await notify("Reply ready to approve", `${name}: ${chosenPreview(chosen)}`, url);
+    }
+    if (read?.hostile) {
+      await notify(`Hostile reply from ${name}`, "The agent was marked do-not-contact. Nothing was sent.", url);
+    }
+
+    return { runId: run.id };
+  } catch (err) {
+    console.error("autoReply trigger failed", err);
+    if (runId) {
+      try {
+        await db
+          .update(replyRuns)
+          .set({
+            status: "flagged" as ReplyRunStatus,
+            flagReason: `Evaluation failed: ${err instanceof Error ? err.message : String(err)}`,
+            decidedAt: new Date(),
+          })
+          .where(eq(replyRuns.id, runId));
+      } catch (updateError) {
+        console.error("autoReply trigger: couldn't flag the run", updateError);
+      }
+      await notify("Reply needs you", "The auto-reply evaluation failed. Check the inbox.", inboxUrl(input.line.id, input.handle));
+    }
+    return { runId };
+  }
+}

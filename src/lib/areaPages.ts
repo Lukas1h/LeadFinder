@@ -2,6 +2,8 @@ import { cache } from "react";
 import type { PortfolioContent, PortfolioListing } from "@/db/schema";
 import { templateForArea } from "@/app/portfolio-links/actions";
 import { finishedJobs } from "@/lib/portfolioJobs";
+import { getMarkets } from "@/lib/marketsData";
+import { stateName, type MarketDef } from "@/lib/markets";
 
 /**
  * Public area pages (Lukas, 2026-11-29): one per area Hahn Media serves, at
@@ -128,8 +130,56 @@ export const AREA_PAGES: AreaPage[] = [
   },
 ];
 
-export function getAreaPage(slug: string): AreaPage | null {
-  return AREA_PAGES.find((a) => a.slug === slug) ?? null;
+export function getAreaPage(slug: string): Promise<AreaPage | null> {
+  return loadAreaPage(slug);
+}
+
+/**
+ * The page a market row points at (`markets.area_slug` + `area_page`), with
+ * the constant above filling the fields the jsonb doesn't carry (area, label,
+ * template town). Null when no market claims the slug.
+ */
+function areaPageFromMarket(m: MarketDef, fallback: AreaPage | null): AreaPage | null {
+  if (!m.areaSlug) return null;
+  const p = m.areaPage;
+  const label = fallback?.label ?? m.label;
+  return {
+    slug: m.areaSlug,
+    // "in {area}" on the page; the jsonb holds the SEO fields, not this line.
+    area: fallback?.area ?? m.portfolioArea ?? `the ${m.label} area`,
+    templateTown: fallback?.templateTown ?? m.base?.name.toLowerCase() ?? null,
+    title: p?.title ?? fallback?.title ?? `${label} | Hahn Media`,
+    description: p?.description ?? fallback?.description ?? "",
+    towns:
+      p?.towns ??
+      fallback?.towns ??
+      Object.keys(m.cities).map((t) => t.replace(/\b\w/g, (c) => c.toUpperCase())),
+    region: p?.region ?? fallback?.region ?? stateName(m.state),
+    intro: p?.intro ?? fallback?.intro ?? "",
+    label,
+  };
+}
+
+async function loadAreaPage(slug: string): Promise<AreaPage | null> {
+  const fallback = AREA_PAGES.find((a) => a.slug === slug) ?? null;
+  const mk = await getMarkets();
+  const row = mk.all.find((m) => m.areaSlug === slug);
+  return row ? areaPageFromMarket(row, fallback) : fallback;
+}
+
+/**
+ * Every area page the site serves: the market rows first (in market order),
+ * then any constant page no market has claimed yet. For the footer links and
+ * the main site's sitemap.
+ */
+export async function areaPageLinks(): Promise<AreaPage[]> {
+  const mk = await getMarkets();
+  const fromRows = mk.all
+    .filter((m) => m.areaSlug)
+    .map((m) => areaPageFromMarket(m, AREA_PAGES.find((a) => a.slug === m.areaSlug) ?? null))
+    .filter((p): p is AreaPage => p != null);
+  const claimed = new Set(fromRows.map((p) => p.slug));
+  return [...fromRows, ...AREA_PAGES.filter((p) => !claimed.has(p.slug))];
 }
 
 /** Same count a portfolio link is prefilled with (portfolio-links/actions.ts). */

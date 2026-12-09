@@ -17,7 +17,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ slug
   const name = req.nextUrl.searchParams.get("name");
   if (!bookingId || !name) return NextResponse.json({ error: "bookingId and name are required" }, { status: 400 });
 
-  const page = getAreaPage(slug);
+  const page = await getAreaPage(slug);
   const referenced = page ? (await areaPageContent(page)).listings?.some((l) => l.bookingId === bookingId) : false;
   if (!referenced) return NextResponse.json({ error: "Not found" }, { status: 404 });
 

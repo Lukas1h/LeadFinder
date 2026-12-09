@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata, Viewport } from "next";
-import { AREA_PAGES, areaPageContent, getAreaPage } from "@/lib/areaPages";
+import { areaPageContent, areaPageLinks, getAreaPage } from "@/lib/areaPages";
 import { AGENT_PAGE_PHOTOS } from "@/lib/agentPage";
 import { INSTAGRAM_URL, PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
 import { AgentPageView } from "@/app/portfolio/[slug]/view";
@@ -15,7 +15,7 @@ export const viewport: Viewport = { themeColor: "#ffffff" };
 const canonical = (slug: string) => `https://www.lukashahn.media/${slug}`;
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
-  const page = getAreaPage((await params).slug);
+  const page = await getAreaPage((await params).slug);
   if (!page) return {};
   const c = await areaPageContent(page);
   const src = c.ogImage || (AGENT_PAGE_PHOTOS.find((p) => p.key === c.leadPhoto) ?? AGENT_PAGE_PHOTOS[0]).src;
@@ -37,9 +37,10 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
  * <town>". Not tracked — there's no agent behind a visit.
  */
 export default async function AreaPage({ params }: { params: Promise<{ slug: string }> }) {
-  const page = getAreaPage((await params).slug);
+  const page = await getAreaPage((await params).slug);
   if (!page) notFound();
   const content = await areaPageContent(page);
+  const links = await areaPageLinks();
   const url = canonical(page.slug);
   const jsonLd = {
     "@context": "https://schema.org",
@@ -73,7 +74,7 @@ export default async function AreaPage({ params }: { params: Promise<{ slug: str
         intro={page.intro}
         homeHref="/"
         bookHref={`/book?a=${page.slug}`}
-        areaLinks={AREA_PAGES.filter((a) => a.slug !== page.slug).map((a) => ({ href: `/${a.slug}`, label: a.label }))}
+        areaLinks={links.filter((a) => a.slug !== page.slug).map((a) => ({ href: `/${a.slug}`, label: a.label }))}
       />
     </>
   );

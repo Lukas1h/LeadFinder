@@ -13,7 +13,7 @@ import {
   type AgentMatchSummary,
 } from "@/app/agents/matchActions";
 import type { PresetOption } from "@/app/messageActions";
-import { renderMessageBody, renderSubject } from "@/lib/messageTemplate";
+import { tryRenderMessageBody, tryRenderSubject } from "@/lib/messageTemplate";
 import { formatDate, formatPhone } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -105,10 +105,22 @@ function ComposeEmailForm({ recipient, onSent }: { recipient?: ComposeRecipient;
 
   const selected = presets.find((p) => p.presetId === selectedPresetId) ?? null;
 
+  function templateText(option: PresetOption | null, currentName: string | null) {
+    if (!option) return { subject: "", body: "" };
+    if (option.error) return { subject: `Template error: ${option.error}`, body: `Template error: ${option.error}` };
+    const subject = tryRenderSubject(option.subject ?? "", currentName || null, { channel: "email" });
+    const body = tryRenderMessageBody(option.text, currentName || null, null, null, null, null, { channel: "email" });
+    return {
+      subject: "text" in subject ? subject.text : `Template error: ${subject.error}`,
+      body: "text" in body ? body.text : `Template error: ${body.error}`,
+    };
+  }
+
   function applyTemplate(option: PresetOption | null, currentName: string) {
     setContentEdited(false);
-    setSubject(option ? renderSubject(option.subject ?? "", currentName || null) : "");
-    setBody(option ? renderMessageBody(option.text, currentName || null, null) : "");
+    const text = templateText(option, currentName);
+    setSubject(text.subject);
+    setBody(text.body);
   }
 
   useEffect(() => {
@@ -142,8 +154,9 @@ function ComposeEmailForm({ recipient, onSent }: { recipient?: ComposeRecipient;
   function updateNameAndTemplate(value: string) {
     setName(value);
     if (!contentEdited) {
-      setSubject(selected ? renderSubject(selected.subject ?? "", value || null) : "");
-      setBody(selected ? renderMessageBody(selected.text, value || null, null) : "");
+      const text = templateText(selected, value || null);
+      setSubject(text.subject);
+      setBody(text.body);
     }
   }
 
@@ -223,6 +236,10 @@ function ComposeEmailForm({ recipient, onSent }: { recipient?: ComposeRecipient;
 
   async function handleSend() {
     if (!selected || !selected.type) return;
+    if (selected.error) {
+      toast.error(selected.error);
+      return;
+    }
 
     // Only require the extra click when they were actually contacted
     // before — an agent that's merely on file (e.g. just merged, or
@@ -254,7 +271,7 @@ function ComposeEmailForm({ recipient, onSent }: { recipient?: ComposeRecipient;
     router.refresh();
   }
 
-  const canSend = !!selected && !!name.trim() && !!email.trim() && !!subject.trim() && !!body.trim() && !isSending;
+  const canSend = !!selected && !selected.error && !!name.trim() && !!email.trim() && !!subject.trim() && !!body.trim() && !isSending;
 
   return (
     <div className="flex flex-col gap-4 min-w-0">

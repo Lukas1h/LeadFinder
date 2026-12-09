@@ -11,7 +11,11 @@ import { marketAreaPhrase, stateName, UNASSIGNED, type Market, type MarketIndex,
 // Roseburg/Eugene area"; the Oregon coast is "here around the coast". Medford
 // is a regular area for him too. Anywhere else is "in the {City} area"
 // (Vancouver, by design: the Portland market's town_phrases says the same).
-const HAND_WRITTEN_PHRASES: [string, string[]][] = [
+//
+// The markets table is the source now (`town_phrases` and `sub_regions`,
+// backfilled by scripts/backfill-markets.mts); this list is the fallback for
+// client previews and any town not yet backfilled.
+export const HAND_WRITTEN_PHRASES: [string, string[]][] = [
   ["in the Portland area", [
     "portland", "beaverton", "hillsboro", "gresham", "lake oswego", "tigard", "tualatin", "west linn",
     "oregon city", "milwaukie", "happy valley", "clackamas", "wilsonville", "sherwood", "troutdale",
@@ -60,7 +64,9 @@ export function areaPhrase(city: string | null | undefined, mk?: MarketIndex | n
   const name = city?.trim();
   if (!name) return null;
   const key = name.toLowerCase();
-  const own = mk?.shooterAreaPhrase(key, state);
+  // Every market's town_phrases / sub_regions first (local and regional
+  // included now), then the old hand-written list.
+  const own = mk?.areaPhraseForCity(key, state);
   if (own) return own;
   return AREA_PHRASES.find(([, cities]) => cities.includes(key))?.[0] ?? `in the ${name} area`;
 }
@@ -91,7 +97,7 @@ export function placeAreaPhrase(
 export function citiesNear(city: string | null | undefined, mk?: MarketIndex | null): string[] {
   const name = city?.trim().toLowerCase();
   if (!name) return [];
-  const own = mk?.shooterCitiesNear(name);
+  const own = mk?.shooterCitiesNear(name) ?? mk?.subRegionTownsNear(name);
   if (own) return own;
   const group = AREA_PHRASES.find(([, cities]) => cities.includes(name));
   return group ? group[1] : [name];

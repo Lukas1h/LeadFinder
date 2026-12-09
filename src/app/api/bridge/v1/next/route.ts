@@ -3,6 +3,7 @@ import { and, eq, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { imessageLines, imessageOutbox } from "@/db/schema";
 import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
+import { dispatchDueRuns } from "@/lib/autoReply/dispatch";
 import { coldSendDue, randomGapMs } from "@/lib/autoOutreach/pacing";
 import { claimNextCold } from "@/lib/autoOutreach/pick";
 import { countColdSentToday } from "@/lib/autoOutreach/status";
@@ -59,6 +60,14 @@ export async function POST(req: Request) {
           lt(imessageOutbox.claimedAt, new Date(now.getTime() - BRIDGE_TIMEOUT_MS))
         )
       );
+
+    // Auto replies whose 2-10 minute delay is up become manual outbox rows
+    // now, so the claim below picks them up in this same poll.
+    try {
+      await dispatchDueRuns(now);
+    } catch (err) {
+      console.error("auto-reply dispatch failed", err);
+    }
 
     const manual = await db.execute<ClaimedJob>(sql`
       update ${imessageOutbox}

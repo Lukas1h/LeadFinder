@@ -2,7 +2,6 @@ import { db } from "@/db";
 import { listings, agents, bookings, type Agent, type Listing } from "@/db/schema";
 import { and, desc, eq, getTableColumns, inArray, notExists, sql } from "drizzle-orm";
 import { applyLastContact, lastContactByAgent } from "@/lib/agentLastContact";
-import { bySacWeekTier, sacWeekActive } from "@/lib/sacWeekPriority";
 import { byLeadPriority, findAttachedAgent, buildAgentLookups, isUnscored } from "@/lib/pipeline";
 import { refreshLeadSections, lastTextByAgent, isRecentlyTexted, LEAD_SECTION_ORDER, type LeadSection } from "@/lib/leadSections";
 import { getQueuedListingIds } from "@/lib/queueMessages";
@@ -379,14 +378,7 @@ export async function getLeadsBoard(options?: { cardPhotosOnly?: boolean; market
   }
   if (shooterTab) {
     const placeOf = (g: LeadGroup) => g.best;
-    // This week's Sacramento push (lib/sacWeekPriority.ts, through Sat
-    // 2026-12-05): each tier is balanced on its own and the tiers stacked, so
-    // the preferred listings lead every shooter's queue.
-    const sacWeek = sacWeekActive(shooterTab);
-    const balance = (list: LeadGroup[]) =>
-      sacWeek
-        ? bySacWeekTier(list, placeOf, (tier) => mk.balanceByShooter(tier, placeOf, shooterTab))
-        : mk.balanceByShooter(list, placeOf, shooterTab);
+    const balance = (list: LeadGroup[]) => mk.balanceByShooter(list, placeOf, shooterTab);
     // Photo: the pipeline's priority score breaks ties.
     sections.photo.sort((a, b) => byLeadPriority(a.best, b.best));
     sections.photo = balance(sections.photo);

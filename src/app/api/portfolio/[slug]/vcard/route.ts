@@ -29,6 +29,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     agentPhone: link?.agentPhone,
     marketKey: market?.key,
     marketState: market?.state,
+    market,
+    markets: mk,
   });
   return new Response(lukasVcard(shooter, phone), {
     headers: {

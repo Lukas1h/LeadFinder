@@ -2,8 +2,7 @@ import { db } from "@/db";
 import { agentInteractions, agents, messagePresets, messagePresetVariants, messageSends } from "@/db/schema";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { scoreAgent } from "@/lib/agentBadge";
-import { marketMessageContext } from "@/lib/areaPhrase";
-import { renderMessageBody } from "@/lib/messageTemplate";
+import { tryRenderMessageBody } from "@/lib/messageTemplate";
 import { getMarkets } from "@/lib/marketsData";
 import { loadContactHistory, shortDate, volumeLine } from "./shared";
 import type { FeedGroup, FeedItem } from "./types";
@@ -59,7 +58,7 @@ export async function getDroneBookingGroup(): Promise<FeedGroup> {
       .innerJoin(messagePresets, eq(messageSends.presetId, messagePresets.id))
       .where(and(inArray(messageSends.agentId, ids), eq(messagePresets.channel, "sms"))),
     db
-      .select({ body: messagePresetVariants.body, secondMessage: messagePresets.secondMessage })
+      .select({ body: messagePresetVariants.body, label: messagePresetVariants.label, secondMessage: messagePresets.secondMessage })
       .from(messagePresetVariants)
       .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
       .where(
@@ -93,12 +92,21 @@ export async function getDroneBookingGroup(): Promise<FeedGroup> {
     // No listing on this feed, so the agent's own town places the text: its
     // market's {{area}} wording and prices (lib/areaPhrase.ts).
     const place = { city: agent.homeCity ?? null };
+    const marketKey = mk.marketFor(place);
+    const extras = { markets: mk, marketKey, variant: template?.label ?? null, channel: "sms" as const };
+    const rendered = tryRenderMessageBody(body, agent.name, null, place.city, null, null, extras);
+    const renderedSecond = template?.secondMessage
+      ? tryRenderMessageBody(template.secondMessage, agent.name, null, place.city, null, null, extras)
+      : null;
+    const error =
+      ("error" in rendered ? rendered.error : undefined) ??
+      (renderedSecond && "error" in renderedSecond ? renderedSecond.error : undefined);
     items.push({
       agent,
       lastReplyAt: lastIn ? new Date(lastIn) : null,
       label: [last ? `Last in touch ${shortDate(new Date(last))}` : null, volumeLine(agent)].filter(Boolean).join(" · "),
-      suggestion: renderMessageBody(body, agent.name, null, place.city, null, marketMessageContext(mk, place)),
-      secondText: template?.secondMessage ?? null,
+      suggestion: error ? `Template error: ${error}` : "text" in rendered ? rendered.text : "",
+      secondText: error ? null : renderedSecond && "text" in renderedSecond ? renderedSecond.text : null,
       listing: null,
       editorHref: null,
     });

@@ -163,8 +163,8 @@ export async function getPortfolioPrefill(agentId: string): Promise<PortfolioPre
   const template = state && shooter ? await templateForLinkArea(area) : await templateForArea(city0);
   const jobs = await finishedJobs();
   const city = city0.toLowerCase();
-  const region = agentPageRegion(city0);
-  const rank = (jobCity: string) => (jobCity.toLowerCase() === city ? 0 : agentPageRegion(jobCity) === region ? 1 : 2);
+  const region = agentPageRegion(city0, mk);
+  const rank = (jobCity: string) => (jobCity.toLowerCase() === city ? 0 : agentPageRegion(jobCity, mk) === region ? 1 : 2);
   const nearest = jobs
     .map((j, i) => ({ ...j, i }))
     .sort((a, b) => rank(a.city) - rank(b.city) || a.i - b.i)

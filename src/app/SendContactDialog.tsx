@@ -217,7 +217,7 @@ export function SendContactDialog({
   };
 
   const handleSendSms = () => {
-    if (!selectedSms) return;
+    if (!selectedSms || selectedSms.error) return;
     // Copied in the same tap, so the second text is one paste in Messages.
     copyInTap(selectedSms.secondMessage);
     window.location.href = smsUrl(phone, editedText);
@@ -273,7 +273,7 @@ export function SendContactDialog({
   };
 
   const handleSendEmail = () => {
-    if (!selectedEmail) return;
+    if (!selectedEmail || selectedEmail.error) return;
     setIsSendingEmail(true);
     sendListingEmail({
       listingId,
@@ -407,6 +407,9 @@ export function SendContactDialog({
                   </div>
                 )}
 
+                {selectedSms?.error && (
+                  <p className="text-sm text-destructive">Template error: {selectedSms.error}</p>
+                )}
                 {selectedSms?.secondMessage && (
                   <div className="rounded-md bg-muted/60 px-3 py-2 text-sm">
                     <p className="flex items-center gap-1 text-xs text-muted-foreground mb-0.5">
@@ -542,7 +545,7 @@ export function SendContactDialog({
               )}
               <Button
                 onClick={handleSendSms}
-                disabled={!selectedSms || !editedText.trim() || isSendingSms || isDraftingAi}
+                disabled={!selectedSms || !!selectedSms.error || !editedText.trim() || isSendingSms || isDraftingAi}
               >
                 <MessageCircle />
                 Send text
@@ -553,6 +556,7 @@ export function SendContactDialog({
               onClick={handleSendEmail}
               disabled={
                 !selectedEmail ||
+                !!selectedEmail.error ||
                 !editedEmail.trim() ||
                 !editedSubject.trim() ||
                 !editedBody.trim() ||

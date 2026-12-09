@@ -56,6 +56,18 @@ export function resolvePortfolioPrices(p: Partial<PortfolioPrices> | null | unde
   return { ...DEFAULT_PORTFOLIO_PRICES, ...cleanPortfolioPrices(p) };
 }
 
+/**
+ * A market's effective list: the defaults ← its pricing template's prices ←
+ * its own overrides (`markets.prices`). The pricing template row always wins
+ * over the defaults for the keys it sets; a market override wins over both.
+ */
+export function resolveMarketPortfolioPrices(
+  template: Partial<PortfolioPrices> | null | undefined,
+  overrides: Partial<PortfolioPrices> | null | undefined
+): PortfolioPrices {
+  return resolvePortfolioPrices({ ...cleanPortfolioPrices(template), ...cleanPortfolioPrices(overrides) });
+}
+
 /** "$300", or "+$100" for an add-on. */
 export function formatPrice(n: number, addOn = false): string {
   return `${addOn ? "+" : ""}$${n.toLocaleString("en-US")}`;

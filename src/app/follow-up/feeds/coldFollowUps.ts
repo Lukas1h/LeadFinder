@@ -123,14 +123,14 @@ export async function getColdFollowUpGroups(): Promise<Record<ColdFeedKey, FeedG
     // The candidates arrive strongest trigger first, then longest silence: kept as-is.
     for (const c of candidates) {
       const seg = segments.get(c.agent.id);
-      const { text1, text2, pitch } = renderColdTexts(c, seg, templates, mk);
+      const { text1, text2, pitch, error } = renderColdTexts(c, seg, templates, mk);
       items[pitchFeedKey(pitch)][c.trigger].push({
         agent: c.agent,
         lastReplyAt: null,
         listing: c.listing,
         editorHref: null,
-        suggestion: text1,
-        secondText: text2,
+        suggestion: error ? `Template error: ${error}` : text1,
+        secondText: error ? null : text2,
         label: label(c, seg),
       });
     }

@@ -1,7 +1,8 @@
 import { and, eq, gte, inArray, lte, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { bookingLineItems, bookings, listings, shooters } from "@/db/schema";
-import type { ShooterRates } from "@/db/schema";
+import { bookingLineItems, bookings, imessageLines, listings, markets as marketsTable, pricingTemplates, searchSources, shooters } from "@/db/schema";
+import type { MarketRow, SearchSource, ShooterRates } from "@/db/schema";
+import { DEFAULT_PORTFOLIO_PRICES, cleanPortfolioPrices, type PortfolioPrices } from "@/lib/portfolioPrices";
 import { computeFunnelSplit } from "@/lib/funnelSplit";
 import { UNASSIGNED, editorCost, type Market, type MarketDef, type MarketKind, type MarketStatus } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
@@ -244,6 +245,238 @@ export async function loadMarketsOverview(): Promise<MarketsOverview> {
   // the unassigned bucket.
   const unassigned = toPerformance(UNASSIGNED, mk.labels[UNASSIGNED], "regional", "active", null);
 
+  const shooterRows = await loadShooterRows();
+
+  return {
+    markets: [...mk.all],
+    performance,
+    unassigned,
+    shooters: shooterRows,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Pricing templates, phone lines and the one-market page (/markets/[key]).
+
+export interface PricingTemplateRow {
+  key: string;
+  label: string;
+  prices: Partial<PortfolioPrices>;
+  notes: string | null;
+}
+
+/** Every pricing template; a `standard` one is synthesised from the code defaults when the table has none. */
+export async function loadPricingTemplates(): Promise<PricingTemplateRow[]> {
+  const rows = await db
+    .select({ key: pricingTemplates.key, label: pricingTemplates.label, prices: pricingTemplates.prices, notes: pricingTemplates.notes })
+    .from(pricingTemplates)
+    .orderBy(pricingTemplates.key);
+  const out = rows.map((r) => ({ ...r, prices: cleanPortfolioPrices(r.prices) }));
+  if (!out.some((t) => t.key === "standard")) out.unshift({ key: "standard", label: "Standard", prices: {}, notes: null });
+  return out;
+}
+
+/** Where one effective price comes from. */
+export type PriceSource = "default" | "template" | "override";
+
+export interface EffectivePrice {
+  key: keyof PortfolioPrices;
+  value: number;
+  source: PriceSource;
+  /** What it would be without the market's override (defaults ← template). */
+  templateValue: number;
+}
+
+/** defaults ← template.prices ← market.prices, each price tagged with where it came from. */
+export function effectivePrices(
+  template: Partial<PortfolioPrices> | null | undefined,
+  overrides: Partial<PortfolioPrices> | null | undefined
+): EffectivePrice[] {
+  const t = cleanPortfolioPrices(template);
+  const o = cleanPortfolioPrices(overrides);
+  return (Object.keys(DEFAULT_PORTFOLIO_PRICES) as (keyof PortfolioPrices)[]).map((key) => {
+    const templateValue = t[key] ?? DEFAULT_PORTFOLIO_PRICES[key];
+    if (o[key] != null) return { key, value: o[key]!, source: "override", templateValue };
+    return { key, value: templateValue, source: t[key] != null ? "template" : "default", templateValue };
+  });
+}
+
+/** One of Lukas's numbers (imessage_lines), minus the token and queue snapshot. */
+export interface LineRow {
+  id: string;
+  marketKey: string | null;
+  phone: string;
+  appleId: string | null;
+  label: string | null;
+  kind: string;
+  deviceLabel: string | null;
+  autoSend: boolean;
+  dailyCap: number;
+  sendDays: number[];
+  sendStartMinute: number;
+  sendEndMinute: number;
+  timeZone: string;
+  pausedReason: string | null;
+  lastSeenAt: string | null;
+}
+
+export async function loadLines(): Promise<LineRow[]> {
+  const rows = await db
+    .select({
+      id: imessageLines.id,
+      marketKey: imessageLines.marketKey,
+      phone: imessageLines.phone,
+      appleId: imessageLines.appleId,
+      label: imessageLines.label,
+      kind: imessageLines.kind,
+      deviceLabel: imessageLines.deviceLabel,
+      autoSend: imessageLines.autoSend,
+      dailyCap: imessageLines.dailyCap,
+      sendDays: imessageLines.sendDays,
+      sendStartMinute: imessageLines.sendStartMinute,
+      sendEndMinute: imessageLines.sendEndMinute,
+      timeZone: imessageLines.timeZone,
+      pausedReason: imessageLines.pausedReason,
+      lastSeenAt: imessageLines.lastSeenAt,
+    })
+    .from(imessageLines)
+    .orderBy(imessageLines.phone);
+  return rows.map((r) => ({ ...r, lastSeenAt: r.lastSeenAt?.toISOString() ?? null }));
+}
+
+/** A market card on /markets. */
+export interface MarketListItem {
+  key: string;
+  label: string;
+  kind: MarketKind;
+  status: MarketStatus;
+  state: string;
+  base: string | null;
+  openLeads: number;
+  lines: string[];
+  shooterCount: number;
+  basePrice: number;
+  pricingTemplate: string;
+}
+
+export async function loadMarketList(): Promise<{
+  items: MarketListItem[];
+  overview: MarketsOverview;
+  templates: PricingTemplateRow[];
+  lines: LineRow[];
+}> {
+  const [overview, templates, lines, rows] = await Promise.all([
+    loadMarketsOverview(),
+    loadPricingTemplates(),
+    loadLines(),
+    db.select({ key: marketsTable.key, pricingTemplate: marketsTable.pricingTemplate }).from(marketsTable),
+  ]);
+  const templateOf = new Map(rows.map((r) => [r.key, r.pricingTemplate]));
+  const items = overview.markets.map((m): MarketListItem => {
+    const tkey = templateOf.get(m.key) ?? "standard";
+    const prices = effectivePrices(templates.find((t) => t.key === tkey)?.prices, m.prices);
+    return {
+      key: m.key,
+      label: m.label,
+      kind: m.kind,
+      status: m.status,
+      state: m.state,
+      base: m.base?.name ?? null,
+      openLeads: overview.performance.find((p) => p.key === m.key)?.openListings ?? 0,
+      lines: lines.filter((l) => l.marketKey === m.key).map((l) => l.phone),
+      shooterCount: overview.shooters.filter((s) => s.marketKey === m.key && s.active).length,
+      basePrice: prices.find((p) => p.key === "photo")!.value,
+      pricingTemplate: tkey,
+    };
+  });
+  return { items, overview, templates, lines };
+}
+
+/** The market row as stored, dates as ISO strings (safe for a client component). */
+export type MarketRecord = Omit<MarketRow, "launchedAt" | "killedAt" | "createdAt" | "updatedAt"> & {
+  launchedAt: string | null;
+  killedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export interface MarketDetail {
+  market: MarketRecord;
+  templates: PricingTemplateRow[];
+  prices: EffectivePrice[];
+  /** Lines with market_key = this market. */
+  lines: LineRow[];
+  /** Every line (for "assign a line" pickers). */
+  allLines: LineRow[];
+  shooters: ShooterRow[];
+  /** Every market's key and label (the shooter dialog's market picker). */
+  marketOptions: { key: string; label: string }[];
+  sources: SearchSource[];
+  leads: { open: number; newToday: number };
+}
+
+export async function loadMarketDetail(key: string): Promise<MarketDetail | null> {
+  const [row] = await db.select().from(marketsTable).where(eq(marketsTable.key, key));
+  if (!row) return null;
+
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+  const placeCols = {
+    city: listings.city,
+    state: listings.state,
+    lat: listings.lat,
+    lng: listings.lng,
+    geocodeSource: listings.geocodeSource,
+  };
+
+  const [mk, templates, allLines, overview, sourceRows, openRows, todayRows] = await Promise.all([
+    getMarkets(),
+    loadPricingTemplates(),
+    loadLines(),
+    loadShootersAndMarkets(),
+    db.select().from(searchSources).where(eq(searchSources.market, key)).orderBy(searchSources.name),
+    db
+      .select(placeCols)
+      .from(listings)
+      .where(
+        and(
+          eq(listings.status, "new"),
+          notExists(db.select({ one: sql`1` }).from(bookings).where(eq(bookings.listingId, listings.id)))
+        )
+      ),
+    db.select(placeCols).from(listings).where(gte(listings.foundAt, startOfDay)),
+  ]);
+
+  const template = templates.find((t) => t.key === row.pricingTemplate);
+  return {
+    market: {
+      ...row,
+      launchedAt: row.launchedAt?.toISOString() ?? null,
+      killedAt: row.killedAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    },
+    templates,
+    prices: effectivePrices(template?.prices, row.prices),
+    lines: allLines.filter((l) => l.marketKey === key),
+    allLines,
+    shooters: overview.shooters.filter((s) => s.marketKey === key),
+    marketOptions: overview.markets,
+    sources: sourceRows,
+    leads: {
+      open: openRows.filter((r) => mk.marketFor(r) === key).length,
+      newToday: todayRows.filter((r) => mk.marketFor(r) === key).length,
+    },
+  };
+}
+
+/** Shooters (all) plus market labels, without the performance reads. */
+async function loadShootersAndMarkets(): Promise<{ shooters: ShooterRow[]; markets: { key: string; label: string }[] }> {
+  const [mk, rows] = await Promise.all([getMarkets(), loadShooterRows()]);
+  return { shooters: rows, markets: mk.all.map((m) => ({ key: m.key, label: m.label })) };
+}
+
+async function loadShooterRows(): Promise<ShooterRow[]> {
   const shooterRows = await db
     .select({
       id: shooters.id,
@@ -271,12 +504,7 @@ export async function loadMarketsOverview(): Promise<MarketsOverview> {
     })
     .from(shooters)
     .orderBy(shooters.name);
-
-  return {
-    markets: [...mk.all],
-    performance,
-    unassigned,
-    shooters: shooterRows.map((s) => ({
+  return shooterRows.map((s) => ({
       ...s,
       role: s.role === "backup" ? "backup" : "main",
       style: s.style === "flambient" ? "flambient" : "hdr",
@@ -284,6 +512,5 @@ export async function loadMarketsOverview(): Promise<MarketsOverview> {
       rates: s.rates ?? {},
       portfolioPhotos: s.portfolioPhotos ?? [],
       createdAt: s.createdAt.toISOString(),
-    })),
-  };
+    }));
 }

@@ -1,13 +1,16 @@
 /**
- * Makes each market's pricing sheet PDF from its prices (markets.prices,
- * lib/pricingSheet.ts) and puts it on every template that carries the
- * regular "Hahn Media Pricing Sheet.pdf", tagged with the market
- * (PresetAttachment.market), so that market's agents get their own prices
- * and nobody gets two sheets (lib/attachments.ts attachmentsForMarket).
- * A market out of Oregon always gets its own sheet, without the "Featured in
- * the Eugene Tour of Homes" line and with its own phone number. An Oregon market on the default prices gets no sheet of its own (any old one is
- * removed) and falls back to the regular file. Local / regional are the
- * regular file and are never touched.
+ * Makes each market's pricing sheet PDF from its effective prices
+ * (pricing_templates + markets.prices, lib/pricingSheet.ts) and puts it on
+ * every template that carries the regular "Hahn Media Pricing Sheet.pdf",
+ * tagged with the market (PresetAttachment.market), so that market's agents
+ * get their own prices and nobody gets two sheets (lib/attachments.ts
+ * attachmentsForMarket). The "Featured in the Eugene Tour of Homes" line is
+ * today's rule unchanged: Oregon markets (by `markets.state`) carry it, an
+ * out-of-state market never does, so it always gets its own sheet. The footer
+ * number comes from the market row (`markets.phone`). A market on the
+ * standard prices with the line gets none (any old one is removed) and falls
+ * back to the regular file. Local / regional are the regular file and are
+ * never touched.
  *
  * Run it after changing a market's prices on the Markets page. Needs network
  * (Google Fonts, the QR image) and puppeteer (a devDependency), so it runs
@@ -45,17 +48,19 @@ const sheets = new Map<string, string | null>(); // market → base64 PDF, null 
 for (const m of mk.shooterMarkets) {
   const prices = mk.prices(m.key);
   const custom = SHEET_KEYS.some((k) => prices[k] !== DEFAULT_PORTFOLIO_PRICES[k]);
-  // The regular sheet carries the Eugene Tour of Homes line, so an out-of-state
-  // market always gets its own sheet, without it.
+  // Today's rule, unchanged (HEAD): Oregon markets carry the Eugene Tour of
+  // Homes line; an out-of-state market never does, so it always gets its own
+  // sheet. `markets.portfolio.showTourOfHomes` is for agent pages, not this.
   const featured = m.state === "OR";
   if (!custom && featured) {
     sheets.set(m.key, null);
     console.log(`${m.label}: default prices, regular sheet`);
     continue;
   }
-  // Oregon sheets keep the 541 number; out of state, the market's own
-  // (California → (916) 820-4640, Lukas 2026-11-30).
-  const e164 = featured ? null : resolveLukasPhone({ marketKey: m.key, marketState: m.state });
+  // Oregon sheets use pricingSheetHtml's default 541 number (HEAD did not
+  // pass one); out of state, the market's own (California → (916) 820-4640,
+  // Lukas 2026-11-30).
+  const e164 = featured ? null : (m.phone ?? resolveLukasPhone({ marketKey: m.key, marketState: m.state, market: m, markets: mk }));
   const phone = LUKAS_PHONES.find((p) => p.e164 === e164)?.label.split(" · ")[0];
   const page = await browser.newPage();
   await page.setContent(pricingSheetHtml(prices, { featured, phone }), { waitUntil: "load" });
