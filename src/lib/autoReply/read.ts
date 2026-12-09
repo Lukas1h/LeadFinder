@@ -89,11 +89,11 @@ Intent guide:
 - asks_price: they ask what it costs / for a pricing sheet, even if they also gave an email.
 - asks_scheduling: they ask about a date, time, or booking a shoot.
 - wants_call: they ask Lukas to call them.
-- not_interested: a no / not right now / no need / "I'm all set", without an explicit stop.
+- not_interested: a no / not right now / no need / "I'm all set", without an explicit stop. A statement about where they live, where they are based, or which area they cover is NOT a decline — it raises a coverage point Lukas can answer ("I live in Oregon" to a Sacramento pitch), so it is question_other unless they also clearly decline.
 - stop: an explicit stop or do-not-contact request.
 - hostile: abusive or threatening (also set hostile true).
 - wrong_number: they say this is the wrong number or not their phone.
-- question_other: any other question (who are you, where did you get my number, do you shoot video…).
+- question_other: any other question or factual point (who are you, where did you get my number, do you shoot video…, where are you based, do you cover this area, I live in…, we have teams in…, what company are you with…).
 - other: anything else, including a bare acknowledgement that fits nothing above.
 
 Rules:
@@ -101,6 +101,7 @@ Rules:
 - A polite decline without "stop" is not_interested, not stop. Never set stop on a maybe, a price objection or a "not right now".
 - If they both decline and say stop, set intent stop and stop true.
 - "Who is this?" / "Where did you get my number?" is question_other with a lower confidence if it could also be a complaint.
+- A location/coverage statement ("I live in Oregon", "we're in Bend", "wrong city") is question_other, never not_interested — unless the same message also clearly declines ("…so no thanks"), in which case use the decline intent.
 - Never invent an email or phone number: copy only one actually written in their message.
 - If the intent is genuinely ambiguous, choose the closest one and lower the confidence; do not guess a stop, a booking or an email.`;
 }

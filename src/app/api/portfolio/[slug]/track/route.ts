@@ -125,14 +125,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
     const [{ n }] = await db.select({ n: count() }).from(portfolioEvents).where(and(eq(portfolioEvents.sessionId, sessionId)));
     if (n < MAX_EVENTS_PER_SESSION) {
       await db.insert(portfolioEvents).values(events);
-      // First save only: keep the date they actually first saved his contact.
+      // First save only: keep the date they actually first saved his contact,
+      // and push only on that transition (a repeat tap isn't news).
+      let firstSave = false;
       if (link.agentId && events.some((e) => e.event === "save_contact")) {
-        await db
+        const saved = await db
           .update(agents)
           .set({ savedContactAt: new Date() })
-          .where(and(eq(agents.id, link.agentId), isNull(agents.savedContactAt)));
+          .where(and(eq(agents.id, link.agentId), isNull(agents.savedContactAt)))
+          .returning({ id: agents.id });
+        firstSave = saved.length > 0;
       }
       for (const action of ["save_contact", "book_shoot"] as const) {
+        if (action === "save_contact" && !firstSave) continue;
         if (events.some((e) => e.event === action)) {
           after(() => notifyPortfolioAction(linkId, link.agentName, action).catch((err) => console.error("portfolio action push failed", err)));
         }

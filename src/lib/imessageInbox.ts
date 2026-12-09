@@ -994,7 +994,8 @@ export async function ingestBridgeMessages(
         agentName: agent.name,
         preview: pushBody(newestBubble.body, newestBubble.hasAttachments),
       });
-    } else {
+    } else if (agent?.relationshipStatus !== "declined") {
+      // Declined agents' later texts stay dot-only in the inbox: no push.
       for (const message of bubbles) {
         try {
           await notifyImessageReply(
@@ -1046,6 +1047,12 @@ export async function hasUnseenInboundThrough(lineId: string, handle: string, th
  * conversation that no longer needs Lukas. Returns whether it pushed.
  */
 export async function pushReplyIfUnseen(pending: PendingAutoReply): Promise<boolean> {
+  // Texts from declined agents never push (the dot still shows in-app).
+  const [agentRow] = await db
+    .select({ relationshipStatus: agents.relationshipStatus })
+    .from(agents)
+    .where(eq(agents.id, pending.agentId));
+  if (agentRow?.relationshipStatus === "declined") return false;
   if (!(await hasUnseenInboundThrough(pending.line.id, pending.handle, pending.inboundAt))) return false;
   await notifyImessageReply(
     pending.agentName || maskedHandle(pending.handle),

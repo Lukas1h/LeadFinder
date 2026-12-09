@@ -1279,14 +1279,17 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   approve/live), so those never show a dot. Everything else stays unseen:
   flagged, awaiting approval, shadow, no run (automation off, not the first
   reply, any reply after the flow), interrupted. **Pushes (2026-12-09):** only
-  three kinds reach a device, all dropped at the `broadcast()` choke point
-  in `lib/push.ts` otherwise — "Auto-reply scheduled" the instant a
+  four kinds reach a device, all dropped at the `broadcast()` choke point
+  in `lib/push.ts` otherwise — plus "saved your contact" when an agent
+  saves his contact from a portfolio page for the first time. Those four are
+  "Auto-reply scheduled" the instant a
   live/approved run is queued, "Auto-reply sending" when its first segment
   goes out, and **needs-attention**: a flagged run (the engine doesn't know
   what to do, incl. evaluation failures) and any reply automation didn't
   handle (shadow, no run, a text after the flow finished — the generic
   "{name} replied" via `pushReplyIfUnseen`/immediate ingest push, now
-  kind-tagged needs-attention). Awaiting-approval alone doesn't push.
+  kind-tagged needs-attention). Awaiting-approval alone doesn't push, and
+  texts from declined agents never push at all (dot only).
 - **Interrupted flows.** Text steps go out as one outbox row per step with
   `reply_run_id`. Any inbound from the agent cancels the run's still-pending
   rows and the run ("Interrupted: the agent texted while the reply was going

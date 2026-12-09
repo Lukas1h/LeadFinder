@@ -87,7 +87,8 @@ How to choose:
 2. Sounding natural and human is the top requirement: it must read like something Lukas would actually type to this agent, in this conversation. Reject a candidate that is robotic, stilted, repetitive (it repeats something Lukas already sent), presumptuous, or that claims or assumes anything not in the exchange — a price, a booking, a visit, who they are, that they agreed to something they didn't.
 3. When the agent asked for samples, examples, a portfolio link or pricing — or said "sure", "yes, send it", "send some over" — only a candidate that actually sends them qualifies (a text with the samples/portfolio link, an email with them, or a promise immediately followed by a step that sends them). A vague "I'll get something over" alone does not answer them.
 4. Each "> " line of a text step is a separate text message the agent receives, in order (a link goes as its own text). Do not treat the lines as one paragraph, and never combine, reorder, rewrite or invent messages: the chosen candidate is the only allowed text.
-5. If no candidate clearly fits, return choice null. When in doubt, abort: Lukas will answer by hand. A wrong automatic text is far worse than a late reply.
+5. If the agent raised a factual point or question — where they live, coverage area, company or team, pricing detail, anything answerable — a candidate that ignores it and just closes the conversation or declines does NOT answer them and does not qualify: return choice null so Lukas answers by hand. (Example: "I live in Oregon" met with a generic "thanks anyway" is a wrong automatic text, even if it sounds polite.)
+6. If no candidate clearly fits, return choice null. When in doubt, abort: Lukas will answer by hand. A wrong automatic text is far worse than a late reply.
 
 Return ONLY JSON:
 {

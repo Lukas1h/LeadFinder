@@ -18,12 +18,12 @@ function ensureConfigured() {
 
 /**
  * The only notification kinds that still reach a device (2026-12-09):
- * auto-reply scheduled/going-out, and needs-attention (flagged runs and
- * replies automation didn't handle).
+ * auto-reply scheduled/going-out, needs-attention (flagged runs and
+ * replies automation didn't handle), and contact-saved.
  * Everything else LeadFinder used to push is deliberately silent now — the
  * inbox dot and the in-app activity feed carry it instead.
  */
-export type PushKind = "auto-reply-scheduled" | "auto-reply-going-out" | "needs-attention";
+export type PushKind = "auto-reply-scheduled" | "auto-reply-going-out" | "needs-attention" | "contact-saved";
 
 export interface PushPayload {
   title: string;
@@ -41,6 +41,7 @@ const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set([
   "auto-reply-scheduled",
   "auto-reply-going-out",
   "needs-attention",
+  "contact-saved",
 ]);
 
 /**
@@ -153,6 +154,9 @@ export async function notifyPortfolioView(linkId: string, agentName: string | nu
 export async function notifyPortfolioAction(linkId: string, agentName: string | null, action: "save_contact" | "book_shoot"): Promise<void> {
   const who = agentName ?? "Someone";
   await broadcast({
+    // Saving the contact is the one portfolio action that still pushes;
+    // the caller gates it to the first save.
+    kind: action === "save_contact" ? "contact-saved" : undefined,
     title: action === "save_contact" ? `${who} saved your contact` : `${who} tapped Book a shoot`,
     body: action === "save_contact" ? "From their portfolio page" : "They opened the booking form",
     url: `/portfolio-links/${linkId}`,
