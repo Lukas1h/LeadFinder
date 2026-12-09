@@ -126,7 +126,7 @@ function queuedWhen(at: Date): string {
 function TimelineRow({ item }: { item: TimelineItem }) {
   if (item.kind === "queued") {
     return (
-      <Link href="/queue" className="flex items-start gap-2.5 py-1.5 opacity-70 hover:opacity-100">
+      <div className="flex items-start gap-2.5 py-1.5 opacity-70">
         <Clock className="size-3.5 shrink-0 mt-0.5 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <p className="text-sm text-foreground">
@@ -138,7 +138,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
         <Badge variant="outline" className="shrink-0">
           {queuedWhen(item.at)}
         </Badge>
-      </Link>
+      </div>
     );
   }
   if (item.kind === "send") {

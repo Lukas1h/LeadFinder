@@ -58,10 +58,9 @@ export async function clientOffices(): Promise<Map<string, OfficeClient[]>> {
   const ids = [...new Set(booked.map((b) => b.agentId!))];
   const [brokerages, names] = await Promise.all([
     brokerageByAgent(),
-    db.select({ id: agents.id, name: agents.name, brokerage: agents.brokerage }).from(agents).where(inArray(agents.id, ids)),
+    db.select({ id: agents.id, name: agents.name }).from(agents).where(inArray(agents.id, ids)),
   ]);
   const nameById = new Map(names.map((n) => [n.id, n.name]));
-  const typedById = new Map(names.map((n) => [n.id, n.brokerage]));
 
   // Every client per office, newest job first: a big franchise office covers
   // several towns, and which client to name depends on where the lead is.
@@ -74,8 +73,8 @@ export async function clientOffices(): Promise<Map<string, OfficeClient[]>> {
       if (city && !known.cities.includes(city)) known.cities.push(city);
       continue;
     }
-    // A brokerage typed on the agent wins; otherwise their latest listing's.
-    const brokerage = typedById.get(b.agentId!) || brokerages.get(b.agentId!);
+    // The agent's brokerage (typed field first, latest listing's otherwise; lib/agentBrokerage.ts).
+    const brokerage = brokerages.get(b.agentId!);
     const key = officeKey(brokerage ?? null);
     if (!brokerage || !key) continue;
     const client: OfficeClient = {

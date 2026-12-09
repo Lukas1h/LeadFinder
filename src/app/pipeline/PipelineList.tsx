@@ -31,8 +31,6 @@ import {
 } from "../badges";
 import { findAttachedAgent, findDuplicateAgentContact, byLeadPriority, FEW_PHOTOS_THRESHOLD, isWarmAgentStatus } from "@/lib/pipeline";
 import { daysSince, isDue } from "@/lib/format";
-import Link from "next/link";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 
@@ -198,14 +196,6 @@ export function PipelineList({
           </Fragment>
         }
         actions={
-          options?.inQueuedSection ? (
-            <Button variant="outline" asChild>
-              <Link href="/queue">
-                <ListOrdered />
-                Open Queue
-              </Link>
-            </Button>
-          ) : (
             <PipelineActions
               key={lead.id}
               listingId={lead.id}
@@ -217,7 +207,6 @@ export function PipelineList({
               address={lead.address}
               city={lead.city}
             />
-          )
         }
       />
     );

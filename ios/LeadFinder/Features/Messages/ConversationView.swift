@@ -57,6 +57,14 @@ struct ConversationView: View {
             }
         }
         .sheet(item: $openAgent) { AgentDirectoryDetail(agent: $0) }
+        // An address tapped in a bubble: pick an email quick action to send there.
+        .environment(\.openURL, OpenURLAction { url in
+            if let email = BubbleView.email(from: url) {
+                quickSheet = .emailTo(email: email)
+                return .handled
+            }
+            return .systemAction
+        })
         .sheet(item: $quickSheet) { route in
             if let thread {
                 QuickActionsSheet(thread: thread, route: route) { note in
@@ -271,7 +279,8 @@ struct ConversationView: View {
                             }
                             BubbleView(
                                 bubble: bubble,
-                                tightTop: tightTop(index, in: rows, bubble: bubble)
+                                tightTop: tightTop(index, in: rows, bubble: bubble),
+                                linksEmails: linksEmails
                             )
                             if row.id == lastOutgoingID {
                                 deliveryStatus(bubble)
@@ -372,6 +381,12 @@ struct ConversationView: View {
         .padding(.trailing, 4)
     }
 
+    /// Addresses in bubbles are tappable when an email quick action can go to them.
+    private var linksEmails: Bool {
+        guard let thread, thread.agent != nil else { return false }
+        return thread.quickActions.contains(where: \.isEmail)
+    }
+
     // MARK: - Composer
 
     private var trimmedDraft: String {
@@ -453,6 +468,43 @@ struct BubbleView: View {
     let bubble: ThreadBubble
     /// Same sender as the bubble above: sit closer to it.
     let tightTop: Bool
+    /// Turn email addresses into links the conversation handles (email quick actions).
+    var linksEmails = false
+
+    private static let emailScheme = "leadfinder-email"
+    private static let emailPattern = try? NSRegularExpression(
+        pattern: "[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",
+        options: .caseInsensitive
+    )
+
+    /// The address behind a link made by `linkedText`, if that's what the URL is.
+    static func email(from url: URL) -> String? {
+        guard url.scheme == emailScheme else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "to" })?.value?.nilIfBlank
+    }
+
+    private var linkedText: AttributedString {
+        var attributed = AttributedString(text)
+        guard linksEmails, let regex = Self.emailPattern else { return attributed }
+        let ns = text as NSString
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            var email = ns.substring(with: match.range)
+            while email.hasSuffix(".") { email.removeLast() }
+            guard let range = Range(NSRange(location: match.range.location, length: (email as NSString).length), in: text),
+                  let lower = AttributedString.Index(range.lowerBound, within: attributed),
+                  let upper = AttributedString.Index(range.upperBound, within: attributed)
+            else { continue }
+            var components = URLComponents()
+            components.scheme = Self.emailScheme
+            components.host = "compose"
+            components.queryItems = [URLQueryItem(name: "to", value: email)]
+            attributed[lower..<upper].link = components.url
+            attributed[lower..<upper].underlineStyle = .single
+            attributed[lower..<upper].foregroundColor = outgoing ? Theme.background : Theme.accent
+        }
+        return attributed
+    }
 
     private var outgoing: Bool { !bubble.isInbound }
 
@@ -464,7 +516,7 @@ struct BubbleView: View {
     var body: some View {
         HStack {
             if outgoing { Spacer(minLength: 56) }
-            Text(text)
+            Text(linkedText)
                 .font(.body)
                 .foregroundStyle(outgoing ? Theme.background : Theme.primaryText)
                 .padding(.horizontal, 13)

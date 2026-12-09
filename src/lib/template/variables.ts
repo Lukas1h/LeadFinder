@@ -1,0 +1,65 @@
+/**
+ * The canonical template variables (exports/cleanup-audit/03-templates.md).
+ * Every template — text, email, quick action, follow-up feed — may use only
+ * these; validate.ts rejects anything else at save time. NOT WIRED IN YET:
+ * lib/messageTemplate.ts is still the live renderer.
+ */
+export type VariableType = "string" | "money" | "boolean" | "enum";
+
+export interface VariableSpec {
+  type: VariableType;
+  description: string;
+  example: string | number | boolean;
+  /** Allowed values for an enum (market keys are checked against the markets passed to validate instead). */
+  values?: readonly string[];
+}
+
+export const VARIABLES = {
+  // Agent
+  firstName: { type: "string", description: "Agent's first name", example: "Sarah" },
+  fullName: { type: "string", description: "Agent's full name", example: "Sarah Nantucket" },
+  office: { type: "string", description: "Agent's brokerage, no legal suffix", example: "Keller Williams Realty" },
+  officeClient: { type: "string", description: "First name of a client of his in the agent's office", example: "Kelly" },
+  // Listing
+  street: { type: "string", description: "Natural street name", example: "Nantucket Ave" },
+  streetLower: { type: "string", description: "Street, all lowercase (typed-on-a-phone look)", example: "nantucket ave" },
+  address: { type: "string", description: "Full listing address", example: "827 Nantucket Ave" },
+  city: { type: "string", description: "Listing (or agent) city", example: "Eugene" },
+  // Market
+  market: { type: "enum", description: "Market key of the send (markets.key)", example: "portland" },
+  marketName: { type: "string", description: "Market display name", example: "Portland" },
+  area: { type: "string", description: "Where-I-work phrase", example: "in the Portland area" },
+  areaWholeState: { type: "string", description: "Area phrase incl. 'as well as most of the state' where true", example: "in the Eugene area as well as most of the state" },
+  state: { type: "string", description: "State name", example: "Oregon" },
+  photoPrice: { type: "money", description: "Market photo price", example: 300 },
+  videoPrice: { type: "money", description: "Market video price", example: 400 },
+  dronePrice: { type: "money", description: "Market drone price", example: 150 },
+  bundlePrice: { type: "money", description: "Market bundle price", example: 324 },
+  lukasPhone: { type: "string", description: "His number for the market", example: "(541) 430-3372" },
+  // Send
+  variant: { type: "string", description: "Variant label (A–E…)", example: "A" },
+  channel: { type: "enum", description: "sms or email", example: "sms", values: ["sms", "email"] },
+  leadSection: { type: "string", description: "Lead section of the target", example: "near" },
+  hasListing: { type: "boolean", description: "The send is about a listing", example: true },
+  featuredShoot: { type: "boolean", description: "The portfolio link has a featured shoot", example: false },
+  // Links / content
+  portfolioLink: { type: "string", description: "Agent's portfolio page URL", example: "https://lukashahn.media/p/sarah" },
+  recentWork: { type: "string", description: "Line about a recent nearby shoot", example: "I just shot one on Oak St." },
+  photos: { type: "string", description: "Inline photos marker text (email)", example: "[3 photos shown here]" },
+} as const satisfies Record<string, VariableSpec>;
+
+export type VariableName = keyof typeof VARIABLES;
+export type TemplateValue = string | number | boolean | null | undefined;
+export type TemplateContext = Partial<Record<VariableName, TemplateValue>>;
+
+export function isVariableName(name: string): name is VariableName {
+  return Object.prototype.hasOwnProperty.call(VARIABLES, name);
+}
+
+/** Sample context for previews and tests, one market at a time. */
+export function sampleContext(market: string): TemplateContext {
+  const ctx: TemplateContext = {};
+  for (const [name, spec] of Object.entries(VARIABLES)) ctx[name as VariableName] = spec.example;
+  ctx.market = market;
+  return ctx;
+}

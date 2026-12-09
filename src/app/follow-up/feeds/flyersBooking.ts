@@ -91,7 +91,7 @@ export async function getFlyersBookingGroup(): Promise<FeedGroup> {
     // Big-brand agents get their own marketing/print materials, so skip them.
     // Hand-typed office first, then the latest listing's broker name. No known
     // brokerage at all keeps them in.
-    const brokerage = agent.brokerage?.trim() || brokerages.get(agent.id);
+    const brokerage = brokerages.get(agent.id);
     if (isBigBrokerage(brokerage)) continue;
     const last = history.lastTouch.get(agent.id) ?? 0;
     if (now - last < MIN_GAP_DAYS * DAY) {

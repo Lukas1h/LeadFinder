@@ -112,19 +112,12 @@ export async function getAutoOutreachStatus(marketKey: string): Promise<AutoOutr
 }
 
 /**
- * The per-market switch. Turning it on for the first time starts the cap
- * ramp now, so a new line can't open with 40 cold texts on day one. Turning it
- * off never clears a pause — `clearPause` is the deliberate second step.
+ * The per-market switch. It no longer starts a cap ramp (set
+ * `ramp_started_at` by hand for one). Turning it off never clears a pause —
+ * `clearPause` is the deliberate second step.
  */
 export async function setAutoSend(lineId: string, on: boolean): Promise<void> {
-  await db
-    .update(imessageLines)
-    .set(
-      on
-        ? { autoSend: true }
-        : { autoSend: false }
-    )
-    .where(eq(imessageLines.id, lineId));
+  await db.update(imessageLines).set({ autoSend: on }).where(eq(imessageLines.id, lineId));
 }
 
 /** Lukas's "I've seen it, try again" button. */

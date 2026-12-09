@@ -205,9 +205,7 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
             {queuedCount > 0 && (
               <>
                 {" · "}
-                <Link href="/queue" className="text-primary hover:underline">
-                  {queuedCount} queued
-                </Link>
+                {queuedCount} queued
               </>
             )}
           </p>

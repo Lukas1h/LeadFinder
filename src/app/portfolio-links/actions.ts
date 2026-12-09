@@ -1,5 +1,6 @@
 "use server";
 
+import { brokerageForAgent } from "@/lib/agentBrokerage";
 import { cleanPortfolioPrices } from "@/lib/portfolioPrices";
 import { getMarkets } from "@/lib/marketsData";
 import { and, asc, count, desc, eq, ilike, isNotNull, or, sql } from "drizzle-orm";
@@ -176,7 +177,7 @@ export async function getPortfolioPrefill(agentId: string): Promise<PortfolioPre
     agent: { id: agent.id, name: agent.name, phone: agent.phone, email: agent.email },
     firstName: agent.name?.trim().split(/\s+/)[0] ?? "",
     area,
-    brokerage: agent.brokerage ?? "",
+    brokerage: (await brokerageForAgent(agent.id, agent.brokerage)) ?? "",
     // A template's listings, when it sets any, replace the nearest jobs.
     listings: template?.content.listings?.length ? template.content.listings : nearest,
     template: template ? { id: template.id, name: template.name, content: template.content } : null,

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, MessageCircle, Paperclip, Send, Snowflake, Sparkles, Zap } from "lucide-react";
@@ -249,6 +249,9 @@ function ThreadPane({
   const router = useRouter();
   const [text, setText] = useState(draft);
   const [confirming, setConfirming] = useState<{ action: ThreadQuickAction; email: string } | null>(null);
+  // An address tapped in a message: pick an email quick action to send there.
+  const [emailTarget, setEmailTarget] = useState<string | null>(null);
+  const emailActions = thread.replyTools.quickActions.filter((a) => a.channel === "email");
   const [suggestionDismissed, setSuggestionDismissed] = useState(false);
   const { quickActions, suggestion } = thread.replyTools;
   const suggested = suggestion
@@ -420,7 +423,17 @@ function ThreadPane({
                     out && m.pending && "opacity-70"
                   )}
                 >
-                  {m.body || (m.hasAttachments ? "(attachment)" : "")}
+                  {m.body ? (
+                    <MessageBody
+                      body={m.body}
+                      onEmail={emailActions.length > 0 ? setEmailTarget : undefined}
+                      linkClassName={out ? "text-primary-foreground" : "text-primary"}
+                    />
+                  ) : m.hasAttachments ? (
+                    "(attachment)"
+                  ) : (
+                    ""
+                  )}
                 </div>
               </div>
               {state && (
@@ -464,6 +477,19 @@ function ThreadPane({
         </div>
       )}
 
+      <QuickActionsDialog
+        open={emailTarget != null}
+        onOpenChange={(o) => !o && setEmailTarget(null)}
+        actions={emailActions}
+        title={emailTarget ? `Email ${emailTarget}` : "Email"}
+        description="Pick what to send. You'll see the email before it goes out."
+        onPick={(action) => {
+          const email = emailTarget ?? "";
+          setEmailTarget(null);
+          setConfirming({ action, email });
+        }}
+      />
+
       <QuickActionConfirm
         thread={thread}
         pending={confirming}
@@ -503,6 +529,42 @@ function ThreadPane({
   );
 }
 
+const EMAIL_IN_TEXT = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+
+/** A message's text with any email address in it turned into a button (when onEmail is given). */
+function MessageBody({
+  body,
+  onEmail,
+  linkClassName,
+}: {
+  body: string;
+  onEmail?: (email: string) => void;
+  linkClassName?: string;
+}) {
+  if (!onEmail) return <>{body}</>;
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const match of body.matchAll(EMAIL_IN_TEXT)) {
+    const start = match.index ?? 0;
+    const email = match[0].replace(/\.+$/, "");
+    if (start > last) parts.push(body.slice(last, start));
+    parts.push(
+      <button
+        key={start}
+        type="button"
+        onClick={() => onEmail(email)}
+        className={cn("underline underline-offset-2 break-all", linkClassName)}
+      >
+        {email}
+      </button>
+    );
+    last = start + email.length;
+  }
+  if (parts.length === 0) return <>{body}</>;
+  if (last < body.length) parts.push(body.slice(last));
+  return <>{parts}</>;
+}
+
 function QuickActionsMenu({
   actions,
   onPick,
@@ -517,41 +579,62 @@ function QuickActionsMenu({
         <Zap className="size-4" />
         Quick actions
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Quick actions</DialogTitle>
-            <DialogDescription>Pick one to see exactly what goes out before it sends.</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-1">
-            {actions.map((a) => (
-              <button
-                key={a.presetId}
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onPick(a);
-                }}
-                className="flex flex-col items-start gap-0.5 rounded-md px-3 py-2 text-left hover:bg-muted"
-              >
-                <span className="flex items-center gap-2 text-sm font-medium text-foreground">
-                  {a.name}
-                  <span className="rounded border px-1 text-[10px] font-medium uppercase text-muted-foreground">
-                    {a.channel === "email" ? "Email" : "Text"}
-                  </span>
-                </span>
-                {a.attachments.length > 0 && (
-                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <Paperclip className="size-3" />
-                    {a.attachments.join(", ")}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <QuickActionsDialog open={open} onOpenChange={setOpen} actions={actions} onPick={onPick} />
     </>
+  );
+}
+
+/** The list of quick actions. Picking one only opens its confirm step; nothing sends from here. */
+function QuickActionsDialog({
+  open,
+  onOpenChange,
+  actions,
+  onPick,
+  title = "Quick actions",
+  description = "Pick one to see exactly what goes out before it sends.",
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  actions: ThreadQuickAction[];
+  onPick: (action: ThreadQuickAction) => void;
+  title?: string;
+  description?: string;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="break-all">{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-1">
+          {actions.map((a) => (
+            <button
+              key={a.presetId}
+              type="button"
+              onClick={() => {
+                onOpenChange(false);
+                onPick(a);
+              }}
+              className="flex flex-col items-start gap-0.5 rounded-md px-3 py-2 text-left hover:bg-muted"
+            >
+              <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                {a.name}
+                <span className="rounded border px-1 text-[10px] font-medium uppercase text-muted-foreground">
+                  {a.channel === "email" ? "Email" : "Text"}
+                </span>
+              </span>
+              {a.attachments.length > 0 && (
+                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <Paperclip className="size-3" />
+                  {a.attachments.join(", ")}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

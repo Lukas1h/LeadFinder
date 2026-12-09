@@ -11,7 +11,7 @@
  * automated sends too.
  */
 
-import { and, eq, exists, inArray, ne, not, notExists, or, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, lt, ne, not, notExists, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentInteractions,
@@ -32,7 +32,7 @@ import { AI_DRAFT_VARIANT_SENTINEL } from "@/lib/messageTemplate";
 import { normalizePhone } from "@/lib/normalize";
 import { toE164 } from "@/lib/phoneLineType";
 import { coldEligibility } from "./eligibility";
-import { RETRYABLE_COLD_FAILURES } from "./retry";
+import { RETRYABLE_COLD_FAILURES, RETRY_COOLDOWN_HOURS, retryCutoff } from "./retry";
 
 export type ColdQueueBadge = "Photo" | "Video" | "Backup" | "Near shoot" | "New agent";
 
@@ -135,7 +135,8 @@ async function removeReached(candidates: ColdQueueEntry[]): Promise<ColdQueueEnt
           not(
             and(
               eq(imessageOutbox.status, "failed"),
-              inArray(imessageOutbox.error, [...RETRYABLE_COLD_FAILURES])
+              inArray(imessageOutbox.error, [...RETRYABLE_COLD_FAILURES]),
+              lt(imessageOutbox.createdAt, retryCutoff())
             )!
           )
         )
@@ -393,7 +394,7 @@ export async function claimNextCold(
            and not (o.status = 'failed' and o.error in (${sql.join(
              RETRYABLE_COLD_FAILURES.map((error) => sql`${error}`),
              sql`, `
-           )}))
+           )}) and o.created_at < now() - make_interval(hours => ${RETRY_COOLDOWN_HOURS}))
       )
       returning id, recipient_phone, parts`);
 

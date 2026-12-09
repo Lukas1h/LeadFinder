@@ -16,7 +16,7 @@
  * so the result is a discarded lead, not a thrown one.
  */
 
-import { and, eq, inArray, ne, not, or } from "drizzle-orm";
+import { and, eq, inArray, lt, ne, not, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentInteractions,
@@ -31,7 +31,7 @@ import { isNotCellLine } from "@/lib/leadSections";
 import { isLukasPhone } from "@/lib/lukasPhones";
 import { normalizePhone } from "@/lib/normalize";
 import { toE164 } from "@/lib/phoneLineType";
-import { RETRYABLE_COLD_FAILURES } from "./retry";
+import { RETRYABLE_COLD_FAILURES, retryCutoff } from "./retry";
 
 export type ColdEligibility = { ok: true } | { ok: false; reason: string };
 
@@ -113,7 +113,8 @@ async function agentProblems(facts: AgentFacts, forms: string[]): Promise<string
         not(
           and(
             eq(imessageOutbox.status, "failed"),
-            inArray(imessageOutbox.error, [...RETRYABLE_COLD_FAILURES])
+            inArray(imessageOutbox.error, [...RETRYABLE_COLD_FAILURES]),
+            lt(imessageOutbox.createdAt, retryCutoff())
           )!
         )
       )

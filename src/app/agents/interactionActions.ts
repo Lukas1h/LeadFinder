@@ -467,7 +467,6 @@ export async function resolvePendingInteraction(
   revalidatePath("/pipeline");
   revalidatePath("/agents");
   revalidatePath("/messaging");
-  revalidatePath("/queue");
 }
 
 /**

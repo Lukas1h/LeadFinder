@@ -6,8 +6,6 @@ import {
   Settings,
   Send,
   Users,
-  Wrench,
-  ListOrdered,
   HeartHandshake,
   Wallet,
   Wand2,
@@ -27,7 +25,6 @@ export const NAV_LINKS = [
   { href: "/inbox", label: "Inbox", icon: MessageCircle },
   { href: "/messaging", label: "Messaging", icon: Send },
   { href: "/markets", label: "Markets", icon: MapIcon },
-  { href: "/queue", label: "Queue", icon: ListOrdered },
   { href: "/booked", label: "Booked", icon: CalendarCheck },
   { href: "/schedule", label: "Schedule", icon: CalendarDays },
   { href: "/finances", label: "Finances", icon: Wallet },
@@ -56,9 +53,8 @@ export const MOBILE_TABS: { tab: NavLink; companion: NavLink; also?: NavLink[] }
   { tab: link("/follow-up"), companion: link("/portfolio-links") },
   // Finances is reached from the link on the Booked page.
   { tab: link("/booked"), companion: link("/schedule"), also: [link("/finances")] },
-  // Inbox has no mobile tab slot; it lights Messaging and is linked from the
-  // automated Leads tab.
-  { tab: link("/messaging"), companion: link("/queue"), also: [link("/inbox")] },
+  // Inbox has no mobile tab slot; it is Messaging's companion page.
+  { tab: link("/messaging"), companion: link("/inbox") },
   { tab: link("/agents"), companion: link("/settings") },
 ];
 
@@ -73,8 +69,3 @@ export function mobileTabFor(pathname: string) {
   }
   return null;
 }
-
-// Desktop sidebar only (see AppSidebar) — not in NAV_LINKS since that also
-// drives the mobile bottom tab bar, and these are dev-only tools with no
-// need to take up a mobile tab slot.
-export const DEV_LINKS = [{ href: "/develop", label: "Develop", icon: Wrench }] as const;

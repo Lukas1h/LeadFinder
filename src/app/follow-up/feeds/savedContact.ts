@@ -70,7 +70,7 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
     const quietDays = Math.floor((now - quietSince) / DAY);
 
     const firstName = agent.name?.trim().split(/\s+/)[0];
-    const brokerage = agent.brokerage?.trim() || brokerages.get(agent.id);
+    const brokerage = brokerages.get(agent.id);
     const flyers = !offeredFlyers.has(agent.id) && !isBigBrokerage(brokerage);
     // No listing here, so the agent's own town places the text, as in the flyers feed.
     const place = { city: agent.homeCity ?? null };

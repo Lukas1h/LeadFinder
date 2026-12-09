@@ -22,8 +22,21 @@ export const RETRYABLE_COLD_FAILURES = [
   "not delivered (sms code 4)",
 ] as const;
 
+/**
+ * A retryable failure still blocks its lead for this long. Without it the lead
+ * (first in board order) is claimed again on the very next gap, fails the same
+ * way, and eight of those in a row pause the line (the 971 has no SMS fallback,
+ * so every non-iMessage lead did exactly that).
+ */
+export const RETRY_COOLDOWN_HOURS = 24;
+
 export type RetryableColdFailure = (typeof RETRYABLE_COLD_FAILURES)[number];
 
 export function isRetryableColdFailure(error: string | null | undefined): boolean {
   return !!error && (RETRYABLE_COLD_FAILURES as readonly string[]).includes(error);
+}
+
+/** Retryable failures newer than this still block their lead (RETRY_COOLDOWN_HOURS). */
+export function retryCutoff(now: Date = new Date()): Date {
+  return new Date(now.getTime() - RETRY_COOLDOWN_HOURS * 3_600_000);
 }

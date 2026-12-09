@@ -22,6 +22,7 @@ import { classifyReply, type ReplyClassification, type ReplyIntent } from "@/lib
 import { toE164 } from "@/lib/phoneLineType";
 import { notifyImessageReply } from "@/lib/push";
 import { LUKAS_PHONES } from "@/lib/lukasPhones";
+import { brokerageForAgent } from "@/lib/agentBrokerage";
 import type { ThreadReplyTools } from "@/lib/inboxActions";
 import { getThreadActivities, type ThreadActivity } from "@/lib/threadActivity";
 
@@ -1243,18 +1244,8 @@ export async function getThread(
   }
   let summary: ThreadAgent | null = null;
   if (agent) {
-    let brokerage = agent.brokerage;
-    if (!brokerage) {
-      // The hand-entered office is often blank; the newest listing's broker
-      // name is what the web and the app's agent list show instead.
-      const [broker] = await db
-        .select({ brokerName: listings.brokerName })
-        .from(listings)
-        .where(and(eq(listings.agentId, agent.id), sql`${listings.brokerName} is not null`))
-        .orderBy(desc(listings.foundAt))
-        .limit(1);
-      brokerage = broker?.brokerName ?? null;
-    }
+    // Typed field first, newest listing's broker otherwise (lib/agentBrokerage.ts).
+    const brokerage = await brokerageForAgent(agent.id, agent.brokerage);
     const [onFile] = await db.select({ email: agents.email }).from(agents).where(eq(agents.id, agent.id));
     summary = {
       id: agent.id,

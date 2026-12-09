@@ -40,7 +40,7 @@ export async function getFlyersUnopenedGroup(): Promise<FeedGroup> {
   const body = template?.body ?? FLYERS_FALLBACK;
 
   group.items = unopened.items
-    .filter((i) => !offered.has(i.agent.id) && !isBigBrokerage(i.agent.brokerage?.trim() || brokerages.get(i.agent.id)))
+    .filter((i) => !offered.has(i.agent.id) && !isBigBrokerage(brokerages.get(i.agent.id)))
     .map((i) => {
       // No listing here, so the agent's own town places the text, as in the flyers feed.
       const place = { city: i.agent.homeCity ?? null };

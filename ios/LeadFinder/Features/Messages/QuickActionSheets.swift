@@ -5,10 +5,13 @@ import SwiftUI
 enum QuickActionSheetRoute: Identifiable {
     case list
     case confirm(presetId: String, email: String?)
+    /// An address tapped in a message: the email actions, each confirming to it.
+    case emailTo(email: String)
 
     var id: String {
         switch self {
         case .list: return "list"
+        case let .emailTo(email): return "email-\(email)"
         case let .confirm(presetId, _): return "confirm-\(presetId)"
         }
     }
@@ -39,7 +42,14 @@ struct QuickActionsSheet: View {
                         .navigationTitle("Quick actions")
                         .titleDisplay(.inline)
                     } else {
-                        list
+                        list(thread.quickActions, title: "Quick actions", email: nil)
+                    }
+                case let .emailTo(email):
+                    let actions = thread.quickActions.filter(\.isEmail)
+                    if actions.isEmpty {
+                        EmptyStateView(icon: "envelope.badge", title: "No email quick actions yet")
+                    } else {
+                        list(actions, title: email, email: email)
                     }
                 case let .confirm(presetId, email):
                     if let action = thread.quickActions.first(where: { $0.presetId == presetId }) {
@@ -63,16 +73,18 @@ struct QuickActionsSheet: View {
         .tint(Theme.accent)
     }
 
-    private var list: some View {
+    /// Each action pushes its confirm step; nothing is sent from the list.
+    /// `email` (a tapped address) overrides the suggestion's address.
+    private func list(_ actions: [ThreadQuickAction], title: String, email: String?) -> some View {
         ScrollView {
             VStack(spacing: 0) {
-                ForEach(Array(thread.quickActions.enumerated()), id: \.element.id) { offset, action in
+                ForEach(Array(actions.enumerated()), id: \.element.id) { offset, action in
                     if offset > 0 { Divider().overlay(Theme.hairline).padding(.leading, 12) }
                     NavigationLink {
                         QuickActionConfirmView(
                             thread: thread,
                             action: action,
-                            suggestedEmail: suggestedEmail(for: action),
+                            suggestedEmail: email ?? suggestedEmail(for: action),
                             onSent: onSent
                         )
                     } label: {
@@ -85,7 +97,7 @@ struct QuickActionsSheet: View {
             .padding(16)
         }
         .background(Theme.background)
-        .navigationTitle("Quick actions")
+        .navigationTitle(title)
         .titleDisplay(.inline)
     }
 

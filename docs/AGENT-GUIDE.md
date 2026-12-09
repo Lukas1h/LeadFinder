@@ -35,8 +35,8 @@ pages, and his books (trips, expenses, receipts, taxes).
 1. **Never contact a real agent** (text, email, call, or anything that
    triggers one) unless Lukas explicitly asked for that specific send in this
    conversation, and he has confirmed the recipients and text. Queueing a
-   message (`queued_messages`, status `queued`) is fine: it only goes out when
-   he presses Send. Check contact history first so nobody gets a repeat or a
+   message (`queued_messages`, status `queued`, MCP only; the web /queue
+   page was removed 2026-12-08) is fine: it never goes out on its own. Check contact history first so nobody gets a repeat or a
    cold pitch when he already works with them.
 2. **Read before you write.** Do multi-row fixes in a transaction. Never drop
    or bulk-delete data unless he asked.
@@ -438,7 +438,10 @@ markets, never instead of them.
 
 ### Agents
 
-`agents`: `name`, `phone`, `email`, `brokerage`, `home_city`,
+`agents`: `name`, `phone`, `email`, `brokerage` (source of truth; when blank,
+`lib/agentBrokerage.ts` — the only place allowed to — falls back to the
+agent's latest listing `broker_name`; `scripts/backfill-agent-brokerage.mts`
+fills blanks from listings, dry run unless `--write`), `home_city`,
 `relationship_status`, `notes`, `last_contacted_at`, plus homes.com stats
 (`homes_listings_per_year`, `homes_avg_sale_price`).
 
@@ -791,8 +794,9 @@ Facebook/Instagram ads use an instant form. Two directions:
   `outcome` is `answered | no_answer | voicemail | sent | not_sent`.
   `pending_since` set means he opened Messages but hasn't confirmed the send.
   `follow_up_feed` records which Follow Up tab a text came from.
-- `queued_messages`: drafts waiting for Lukas to press Send (`status`:
-  `queued | sent | skipped`).
+- `queued_messages`: legacy drafts (`status`: `queued | sent | skipped`).
+  The web /queue page is gone (2026-12-08); only the MCP queue tools still
+  read/write it, and auto-outreach eligibility counts its rows as contact.
 
 Email is plain text by choice: no HTML, no tracking pixels.
 
@@ -866,7 +870,11 @@ or test-send to an agent without his explicit ask).
   auto_cold row is normally a permanent block, but one whose message never
   left — `not delivered (no iMessage; SMS off for this line)`, `not delivered
   (no iMessage, SMS forwarding off)` or `not delivered (sms code 4)` — is not
-  contact, and the lead comes back once the line can send. "SMS send not
+  contact, and the lead comes back once the line can send — but only after a
+  24h cooldown (`RETRY_COOLDOWN_HOURS`), so one failing lead can't be claimed
+  on every gap and pause the line. A bridge that can't read chat.db reports
+  `chat.db unreadable`, a Mac-side failure (3 in a row pause), never an
+  account mismatch. "SMS send not
   confirmed", "bridge timeout" and "already in Messages history" stay blocked,
   since the text may have gone. The bridge's Messages-history guard ignores
   undelivered outbound attempts for the same reason (`countMessagesWithPhone`).

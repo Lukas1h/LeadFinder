@@ -104,6 +104,11 @@ function isDeliveredRow(row) {
   return Number(row?.dateDelivered ?? 0) > 0;
 }
 
+/** checkAccount failed only because chat.db could not be read (lib/accounts.mjs). */
+function isChatDbReadError(account) {
+  return typeof account?.error === "string" && account.error.startsWith("chat.db:");
+}
+
 function formatAliases(aliases) {
   return aliases.length > 0 ? aliases.map(maskHandle).join(", ") : "(none)";
 }
@@ -1010,6 +1015,13 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
 
     // Re-check the account immediately before any send.
     const account = await checkAccount(config.expectedPhone, config.expectedAppleId, { verifyLatestNumber: config.verifyLatestNumber });
+    if (!account.ok && isChatDbReadError(account)) {
+      // chat.db busy/unreadable is a Mac hiccup, not a wrong account: don't
+      // report "account check failed" (that pauses the line on the first one).
+      logger.warn(`job ${shortId(id)}: account check could not read chat.db; not sending`);
+      await deliverResult({ id, ok: false, error: "chat.db unreadable (grant Full Disk Access)" });
+      return;
+    }
     if (!account.ok) {
       logger.warn(
         `job ${shortId(id)}: account check failed (aliases=${formatAliases(account.aliases)}` +
@@ -1190,7 +1202,9 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
       const result = await api.post("heartbeat", {
         version: VERSION,
         aliases: account.aliases,
-        accountOk: account.ok,
+        // accountOk:false pauses the line until Lukas clears it; a chat.db
+        // read error says nothing about the account, so don't report it as one.
+        accountOk: account.ok || isChatDbReadError(account),
         info,
       });
 
