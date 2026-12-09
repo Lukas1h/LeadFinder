@@ -126,8 +126,19 @@ export function MessageDetailDialog({
       toast.error(result.error);
       return;
     }
-    window.location.href = smsUrl(phone, action.text);
-    finish(`${action.name} opened in Messages`);
+    // The sms: link carries the first text; the rest go to the clipboard,
+    // like the Follow up cards.
+    const messages = action.messages?.length ? action.messages : [action.text];
+    const rest = messages.slice(1).join("\n\n");
+    if (rest) {
+      try {
+        await navigator.clipboard.writeText(rest);
+      } catch {
+        // The first text still opens; Lukas pastes the rest by hand.
+      }
+    }
+    window.location.href = smsUrl(phone, messages[0]);
+    finish(rest ? `${action.name} opened in Messages — the rest is on your clipboard` : `${action.name} opened in Messages`);
   };
 
   const paste = async () => {

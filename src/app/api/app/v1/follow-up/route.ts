@@ -40,6 +40,9 @@ export async function GET(req: Request) {
     headline: [e.listing ? null : e.address, e.label].filter(Boolean).join(" · "),
     reason: e.reason,
     suggestion: e.suggestion,
+    // Every text to send, first included (links split). Older builds read secondMessage only.
+    messages: e.messages,
+    secondMessage: e.messages.slice(1).join("\n\n") || null,
     // The card's "N listings · ~Nd between listings", as the web's AgentCard shows.
     listingCount: counts[e.agent.id] ?? 0,
     avgDaysBetweenListings: resolveAvgDaysBetweenListings(e.agent, dates[e.agent.id] ?? []),

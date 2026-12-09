@@ -330,6 +330,8 @@ function fromBoard(e: FollowUpItem): FeedItem {
     lastReplyAt: e.lastReplyAt,
     label: e.label,
     suggestion: e.suggestion,
+    messages: e.messages,
+    secondText: e.messages.slice(1).join("\n\n") || null,
     listing: e.listing,
     // The listing-photo reasons are the ones a touch-up could answer too.
     editorHref:

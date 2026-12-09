@@ -15,7 +15,7 @@ An Expo app was tried once (branch `mobile-app`, 2026-09-11, never merged). It r
 1. **Leads: the full list.** Same sections, order and badges as the web Leads page ("Agents you know", Photo, Video, Backup, then Unlikely, collapsed). Tap a lead to see its photos, price, the agent, and their history with Lukas. Swipe actions: **Text** and **Pass** (Pass covers every listing in that agent's group, as on the web).
 2. **Texting agents.** Tapping Text loads the message options from the server: the same presets, A/B rotation and **Gemini AI draft** as the web dialog. Lukas picks one, edits it if he wants, and taps Send in the **native Messages sheet** (`MFMessageComposeViewController`).
    - The app logs the text only when the sheet reports `.sent`. That means no "did you send it?" prompt.
-   - If the preset has a `secondMessage`, copy it to the clipboard on send, as the web does.
+   - A template is a list of texts now (the variant's `moreMessages`, links split server-side): send `messages` in order when present, else the body plus its `secondMessage` for older servers.
    - Texting also works from an agent's screen (Follow up, directory) with no listing attached. That opens a blank composer, as on the web.
 3. **Follow up.** The same board as the web: Just listed, Past clients, Interested gone quiet, Warm. Text, or snooze for later.
 4. **Log what happened.** Quick buttons on an agent: *replied, interested, not now, declined, called (answered / no answer / voicemail)*. Plus an editable notes field and the relationship status. This covers replies that come in through Messages, since the app can't read them. After a call (`tel:`), ask how it went when the app comes back to the foreground, as the web does.

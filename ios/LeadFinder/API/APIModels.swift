@@ -970,6 +970,9 @@ struct QuickAction: Codable, Sendable, Identifiable, Hashable {
     var variantId: String
     /// The body as it reads for this agent and listing.
     var text: String
+    /// Every text to send (first included, links split) for sms actions on
+    /// newer servers; older ones send only `text`.
+    var messages: [String]?
     var subject: String?
     var attachments: [PresetAttachment]
     /// Set for "Portfolio link": the button makes the agent's portfolio link

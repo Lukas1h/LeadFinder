@@ -390,7 +390,11 @@ struct MessageDetailView: View {
         }
         preparing = nil
 
-        switch await MessageComposer.present(recipients: [digits], body: action.text, attachments: files) {
+        switch await MessageComposer.present(
+            recipients: [digits],
+            messages: textMessages(body: action.text, second: nil, messages: action.messages),
+            attachments: files
+        ) {
         case .cancelled:
             return
         case .unavailable:

@@ -85,6 +85,11 @@ export interface QuickAction {
   variantId: string;
   /** The body as it reads for this agent and listing. */
   text: string;
+  /**
+   * Every text to send for an sms action (first included, links split), so a
+   * template's extra messages aren't lost. Absent for emails.
+   */
+  messages?: string[];
   subject: string | null;
   /** No bytes: the phone fetches each file when it builds the text. */
   attachments: AttachmentMeta[];
@@ -198,6 +203,22 @@ async function loadQuickActions(
           null,
           extras
         );
+        // Sms actions carry the variant's whole list (body, then moreMessages,
+        // each rendered, links split); any message failing fails the action.
+        let messages: string[] | undefined;
+        let messagesError: string | undefined;
+        if (preset.channel === "sms" && "text" in rendered) {
+          const parts: string[] = [];
+          for (const template of variantMessages(variant).slice(1)) {
+            const extra = tryRenderMessageBody(template, who.agentName, who.address, who.city, null, null, extras);
+            if ("error" in extra) {
+              messagesError = extra.error;
+              break;
+            }
+            parts.push(extra.text);
+          }
+          if (!messagesError) messages = splitLinkMessages([rendered.text, ...parts]);
+        }
         const renderedSubject = variant.subject ? tryRenderSubject(variant.subject, who.agentName, extras) : null;
         return [
           {
@@ -205,12 +226,14 @@ async function loadQuickActions(
             name: preset.name,
             channel: preset.channel,
             variantId: variant.id,
-            text: "text" in rendered ? rendered.text : rendered.error,
+            text: messagesError ? messagesError : "text" in rendered ? rendered.text : rendered.error,
+            messages,
             subject: renderedSubject ? ("text" in renderedSubject ? renderedSubject.text : renderedSubject.error) : null,
             attachments: files.attachments,
             builderHref: opensBuilder ? `/portfolio-links/new?agent=${who.agentId}` : null,
             usesPortfolioLink: preset.channel === "email" && variant.body.includes(PORTFOLIO_LINK_MARKER),
             error:
+              messagesError ??
               ("error" in rendered ? rendered.error : undefined) ??
               (renderedSubject && "error" in renderedSubject ? renderedSubject.error : undefined),
           },
@@ -646,23 +669,36 @@ export async function recordQuickActionText(
   if (!preset) return { error: "That template is gone" };
   if (preset.channel !== "sms") return { error: `"${preset.name}" is an email, not a text` };
   const [variant] = await db
-    .select({ id: messagePresetVariants.id, label: messagePresetVariants.label, body: messagePresetVariants.body, market: messagePresetVariants.market })
+    .select({
+      id: messagePresetVariants.id,
+      label: messagePresetVariants.label,
+      body: messagePresetVariants.body,
+      moreMessages: messagePresetVariants.moreMessages,
+      market: messagePresetVariants.market,
+    })
     .from(messagePresetVariants)
     .where(and(eq(messagePresetVariants.id, variantId), eq(messagePresetVariants.presetId, presetId)));
   if (!variant) return { error: "That variant doesn't belong to the template" };
 
-  // The same text the quick action handed to Messages (see loadQuickActions).
+  // The same texts the quick action handed to Messages (see loadQuickActions):
+  // the whole list, joined for the record.
   const name = greetingName(row.send, agent.name, row.listingAgentName);
   const mk = await getMarkets();
   const market = await sendMarket(mk, row);
-  const rendered = tryRenderMessageBody(variant.body, name, row.address, row.city, null, null, {
+  const renderExtras = {
     markets: mk,
     marketKey: market,
     listingState: row.listingState,
     variant: variant.label,
-    channel: "sms",
-  });
-  if ("error" in rendered) return { error: rendered.error };
+    channel: "sms" as const,
+  };
+  const renderedParts: string[] = [];
+  for (const template of variantMessages(variant)) {
+    const rendered = tryRenderMessageBody(template, name, row.address, row.city, null, null, renderExtras);
+    if ("error" in rendered) return { error: rendered.error };
+    renderedParts.push(rendered.text);
+  }
+  const rendered = { text: splitLinkMessages(renderedParts).join("\n\n") };
   const now = new Date();
   await db.update(agents).set({ lastContactedAt: now }).where(eq(agents.id, agent.id));
   const [sent] = await db
