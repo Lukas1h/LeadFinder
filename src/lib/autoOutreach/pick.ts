@@ -31,6 +31,7 @@ import { getAgentLeadOptions, getNewAgentLeads } from "@/lib/newAgents";
 import { AI_DRAFT_VARIANT_SENTINEL, checkRenderedText } from "@/lib/messageTemplate";
 import { normalizePhone } from "@/lib/normalize";
 import { toE164 } from "@/lib/phoneLineType";
+import { partDelaysMs, splitLinkMessages } from "@/lib/template/messages";
 import { coldEligibility } from "./eligibility";
 import { RETRYABLE_COLD_FAILURES, RETRY_COOLDOWN_HOURS, retryCutoff } from "./retry";
 
@@ -61,6 +62,24 @@ interface RenderedColdText {
   parts: string[];
 }
 
+/**
+ * Every rendered message of one template option, links split into their own
+ * text. `messages` is the send contract's full list (first message included,
+ * already split); an older option shape carries `text` + `secondMessage`
+ * instead. Splitting again is a no-op on an already-split list.
+ */
+function optionParts(option: { text: string }): string[] {
+  const carrier = option as { messages?: unknown; secondMessage?: unknown };
+  const messages = Array.isArray(carrier.messages)
+    ? carrier.messages.filter((message): message is string => typeof message === "string")
+    : [
+        option.text,
+        // The compatibility field joins the extra messages with a blank line.
+        ...(typeof carrier.secondMessage === "string" ? carrier.secondMessage.split("\n\n") : []),
+      ];
+  return splitLinkMessages(messages);
+}
+
 /** At least one real template option, never Blank and never the empty AI-draft placeholder. */
 function firstRealOption<T extends { recommended: boolean; text: string }>(
   options: T[],
@@ -79,13 +98,11 @@ async function renderListingText(listingId: string): Promise<RenderedColdText | 
   );
   if (!option) return null;
 
-  const parts = [option.text.trim()];
-  const second = option.secondMessage?.trim();
-  if (second) parts.push(second);
+  const parts = optionParts(option);
   // A template that failed the engine (missing value, leftover tag) is a bug,
   // not a text to send: getMessageOptions marks it with `error`.
   if (option.error) return null;
-  if (parts.some((part) => checkRenderedText(part) !== null)) return null;
+  if (parts.length === 0 || parts.some((part) => checkRenderedText(part) !== null)) return null;
   return { presetId: option.presetId, variantId: option.variantId, parts };
 }
 
@@ -95,11 +112,9 @@ async function renderNewAgentText(agentId: string): Promise<RenderedColdText | n
   const option = firstRealOption(options, (candidate) => !candidate.blank);
   if (!option) return null;
 
-  const parts = [option.text.trim()];
-  const second = option.secondMessage?.trim();
-  if (second) parts.push(second);
+  const parts = optionParts(option);
   if (option.error) return null;
-  if (parts.some((part) => checkRenderedText(part) !== null)) return null;
+  if (parts.length === 0 || parts.some((part) => checkRenderedText(part) !== null)) return null;
   return { presetId: option.presetId, variantId: option.variantId, parts };
 }
 
@@ -344,11 +359,12 @@ async function listingStillOpen(listingId: string): Promise<boolean> {
  * Claims the first eligible lead in the line's market and writes its outbox
  * row as `sending`. The insert re-checks that no outbox row exists for the
  * agent or phone (`INSERT … SELECT … WHERE NOT EXISTS`), so two lines can't
- * claim the same person between the eligibility read and the write.
+ * claim the same person between the eligibility read and the write. A
+ * multi-text template stores its per-part typing pauses on the row.
  */
 export async function claimNextCold(
   line: ImessageLine
-): Promise<{ id: string; to: string; parts: string[] } | null> {
+): Promise<{ id: string; to: string; parts: string[]; delays: number[] } | null> {
   if (!line.marketKey) return null;
 
   const queue = await getColdQueue(line);
@@ -370,14 +386,16 @@ export async function claimNextCold(
         : await renderNewAgentText(entry.agentId);
     if (!rendered) continue;
 
+    const delays = partDelaysMs(rendered.parts);
     const inserted = await db.execute<{
       id: string;
       recipient_phone: string;
       parts: string[];
+      part_delays_ms: number[] | null;
       [key: string]: unknown;
     }>(sql`
       insert into ${imessageOutbox}
-        (line_id, kind, agent_id, listing_id, preset_id, variant_id, recipient_phone, parts, status, claimed_at, attempts)
+        (line_id, kind, agent_id, listing_id, preset_id, variant_id, recipient_phone, parts, part_delays_ms, status, claimed_at, attempts)
       select
         ${line.id}::uuid,
         'auto_cold',
@@ -387,6 +405,7 @@ export async function claimNextCold(
         ${rendered.variantId}::uuid,
         ${to},
         array[${sql.join(rendered.parts.map((part) => sql`${part}`), sql`, `)}]::text[],
+        array[${sql.join(delays.map((delay) => sql`${delay}`), sql`, `)}]::integer[],
         'sending',
         now(),
         1
@@ -399,11 +418,11 @@ export async function claimNextCold(
              sql`, `
            )}) and o.created_at < now() - make_interval(hours => ${RETRY_COOLDOWN_HOURS}))
       )
-      returning id, recipient_phone, parts`);
+      returning id, recipient_phone, parts, part_delays_ms`);
 
     const row = inserted.rows[0];
     if (!row) continue;
-    return { id: row.id, to: row.recipient_phone, parts: row.parts };
+    return { id: row.id, to: row.recipient_phone, parts: row.parts, delays: row.part_delays_ms ?? delays };
   }
 
   return null;

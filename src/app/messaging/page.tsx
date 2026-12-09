@@ -3,7 +3,8 @@ import { Plus, FlaskConical, Mail } from "lucide-react";
 import { db } from "@/db";
 import { and, eq, getTableColumns, isNotNull, isNull } from "drizzle-orm";
 import { attachmentMetaSql } from "@/lib/attachments";
-import { messagePresets, messagePresetVariants, imessageLines, PRESET_TYPES, type PresetType, type MessageChannel } from "@/db/schema";
+import { messagePresets, messagePresetVariants, imessageLines, PRESET_TYPES, type PresetCategory, type MessageChannel } from "@/db/schema";
+import { PRESET_CATEGORY_LABELS, PRESET_CATEGORY_ORDER, presetCategory } from "@/lib/template/messages";
 import { ensureDefaultPresets, ensureAiDraftPresets } from "@/app/messageActions";
 import { ensureDefaultEmailPreset } from "@/app/composeEmailActions";
 import { getMarkets } from "@/lib/marketsData";
@@ -24,9 +25,11 @@ import { getAutoOutreachStatus } from "@/lib/autoOutreach/status";
 
 const { attachments: _files, ...presetColumnsWithoutFiles } = getTableColumns(messagePresets);
 
-const TYPE_LABELS: Record<PresetType, string> = {
-  initial_outreach: "Initial Outreach",
-  follow_up: "Follow-up",
+const CATEGORY_DESCRIPTIONS: Record<PresetCategory, string> = {
+  outreach: "The first text or email to a cold agent.",
+  outreach_follow_up: "Openers and pitches for following up with cold agents who never replied.",
+  reply: "Sent after an agent answers: portfolio link, samples, auto-reply texts.",
+  follow_up: "The Follow up page's suggested texts, one per feed.",
 };
 
 export default function MessagingPage() {
@@ -182,7 +185,7 @@ async function MessagingContent() {
       <Separator className="mb-8" />
 
       <TemplateSection
-        title="SMS Templates"
+        title="Texts"
         channel="sms"
         presets={smsPresets}
         variantsByPreset={variantsByPreset}
@@ -194,7 +197,7 @@ async function MessagingContent() {
       <Separator className="my-8" />
 
       <TemplateSection
-        title="Email Templates"
+        title="Emails"
         channel="email"
         presets={emailPresets}
         variantsByPreset={variantsByPreset}
@@ -231,6 +234,13 @@ function TemplateSection({
   /** Every market (any status), for the variant "Market" dropdown and badges. */
   markets: { key: string; label: string }[];
 }) {
+  // Texts keep every category visible so a new category always has an add
+  // button; emails only list the ones they actually use.
+  const categories =
+    channel === "sms"
+      ? PRESET_CATEGORY_ORDER
+      : PRESET_CATEGORY_ORDER.filter((category) => presets.some((p) => presetCategory(p) === category));
+
   return (
     <div>
       <h2 className="text-lg font-semibold text-foreground mb-1">{title}</h2>
@@ -242,30 +252,49 @@ function TemplateSection({
         </div>
       )}
 
-      {PRESET_TYPES.map((type) => {
-        const typePresets = presets.filter((p) => p.type === type);
+      {channel === "email" && (
+        <div className="flex justify-end mb-3">
+          <PresetForm
+            defaultCategory="outreach"
+            defaultChannel={channel}
+            quickActionChoices={quickActionChoices}
+            trigger={
+              <Button variant="outline" size="sm">
+                <Plus />
+                Add template
+              </Button>
+            }
+          />
+        </div>
+      )}
+
+      {categories.map((category) => {
+        const categoryPresets = presets
+          .filter((p) => presetCategory(p) === category)
+          .sort((a, b) => a.name.localeCompare(b.name));
         return (
-          <section key={type} className="mb-8">
-            <div className="flex items-center justify-between gap-4 mb-3">
-              <h3 className="text-sm font-medium text-muted-foreground">{TYPE_LABELS[type]}</h3>
+          <section key={category} className="mb-8">
+            <div className="flex items-center justify-between gap-4 mb-1">
+              <h3 className="text-sm font-medium text-muted-foreground">{PRESET_CATEGORY_LABELS[category]}</h3>
               <PresetForm
-                defaultType={type}
+                defaultCategory={category}
                 defaultChannel={channel}
                 quickActionChoices={quickActionChoices}
                 trigger={
                   <Button variant="outline" size="sm">
                     <Plus />
-                    Add preset
+                    Add template
                   </Button>
                 }
               />
             </div>
+            <p className="text-xs text-muted-foreground mb-3">{CATEGORY_DESCRIPTIONS[category]}</p>
 
-            {typePresets.length === 0 ? (
-              <p className="text-sm text-muted-foreground/70">No presets for this phase yet.</p>
+            {categoryPresets.length === 0 ? (
+              <p className="text-sm text-muted-foreground/70">No templates here yet.</p>
             ) : (
               <div className="flex flex-col gap-4">
-                {typePresets.map((preset) => (
+                {categoryPresets.map((preset) => (
                   <PresetCard
                     key={preset.id}
                     preset={preset}

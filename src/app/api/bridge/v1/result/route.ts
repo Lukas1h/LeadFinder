@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, or } from "drizzle-orm";
 import { db } from "@/db";
-import { imessageFiles, imessageLines, imessageOutbox } from "@/db/schema";
+import { imessageFiles, imessageLines, imessageOutbox, replyRuns } from "@/db/schema";
 import { recordPortfolioLinkText, recordQuickActionText } from "@/app/messaging/replyActions";
 import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
 import { recordColdFailed, recordColdSent } from "@/lib/autoOutreach/record";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const INTERRUPTED_RUN_REASON = "Interrupted: the agent texted while the reply was going out";
 
 /**
  * "not delivered (code N)" is the bridge's word for a recipient Messages
@@ -55,6 +57,24 @@ async function pauseAfterConsecutiveFailures(lineId: string): Promise<void> {
 }
 
 /**
+ * The recipient texted mid-job, so the auto-reply run that was sending is
+ * over: the remaining pending rows of the run must never go out, and the run
+ * reads cancelled (even though dispatch already marked it sent when it
+ * queued the rows). Ingest cancels the same run when it sees the inbound
+ * message; this covers the bridge's report arriving first, and is idempotent.
+ */
+async function cancelInterruptedRun(runId: string): Promise<void> {
+  await db
+    .update(replyRuns)
+    .set({ status: "cancelled", flagReason: INTERRUPTED_RUN_REASON, decidedAt: new Date() })
+    .where(and(eq(replyRuns.id, runId), ne(replyRuns.status, "cancelled")));
+  await db
+    .update(imessageOutbox)
+    .set({ status: "cancelled", error: INTERRUPTED_RUN_REASON })
+    .where(and(eq(imessageOutbox.replyRunId, runId), eq(imessageOutbox.status, "pending")));
+}
+
+/**
  * The bridge reporting how a claimed row went. The status transition is a
  * single conditional UPDATE (`sending` → `sent`/`failed`), so a retried or
  * duplicated result can't book the same send twice. Auto_cold rows do the cold
@@ -72,6 +92,8 @@ export async function POST(req: Request) {
     ok?: unknown;
     error?: unknown;
     guids?: unknown;
+    interrupted?: unknown;
+    sentParts?: unknown;
   } | null;
 
   const id = typeof body?.id === "string" ? body.id : "";
@@ -79,6 +101,11 @@ export async function POST(req: Request) {
 
   const ok = body?.ok === true;
   const error = typeof body?.error === "string" && body.error.trim() ? body.error.trim() : "bridge reported failure";
+  // The bridge stopped because the recipient texted mid-job; the parts that
+  // went out are real contact, so this is a success, not a failure.
+  const interrupted = ok && body?.interrupted === true;
+  const sentParts =
+    typeof body?.sentParts === "number" && Number.isFinite(body.sentParts) ? Math.floor(body.sentParts) : null;
   const now = new Date();
 
   try {
@@ -113,6 +140,26 @@ export async function POST(req: Request) {
       if (!existing) return NextResponse.json({ error: "not found" }, { status: 404 });
       // Already resolved (a retry, or the 10-minute sweep got there first).
       return NextResponse.json({ ok: true, duplicate: true, status: existing.status });
+    }
+
+    // Keep the bridge's note on a sent row. `status: sent` is what keeps an
+    // interrupted job out of the failure streaks that pause the line.
+    if (interrupted) {
+      const total = Math.max(row.parts.length, 1);
+      const sent = Math.min(Math.max(sentParts ?? 1, 1), total);
+      await db
+        .update(imessageOutbox)
+        .set({ error: `interrupted after ${sent} of ${total} parts` })
+        .where(and(eq(imessageOutbox.id, row.id), eq(imessageOutbox.status, "sent")));
+
+      if (row.replyRunId) {
+        try {
+          await cancelInterruptedRun(row.replyRunId);
+        } catch (cancelError) {
+          // The text already went out; never turn that into a failed result.
+          console.error("bridge result: interrupted reply run not cancelled", row.replyRunId, cancelError);
+        }
+      }
     }
 
     if (row.kind === "auto_cold") {

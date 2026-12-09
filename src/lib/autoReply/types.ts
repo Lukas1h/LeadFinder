@@ -44,7 +44,15 @@ export interface MatchedCandidate extends ReplyCandidate {
 
 /** A step that survived rendering; this is exactly what a live run would send. */
 export type RenderedReplyStep =
-  | { type: "text"; presetId: string; variantId: string | null; text: string }
+  | {
+      type: "text";
+      presetId: string;
+      variantId: string | null;
+      /** `parts.join("\n\n")`, kept for display and for runs stored before parts existed. */
+      text: string;
+      /** The rendered, link-split messages; each one is sent as its own text. */
+      parts?: string[];
+    }
   | { type: "email"; presetId: string; variantId: string; subject: string; body: string; to: string }
   | { type: "set_status"; relationshipStatus: string }
   | { type: "wait"; minutes: number };

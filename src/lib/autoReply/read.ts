@@ -63,15 +63,17 @@ export function formatExchange(exchange: ExchangeMessage[], context: ReadContext
 }
 
 export function buildReadPrompt(exchange: ExchangeMessage[], context: ReadContext = {}): string {
-  return `You are reading a real estate agent's first reply to a cold text from Lukas, a real estate photographer. Extract what the reply means. Do NOT write a reply, a draft, or any message text.
+  return `You are reading a real estate agent's reply to a cold text from Lukas, a real estate photographer. Extract what the reply means. Do NOT write a reply, a draft, or any message text.
 
 ${formatExchange(exchange, context)}
+
+Read the whole exchange, and weigh the agent's LAST message most: it can change what earlier ones said ("actually, don't bother", "Tuesday works instead"). Only read the agent's own messages as their intent — Lukas's texts are context for what they are answering.
 
 Return ONLY a JSON object with exactly these fields:
 {
   "intent": one of ${REPLY_INTENTS.map((intent) => `"${intent}"`).join(", ")},
   "confidence": a number from 0 to 1 (how sure you are of the intent),
-  "stop": true if they asked not to be contacted again ("stop", "remove me", "unsubscribe", "don't text me again"),
+  "stop": true only if they asked not to be contacted again ("stop", "remove me", "unsubscribe", "don't text me again"),
   "hostile": true if the message is abusive, threatening, or clearly hostile,
   "email": the email address they gave, lowercase, or null,
   "contactName": a different name they gave for themselves, or null,
@@ -79,27 +81,28 @@ Return ONLY a JSON object with exactly these fields:
 }
 
 Intent guide:
-- send_examples: they want samples, pricing, a portfolio link, or just said yes/send it.
+- send_examples: they want samples, pricing, a portfolio link, or simply said yes / go ahead / "sure, send it". A bare "sure", "yes", "ok", "send it" is send_examples, not other.
 - has_photographer_send_examples: they already have a photographer but still want to see examples or pricing.
-- has_photographer_no: they already have a photographer and don't want anything.
-- office_handles_it: their office/brokerage/marketing team handles photography.
+- has_photographer_no: they already have a photographer and want nothing from Lukas.
+- office_handles_it: their office, brokerage or marketing team handles photography.
 - gave_email: the main point is an email address they provided.
-- asks_price: they ask what it costs / for a pricing sheet.
+- asks_price: they ask what it costs / for a pricing sheet, even if they also gave an email.
 - asks_scheduling: they ask about a date, time, or booking a shoot.
 - wants_call: they ask Lukas to call them.
-- not_interested: a no / not right now / no need, without an explicit stop.
+- not_interested: a no / not right now / no need / "I'm all set", without an explicit stop.
 - stop: an explicit stop or do-not-contact request.
-- hostile: abusive or threatening.
+- hostile: abusive or threatening (also set hostile true).
 - wrong_number: they say this is the wrong number or not their phone.
-- question_other: any other question.
+- question_other: any other question (who are you, where did you get my number, do you shoot video…).
 - other: anything else, including a bare acknowledgement that fits nothing above.
 
 Rules:
 - "Doesn't have a photographer" is NOT has_photographer_no.
-- A plain "sure" or "yes" is send_examples.
-- A polite decline without "stop" is not_interested, not stop.
+- A polite decline without "stop" is not_interested, not stop. Never set stop on a maybe, a price objection or a "not right now".
 - If they both decline and say stop, set intent stop and stop true.
-- Never invent an email or phone number.`;
+- "Who is this?" / "Where did you get my number?" is question_other with a lower confidence if it could also be a complaint.
+- Never invent an email or phone number: copy only one actually written in their message.
+- If the intent is genuinely ambiguous, choose the closest one and lower the confidence; do not guess a stop, a booking or an email.`;
 }
 
 /** Strip a code fence and find the JSON object in the response. */

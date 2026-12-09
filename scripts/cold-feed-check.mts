@@ -44,8 +44,10 @@ for (const key of COLD_FEED_KEYS) {
     console.log(`  group     ${group}`);
     console.log(`  showcase  ${shoot ? (shoot.showcase ? "yes" : "no") : "—"}`);
     console.log(`  label     ${item.label}`);
-    console.log(`  text 1    ${item.suggestion}`);
-    console.log(`  text 2    ${item.secondText ?? "(none)"}`);
+    const messages = item.messages?.length ? item.messages : [item.suggestion, ...(item.secondText ? [item.secondText] : [])];
+    messages.forEach((message, index) => {
+      console.log(`  text ${index + 1}    ${message}`);
+    });
   }
 }
 

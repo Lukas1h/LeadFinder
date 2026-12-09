@@ -18,10 +18,17 @@ struct LeadFinderComposeSheet: View {
     /// Called once, after the sheet is fully dismissed.
     let finish: (MessageComposer.Outcome) -> Void
     /// "Send from my iPhone instead": close this and open the system composer
-    /// with the current text and files.
-    let fallback: (_ body: String, _ attachments: [MessageComposer.Attachment]) -> Void
+    /// with the current texts and files.
+    let fallback: (_ messages: [String], _ attachments: [MessageComposer.Attachment]) -> Void
 
-    @State private var body_: String
+    /// One editable text per message. The first is the message; the rest go
+    /// right after it in the same send.
+    private struct Draft: Identifiable {
+        let id = UUID()
+        var text: String
+    }
+
+    @State private var drafts: [Draft]
     @State private var files: [File]
     @State private var thread: InboxThread?
     @State private var loadError: String?
@@ -40,17 +47,17 @@ struct LeadFinderComposeSheet: View {
         route: ConversationRoute,
         lineId: String,
         handle: String,
-        body: String,
+        messages: [String],
         attachments: [MessageComposer.Attachment],
         finish: @escaping (MessageComposer.Outcome) -> Void,
-        fallback: @escaping (String, [MessageComposer.Attachment]) -> Void
+        fallback: @escaping ([String], [MessageComposer.Attachment]) -> Void
     ) {
         self.route = route
         self.lineId = lineId
         self.handle = handle
         self.finish = finish
         self.fallback = fallback
-        _body_ = State(initialValue: body)
+        _drafts = State(initialValue: messages.map { Draft(text: $0) })
         _files = State(initialValue: attachments.map { attachment in
             let isImage = UTType(attachment.typeIdentifier)?.conforms(to: .image) ?? false
             return File(
@@ -60,7 +67,10 @@ struct LeadFinderComposeSheet: View {
         })
     }
 
-    private var trimmed: String { body_.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// The texts as they will go: trimmed, blanks dropped, in order.
+    private var parts: [String] {
+        drafts.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
 
     private var recipientName: String {
         thread?.agent?.name?.nilIfBlank ?? formattedHandle(handle)
@@ -90,7 +100,7 @@ struct LeadFinderComposeSheet: View {
             .toolbarBackground(Theme.card, for: .navigationBar)
             .alert("Files are too large to send through LeadFinder", isPresented: $tooLarge) {
                 Button("Send from my iPhone instead") {
-                    fallback(body_, files.map(\.attachment))
+                    fallback(parts, files.map(\.attachment))
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -210,41 +220,64 @@ struct LeadFinderComposeSheet: View {
                     }
                 }
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Text message", text: $body_, axis: .vertical)
-                    .font(.body)
-                    .foregroundStyle(Theme.primaryText)
-                    .lineLimit(1...10)
-                    .focused($focused)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 19, style: .continuous)
-                            .strokeBorder(Theme.border, lineWidth: 0.5)
-                    )
-                Button(action: send) {
-                    Group {
-                        if isSending {
-                            ProgressView().tint(Theme.background)
-                        } else {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 15, weight: .bold))
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach($drafts) { $draft in
+                    HStack(alignment: .bottom, spacing: 8) {
+                        TextField("Text message", text: $draft.text, axis: .vertical)
+                            .font(.body)
+                            .foregroundStyle(Theme.primaryText)
+                            .lineLimit(1...10)
+                            .focused($focused)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                    .strokeBorder(Theme.border, lineWidth: 0.5)
+                            )
+                        if drafts.first?.id != draft.id {
+                            Button {
+                                drafts.removeAll { $0.id == draft.id }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(Theme.tertiaryText)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isSending)
+                            .accessibilityLabel("Remove message")
+                            .padding(.bottom, 10)
+                        }
+                        if drafts.last?.id == draft.id {
+                            sendButton
                         }
                     }
-                    .foregroundStyle(Theme.background)
-                    .frame(width: 34, height: 34)
-                    .background(trimmed.isEmpty || isSending ? Theme.tertiaryText : Theme.accent, in: Circle())
                 }
-                .buttonStyle(.plain)
-                .disabled(trimmed.isEmpty || isSending)
-                .accessibilityLabel("Send")
-                .padding(.bottom, 1)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    private var sendButton: some View {
+        Button(action: send) {
+            Group {
+                if isSending {
+                    ProgressView().tint(Theme.background)
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 15, weight: .bold))
+                }
+            }
+            .foregroundStyle(Theme.background)
+            .frame(width: 34, height: 34)
+            .background(parts.isEmpty || isSending ? Theme.tertiaryText : Theme.accent, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(parts.isEmpty || isSending)
+        .accessibilityLabel("Send")
+        .padding(.bottom, 1)
     }
 
     private func chip(_ file: File) -> some View {
@@ -284,8 +317,8 @@ struct LeadFinderComposeSheet: View {
     }
 
     private func send() {
-        let text = trimmed
-        guard !text.isEmpty, !isSending else { return }
+        let texts = parts
+        guard !texts.isEmpty, !isSending else { return }
         guard let uploads = ConversationRouter.prepareAttachments(files.map(\.attachment)) else {
             tooLarge = true
             return
@@ -297,7 +330,7 @@ struct LeadFinderComposeSheet: View {
                 try await APIClient.shared.sendInboxText(
                     line: lineId,
                     handle: handle,
-                    text: text,
+                    parts: texts,
                     attachments: uploads,
                     callerRecords: true
                 )
@@ -315,7 +348,7 @@ struct LeadFinderComposeSheet: View {
 
 /// Puts `LeadFinderComposeSheet` on screen from UIKit (like the Messages
 /// composer) and reports the outcome only after it has fully gone, so a
-/// preset's second text can be presented straight away.
+/// template's next text can be presented straight away.
 @MainActor
 enum LeadFinderComposePresenter {
     /// False when there was nothing to present from; the caller falls back.
@@ -324,7 +357,7 @@ enum LeadFinderComposePresenter {
         lineId: String,
         handle: String,
         recipients: [String],
-        body: String,
+        messages: [String],
         attachments: [MessageComposer.Attachment],
         onFinish: @escaping (MessageComposer.Outcome) -> Void
     ) -> Bool {
@@ -335,7 +368,7 @@ enum LeadFinderComposePresenter {
             route: route,
             lineId: lineId,
             handle: handle,
-            body: body,
+            messages: messages,
             attachments: attachments,
             finish: { outcome in
                 guard !done else { return }
@@ -347,11 +380,11 @@ enum LeadFinderComposePresenter {
                     onFinish(outcome)
                 }
             },
-            fallback: { text, files in
+            fallback: { texts, files in
                 guard !done else { return }
                 done = true
                 let open = {
-                    MessageComposerIOS.present(recipients: recipients, body: text, attachments: files, onFinish: onFinish)
+                    MessageComposerIOS.present(recipients: recipients, messages: texts, attachments: files, onFinish: onFinish)
                 }
                 if let controller = box.controller {
                     controller.dismiss(animated: true) { open() }

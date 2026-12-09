@@ -8,7 +8,8 @@ import SwiftUI
 /// Outreach-first since 2026-12-09 (same five sections as the web app): Inbox
 /// is the default and carries Follow up as its second segment; Outreach is the
 /// per-market auto-outreach dashboard with templates a push away; Agents holds
-/// portfolio links; Jobs is the schedule with bookings; More lists the rest.
+/// portfolio links; Jobs is the booked jobs list with the schedule a push
+/// away; More lists the rest.
 /// The classic dashboard (HomeView) is gone. `-tab N` follows this order
 /// (0 = Inbox … 4 = More).
 enum AppTab: Int, Hashable, CaseIterable {
@@ -43,8 +44,12 @@ extension EnvironmentValues {
     /// Switches the iPhone's tab bar. A no-op outside RootTabView.
     @Entry var selectTab: @MainActor (AppTab) -> Void = { _ in }
     /// Pushes a route onto the enclosing screen's NavigationStack path. A
-    /// no-op where the stack has no path to append to.
-    @Entry var openRoute: @MainActor (AnyHashable) -> Void = { _ in }
+    /// no-op where the stack has no path to append to. The route is `any
+    /// Hashable` so callers can pass their own route type: `path.append`
+    /// opens the existential and appends the concrete value, which is what a
+    /// `.navigationDestination(for:)` matches on. An `AnyHashable` box would
+    /// match nothing and draw SwiftUI's yellow warning.
+    @Entry var openRoute: @MainActor (any Hashable) -> Void = { _ in }
 }
 
 #if os(iOS)
@@ -68,7 +73,7 @@ struct RootTabView: View {
                 .tabItem { Label(AppTab.agents.title, systemImage: AppTab.agents.icon) }
                 .tag(AppTab.agents)
 
-            ScheduleView()
+            JobsTab()
                 .tabItem { Label(AppTab.jobs.title, systemImage: AppTab.jobs.icon) }
                 .tag(AppTab.jobs)
 
@@ -95,32 +100,41 @@ struct RootTabView: View {
     }
 }
 
-/// The Inbox tab: the message threads, with Follow up as a second segment
-/// ("Needs follow-up"). InboxView brings its own NavigationStack, so the
-/// switch sits above it rather than in its toolbar.
+/// The Inbox tab: the message threads, with Follow up a title-menu switch
+/// rather than a second toolbar. One NavigationStack owns both so the bar and
+/// the scroll stay put when switching; the title carries the chevron.
 struct InboxTab: View {
-    enum Segment: Hashable { case messages, followUp }
-    @State private var segment: Segment = .messages
+    enum Segment: String, Hashable { case messages, followUp }
+
+    /// The last segment, so a relaunch lands where it was left.
+    @SceneStorage("inboxSegment") private var segmentRaw = Segment.messages.rawValue
+
+    private var activeSegment: Segment { Segment(rawValue: segmentRaw) ?? .messages }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Inbox", selection: $segment) {
-                Text("Messages").tag(Segment.messages)
-                Text("Follow up").tag(Segment.followUp)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(Theme.background)
+        let active = activeSegment
 
-            switch segment {
-            case .messages: InboxView()
-            case .followUp: FollowUpTab()
+        NavigationStack {
+            Group {
+                switch active {
+                case .messages: InboxView()
+                case .followUp: FollowUpView()
+                }
             }
+            .navigationTitle(active == .messages ? "Messages" : "Follow up")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleMenu {
+                Picker("Show", selection: $segmentRaw) {
+                    Label("Messages", systemImage: "tray").tag(Segment.messages.rawValue)
+                    Label("Follow up", systemImage: "arrow.uturn.forward").tag(Segment.followUp.rawValue)
+                }
+            }
+            .navigationDestination(for: AgentsRoute.self) { _ in AgentsView(embedded: true) }
+            .navigationDestination(for: PortfolioLinksRoute.self) { _ in PortfolioLinksView() }
         }
         .background(Theme.background)
         #if DEBUG
-        .task { if DebugLaunchArguments.followUpTab != nil { segment = .followUp } }
+        .task { if DebugLaunchArguments.followUpTab != nil { segmentRaw = Segment.followUp.rawValue } }
         #endif
     }
 }
@@ -142,7 +156,7 @@ struct OutreachTab: View {
                     }
                 }
         }
-        .environment(\.openRoute) { path.append($0) }
+        .environment(\.openRoute) { route in path.append(route) }
     }
 }
 
@@ -188,18 +202,30 @@ extension View {
     }
 }
 
-/// Follow up, the Inbox tab's second segment: the feed list in its own stack.
-/// Agents and portfolio links are the Agents tab now.
-struct FollowUpTab: View {
+/// The Jobs tab: the booked jobs list, with the schedule a tap away in the
+/// header (the reverse of before 2026-12-09, when Jobs opened the schedule).
+struct JobsTab: View {
     @State private var path = NavigationPath()
 
     var body: some View {
         NavigationStack(path: $path) {
-            FollowUpView()
-                .navigationDestination(for: AgentsRoute.self) { _ in AgentsView(embedded: true) }
-                .navigationDestination(for: PortfolioLinksRoute.self) { _ in PortfolioLinksView() }
+            BookingsView(title: "Jobs")
+                .navigationDestination(for: ScheduleRoute.self) { _ in ScheduleView(embedded: true) }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NavigationLink(value: ScheduleRoute()) {
+                            Label("Schedule", systemImage: "calendar")
+                        }
+                    }
+                }
         }
+        .environment(\.openRoute) { route in path.append(route) }
     }
+}
+
+/// Value pushed from the Jobs tab's header to reach the schedule page.
+struct ScheduleRoute: Hashable {
+    init() {}
 }
 
 /// The agent directory, pushed from More or the Outreach dashboard.
@@ -242,11 +268,6 @@ enum DebugLaunchArguments {
     /// `-templates` opens the Messages tab's template list on arrival.
     static var opensTemplates: Bool {
         ProcessInfo.processInfo.arguments.contains("-templates")
-    }
-
-    /// `-bookings` opens the Jobs tab's bookings page on arrival.
-    static var opensBookings: Bool {
-        ProcessInfo.processInfo.arguments.contains("-bookings")
     }
 
     private static func value(after flag: String) -> String? {

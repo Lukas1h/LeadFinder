@@ -41,7 +41,9 @@ export interface FeedItem {
   label: string;
   /** A text to start from, in his voice. */
   suggestion: string;
-  /** A second text to send right after (a template's secondMessage), copied on the Text tap. */
+  /** Every text to send, first included, each link its own message (rendered server-side). */
+  messages?: string[];
+  /** The second and later messages joined, for older clients; the web copies it on the Text tap. */
   secondText?: string | null;
   /** The listing the offer is about, when there is one. */
   listing: Listing | null;

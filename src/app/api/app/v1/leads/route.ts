@@ -94,6 +94,9 @@ export async function GET(req: Request) {
       variantId: n.variantId,
       text1: n.text1,
       text2: n.text2,
+      // Every text to send, first included, each link its own message. Older
+      // builds read text1/text2 only.
+      messages: n.messages,
       // Generic for any listing-less lead source: the card draws these the
       // way a listing card draws its badges and facts line.
       badges: [{ kind: "newLicense", label: "New license" }],

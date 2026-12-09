@@ -19,6 +19,7 @@ import {
 import { portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
 import { recentWorkLine } from "@/lib/recentWork";
 import { EMAIL_RE } from "@/lib/normalize";
+import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { renderCandidates, type RenderCandidatesResult } from "./render";
 import type { MatchedCandidate, RenderStepResult, RenderedReplyStep } from "./types";
 
@@ -37,14 +38,10 @@ export interface RenderContext {
   readEmail: string | null;
 }
 
-/** The one text quick action that sends its second message (the portfolio builder's two texts). */
-const PORTFOLIO_PRESET_NAME = "Portfolio link";
-
 interface PresetRow {
   id: string;
   name: string;
   channel: MessageChannel;
-  secondMessage: string | null;
 }
 
 interface VariantRow {
@@ -53,6 +50,7 @@ interface VariantRow {
   label: string;
   subject: string | null;
   body: string;
+  moreMessages: string[];
   market: string | null;
 }
 
@@ -89,7 +87,6 @@ export async function renderMatchedCandidates(
           id: messagePresets.id,
           name: messagePresets.name,
           channel: messagePresets.channel,
-          secondMessage: messagePresets.secondMessage,
         })
         .from(messagePresets)
         .where(and(eq(messagePresets.id, presetId), eq(messagePresets.enabled, true), isNull(messagePresets.archivedAt)));
@@ -105,6 +102,7 @@ export async function renderMatchedCandidates(
       label: messagePresetVariants.label,
       subject: messagePresetVariants.subject,
       body: messagePresetVariants.body,
+      moreMessages: messagePresetVariants.moreMessages,
       market: messagePresetVariants.market,
     };
     if (variantId) {
@@ -145,7 +143,8 @@ export async function renderMatchedCandidates(
 
     const preset = await loadPreset(step.presetId);
     if (!preset) return { ok: false, error: "That template is gone or switched off." };
-    if (preset.channel !== step.type) {
+    // A text step uses an "sms" template, an email step an "email" one.
+    if (preset.channel !== (step.type === "text" ? "sms" : "email")) {
       return { ok: false, error: `"${preset.name}" is a ${preset.channel}, not a ${step.type}.` };
     }
 
@@ -163,30 +162,27 @@ export async function renderMatchedCandidates(
       portfolioLink: null as string | null,
     };
 
-    const sendsSecondMessage = preset.name === PORTFOLIO_PRESET_NAME && !!preset.secondMessage?.trim();
-    const usesPortfolioLink =
-      variant.body.includes(PORTFOLIO_LINK_MARKER) ||
-      (sendsSecondMessage && !!preset.secondMessage?.includes(PORTFOLIO_LINK_MARKER));
-    if (usesPortfolioLink) {
+    // A text variant is every one of its messages: body, then moreMessages.
+    // An email keeps just the body (the extra messages are texts).
+    const messages = variantMessages(variant);
+    if (messages.length === 0) return { ok: false, error: `"${preset.name}" has no text.` };
+    if (messages.some((message) => message.includes(PORTFOLIO_LINK_MARKER))) {
       const link = await linkForAgent();
       if (!link.ok) return { ok: false, error: link.error };
       extras.portfolioLink = link.url;
     }
 
-    const rendered = tryRenderMessageBody(
-      variant.body,
-      context.agentName,
-      context.address,
-      context.city,
-      null,
-      null,
-      extras
-    );
-    if ("error" in rendered) return { ok: false, error: rendered.error };
-    const leak = checkRenderedText(rendered.text, "Text");
-    if (leak) return { ok: false, error: leak };
-
     if (step.type === "email") {
+      const rendered = tryRenderMessageBody(
+        variant.body,
+        context.agentName,
+        context.address,
+        context.city,
+        null,
+        null,
+        extras
+      );
+      if ("error" in rendered) return { ok: false, error: rendered.error };
       const to = (context.readEmail?.trim() || context.agentEmail?.trim() || "").toLowerCase();
       if (!EMAIL_RE.test(to)) return { ok: false, error: "No email address for this agent." };
       const subject = tryRenderSubject(variant.subject ?? "", context.agentName, extras);
@@ -207,13 +203,12 @@ export async function renderMatchedCandidates(
       };
     }
 
-    // The portfolio quick action sends the template's second message right
-    // after the first text; every other text quick action sends one message,
-    // so only that one gets both in the pick prompt.
-    let text = rendered.text;
-    if (sendsSecondMessage && preset.secondMessage?.trim()) {
-      const second = tryRenderMessageBody(
-        preset.secondMessage,
+    // Render each message on its own: one that can't be said exactly drops the
+    // whole candidate rather than sending half the template.
+    const rendered: string[] = [];
+    for (const message of messages) {
+      const result = tryRenderMessageBody(
+        message,
         context.agentName,
         context.address,
         context.city,
@@ -221,17 +216,22 @@ export async function renderMatchedCandidates(
         null,
         extras
       );
-      if ("error" in second) return { ok: false, error: second.error };
-      const secondLeak = checkRenderedText(second.text, "Second text");
-      if (secondLeak) return { ok: false, error: secondLeak };
-      text = `${text}\n\n${second.text}`;
+      if ("error" in result) return { ok: false, error: result.error };
+      const leak = checkRenderedText(result.text, rendered.length === 0 ? "Text" : "More text");
+      if (leak) return { ok: false, error: leak };
+      rendered.push(result.text);
     }
 
+    // Every link goes out as its own text; `text` stays the joined display
+    // form older stored runs carry, and `parts` is what dispatch sends.
+    const parts = splitLinkMessages(rendered);
+    if (parts.length === 0) return { ok: false, error: `"${preset.name}" has no text.` };
     const stepResult: RenderedReplyStep = {
       type: "text",
       presetId: preset.id,
       variantId: variant.id,
-      text,
+      text: parts.join("\n\n"),
+      parts,
     };
     return { ok: true, step: stepResult };
   }

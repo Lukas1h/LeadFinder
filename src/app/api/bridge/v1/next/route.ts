@@ -16,9 +16,25 @@ interface ClaimedJob {
   id: string;
   recipient_phone: string;
   parts: string[];
+  /** Milliseconds before each part (same length as parts, first 0), when the row has them. */
+  part_delays_ms?: unknown;
   /** jsonb in Postgres; the Neon driver normally parses it, but tolerate a string. */
   attachments?: unknown;
   [key: string]: unknown;
+}
+
+/**
+ * The row's per-part pauses, only when they are exactly as long as the parts
+ * and each is a sane delay (0–15 s). Anything else is dropped so the bridge
+ * falls back to its own pause rather than waiting on bad data.
+ */
+function claimedDelays(value: unknown, parts: string[]): number[] | null {
+  if (!Array.isArray(value) || value.length !== parts.length) return null;
+  const delays = value.map((entry) =>
+    typeof entry === "number" && Number.isFinite(entry) ? Math.round(entry) : NaN
+  );
+  if (delays.some((delay) => !Number.isInteger(delay) || delay < 0 || delay > 15000)) return null;
+  return delays;
 }
 
 function claimedAttachments(value: unknown): { name?: unknown; contentType?: unknown }[] {
@@ -79,7 +95,7 @@ export async function POST(req: Request) {
           limit 1
           for update skip locked
        )
-      returning id, recipient_phone, parts, attachments`);
+      returning id, recipient_phone, parts, part_delays_ms, attachments`);
 
     const manualRow = manual.rows[0];
     if (manualRow) {
@@ -93,12 +109,14 @@ export async function POST(req: Request) {
           ? [{ url: `${origin}/api/bridge/v1/attachment?outbox=${manualRow.id}&i=${index}`, name: file.name }]
           : []
       );
+      const delays = claimedDelays(manualRow.part_delays_ms, manualRow.parts);
       return NextResponse.json({
         job: {
           id: manualRow.id,
           kind: "manual",
           to: manualRow.recipient_phone,
           parts: manualRow.parts,
+          ...(delays ? { delays } : {}),
           ...(attachments.length > 0 ? { attachments } : {}),
         },
       });
@@ -118,7 +136,11 @@ export async function POST(req: Request) {
       .where(eq(imessageLines.id, line.id));
 
     // `kind` lets the bridge run its Messages-history check on cold texts.
-    return NextResponse.json({ job: { ...claim, kind: "auto_cold" } });
+    // `delays` are the template's typing-speed pauses between its texts.
+    const delays = claimedDelays(claim.delays, claim.parts);
+    return NextResponse.json({
+      job: { id: claim.id, kind: "auto_cold", to: claim.to, parts: claim.parts, ...(delays ? { delays } : {}) },
+    });
   } catch (error) {
     console.error("bridge next failed", error);
     return NextResponse.json({ error: "next failed" }, { status: 500 });

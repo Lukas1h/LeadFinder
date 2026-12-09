@@ -52,11 +52,15 @@ extension APIClient {
         return response.listings
     }
 
-    /// The two "Portfolio link" texts for a link's agent, in order: the
-    /// template body, then its second message with the link. No side effects.
+    /// The "Portfolio link" texts for a link's agent, in order: the template
+    /// body, the message with the link, then anything else it has. No side
+    /// effects.
     struct PortfolioLinkTexts: Decodable, Sendable {
         let first: String
         let second: String?
+        /// The full rendered list, `first` included, every link its own text.
+        /// Optional: older servers only send `first` and `second`.
+        let messages: [String]?
         let phone: String
     }
 

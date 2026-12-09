@@ -29,6 +29,7 @@ import { getMarkets } from "@/lib/marketsData";
 import { variantsForMarket, type Market, type MarketIndex } from "@/lib/markets";
 import { isNotCellLine } from "@/lib/leadSections";
 import { tryRenderMessageBody, checkRenderedText } from "@/lib/messageTemplate";
+import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { normalizeName } from "@/lib/normalize";
 import { presetSections } from "@/lib/presetSections";
 import { clientOffices, officeKey, type OfficeClient } from "@/lib/clientOffices";
@@ -106,6 +107,8 @@ export interface NewAgentLead {
   /** Rendered first text and second text ({{firstName}}, {{area}}, prices… filled in for this agent's market). */
   text1: string | null;
   text2: string | null;
+  /** Every rendered message in order, first included, links split into their own texts. */
+  messages: string[];
 }
 
 /**
@@ -150,12 +153,12 @@ interface NewAgentVariant {
   id: string;
   label: string;
   body: string;
+  moreMessages: string[];
   market: string | null;
 }
 
 interface NewAgentTemplate {
   presetId: string;
-  secondMessage: string | null;
   variants: NewAgentVariant[];
   /** Sends and weight per variant, for the rotation (same as getMessageOptions). */
   rotation: Map<string, RotationEntry>;
@@ -164,7 +167,7 @@ interface NewAgentTemplate {
 /** The "Newly licensed" preset, its enabled variants and their send counts; null when it isn't on file. */
 async function loadTemplate(): Promise<NewAgentTemplate | null> {
   const [preset] = await db
-    .select({ id: messagePresets.id, secondMessage: messagePresets.secondMessage })
+    .select({ id: messagePresets.id })
     .from(messagePresets)
     .where(
       and(
@@ -182,6 +185,7 @@ async function loadTemplate(): Promise<NewAgentTemplate | null> {
         id: messagePresetVariants.id,
         label: messagePresetVariants.label,
         body: messagePresetVariants.body,
+        moreMessages: messagePresetVariants.moreMessages,
         market: messagePresetVariants.market,
       })
       .from(messagePresetVariants)
@@ -197,7 +201,6 @@ async function loadTemplate(): Promise<NewAgentTemplate | null> {
 
   return {
     presetId: preset.id,
-    secondMessage: preset.secondMessage,
     variants,
     rotation,
   };
@@ -213,14 +216,13 @@ function pickVariant(template: NewAgentTemplate, market: Market): NewAgentVarian
   return pickNextVariant(group, template.rotation, (v) => v.id);
 }
 
-/** Both texts, rendered for this agent's own market ({{area}}, prices, {{firstName}}). */
+/** All the variant's texts, rendered for this agent's own market ({{area}}, prices, {{firstName}}). */
 function renderTexts(
-  template: NewAgentTemplate,
   variant: NewAgentVariant,
   agent: Agent,
   market: Market,
   mk: MarketIndex
-): { text1: string; text2: string | null; error?: string } {
+): { text1: string; text2: string | null; messages: string[]; error?: string } {
   // Rosters often shout the town ("ROSEVILLE"); a text shouldn't. Mixed-case
   // names (McKinleyville) are left alone, as in placeOf and normalizeName.
   const homeCity = agent.homeCity?.trim();
@@ -234,12 +236,18 @@ function renderTexts(
     leadSection: NEW_AGENT_SECTION,
     office: agent.brokerage,
   };
-  const text1 = tryRenderMessageBody(variant.body, agent.name, null, city, null, null, extras);
-  if ("error" in text1) return { text1: text1.error, text2: null, error: text1.error };
-  const second = template.secondMessage?.trim();
-  const text2 = second ? tryRenderMessageBody(second, agent.name, null, city, null, null, extras) : null;
-  if (text2 && "error" in text2) return { text1: text1.text, text2: text2.error, error: text2.error };
-  return { text1: text1.text, text2: text2?.text ?? null };
+  const rendered: string[] = [];
+  for (const templateText of variantMessages(variant)) {
+    const message = tryRenderMessageBody(templateText, agent.name, null, city, null, null, extras);
+    if ("error" in message) return { text1: message.error, text2: null, messages: [], error: message.error };
+    rendered.push(message.text);
+  }
+  const messages = splitLinkMessages(rendered);
+  if (messages.length === 0) {
+    const error = "The Newly licensed template has an empty variant";
+    return { text1: error, text2: null, messages: [], error };
+  }
+  return { text1: messages[0], text2: messages.slice(1).join("\n\n") || null, messages };
 }
 
 /** "Roseville, CA" — the city title-cased, the issuing state as stored. */
@@ -265,7 +273,7 @@ export async function getNewAgentLeads(market: Market | null): Promise<NewAgentL
     if (market && agentMarket !== market) continue;
 
     const variant = template ? pickVariant(template, agentMarket) : null;
-    const texts = variant && template ? renderTexts(template, variant, agent, agentMarket, mk) : null;
+    const texts = variant && template ? renderTexts(variant, agent, agentMarket, mk) : null;
     leads.push({
       agent,
       market: agentMarket,
@@ -275,6 +283,7 @@ export async function getNewAgentLeads(market: Market | null): Promise<NewAgentL
       variantId: variant?.id ?? null,
       text1: texts?.text1 ?? null,
       text2: texts?.text2 ?? null,
+      messages: texts?.messages ?? [],
     });
   }
 
@@ -305,10 +314,14 @@ export async function ensureNewAgentPreset(): Promise<void> {
         sameOffice: p.sameOffice,
         // The text is about him, not a property — there's no listing to pitch.
         pitchesListing: false,
-        secondMessage: NEW_AGENT_SECOND_MESSAGE,
       })
       .returning({ id: messagePresets.id });
-    await db.insert(messagePresetVariants).values({ presetId: preset.id, label: "A", body: p.body });
+    await db.insert(messagePresetVariants).values({
+      presetId: preset.id,
+      label: "A",
+      body: p.body,
+      moreMessages: [NEW_AGENT_SECOND_MESSAGE],
+    });
   }
 }
 
@@ -332,7 +345,7 @@ export async function recordNewAgentSend(agentId: string, variantId: string): Pr
   const variant = variantsForMarket(template.variants, agentMarket).find((v) => v.id === variantId);
   if (!variant) return null;
 
-  const { text1, text2, error } = renderTexts(template, variant, agent, agentMarket, mk);
+  const { text1, text2, error } = renderTexts(variant, agent, agentMarket, mk);
   if (error) return null;
   const [send] = await db
     .insert(messageSends)
@@ -370,6 +383,9 @@ export interface AgentLeadOption {
   text: string;
   recommended: boolean;
   blank?: boolean;
+  /** Every message to send, first included, each link its own text (rendered). */
+  messages?: string[];
+  /** Everything after the first message, joined — what a web Text tap copies. */
   secondMessage?: string | null;
   /** Set when the template failed to render; text holds the error and the option can't be sent. */
   error?: string;
@@ -396,10 +412,10 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       protected: messagePresets.protected,
       leadSection: messagePresets.leadSection,
       sameOffice: messagePresets.sameOffice,
-      secondMessage: messagePresets.secondMessage,
       variantId: messagePresetVariants.id,
       label: messagePresetVariants.label,
       body: messagePresetVariants.body,
+      moreMessages: messagePresetVariants.moreMessages,
       market: messagePresetVariants.market,
     })
     .from(messagePresetVariants)
@@ -437,7 +453,6 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
     const forMarket = variantsForMarket(group, market);
     if (forMarket.length === 0) continue;
     const picked = pickNextVariant(forMarket, rotation, (r) => r.variantId) ?? forMarket[0];
-    const second = picked.secondMessage?.trim();
     const extras = {
       markets: mk,
       marketKey: market,
@@ -447,22 +462,37 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       leadSection: NEW_AGENT_SECTION,
       office: brand?.office ?? agent.brokerage,
     };
-    const rendered = tryRenderMessageBody(picked.body, agent.name, null, agent.homeCity, officeClient?.name ?? null, null, extras);
-    const renderedSecond = second
-      ? tryRenderMessageBody(second, agent.name, null, agent.homeCity, officeClient?.name ?? null, null, extras)
-      : null;
+    const renderedMessages: string[] = [];
+    let renderError: string | undefined;
+    for (const messageText of variantMessages(picked)) {
+      const message = tryRenderMessageBody(
+        messageText,
+        agent.name,
+        null,
+        agent.homeCity,
+        officeClient?.name ?? null,
+        null,
+        extras
+      );
+      if ("error" in message) {
+        renderError = message.error;
+        break;
+      }
+      renderedMessages.push(message.text);
+    }
+    const messages = renderError ? [] : splitLinkMessages(renderedMessages);
+    if (!renderError && messages.length === 0) renderError = `Template "${picked.presetName}" rendered empty`;
     options.push({
       presetId: picked.presetId,
       presetName: picked.presetName,
       variantId: picked.variantId,
       variantLabel: picked.label,
-      text: "text" in rendered ? rendered.text : rendered.error,
-      error:
-        ("error" in rendered ? rendered.error : undefined) ??
-        (renderedSecond && "error" in renderedSecond ? renderedSecond.error : undefined),
+      text: messages[0] ?? renderError ?? "",
+      messages,
+      error: renderError,
       recommended: picked.sameOffice,
       blank: picked.protected,
-      secondMessage: renderedSecond && "text" in renderedSecond ? renderedSecond.text : null,
+      secondMessage: messages.slice(1).join("\n\n") || null,
     });
   }
   // Recommended first (the office template when it applies, else the

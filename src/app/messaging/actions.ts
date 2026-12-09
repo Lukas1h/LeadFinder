@@ -6,14 +6,20 @@ import {
   messagePresets,
   messagePresetVariants,
   messageSends,
+  PRESET_CATEGORIES,
+  type PresetCategory,
   type PresetType,
   type MessageChannel,
   type PresetAttachment,
 } from "@/db/schema";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { attachmentMetaSql, encodeAttachment, withContentTypes, type AttachmentMeta } from "@/lib/attachments";
 import { validateTemplate } from "@/lib/template";
+import { presetCategory, typeForCategory } from "@/lib/template/messages";
+
+const categorySchema = z.enum(PRESET_CATEGORIES);
 
 export interface PresetCriteriaInput {
   minScore: number | null;
@@ -30,7 +36,6 @@ export interface PresetCriteriaInput {
 
 /** SMS only — what happens after a text from this preset (see the schema columns). */
 export interface PresetFollowUpInput {
-  secondMessage: string | null;
   /** The buttons on a message sent from this preset, in order (see the schema). */
   quickActionPresetIds: string[];
   /** Omitted = leave as is (see messagePresets.quickActionOnly). */
@@ -41,7 +46,6 @@ export interface PresetFollowUpInput {
 
 function followUpColumns(input: PresetFollowUpInput) {
   return {
-    secondMessage: input.secondMessage?.trim() || null,
     quickActionPresetIds: [...new Set(input.quickActionPresetIds)],
     ...(input.quickActionOnly != null ? { quickActionOnly: input.quickActionOnly } : {}),
     ...(input.pitchesListing != null ? { pitchesListing: input.pitchesListing } : {}),
@@ -54,23 +58,35 @@ async function templateErrors(text: string, label: string): Promise<string[]> {
   return validateTemplate(text, { marketKeys: mk.keys }).map((error) => `${label}: ${error}`);
 }
 
-async function secondMessageError(secondMessage: string | null | undefined): Promise<string | null> {
-  const text = secondMessage?.trim();
-  if (!text) return null;
-  return (await templateErrors(text, "Second text"))[0] ?? null;
+const MAX_MORE_MESSAGES = 10;
+const MAX_TEXT_LENGTH = 1600;
+
+/** Trims and drops blank extra texts, then enforces the stored limits. */
+function cleanMoreMessages(input: readonly string[]): { messages: string[]; error: string | null } {
+  const messages = input.map((message) => message.trim()).filter((message) => message.length > 0);
+  if (messages.length > MAX_MORE_MESSAGES) {
+    return { messages, error: `At most ${MAX_MORE_MESSAGES} extra texts` };
+  }
+  const tooLong = messages.findIndex((message) => message.length > MAX_TEXT_LENGTH);
+  if (tooLong >= 0) {
+    return { messages, error: `Text ${tooLong + 2} is too long (max ${MAX_TEXT_LENGTH} characters)` };
+  }
+  return { messages, error: null };
 }
 
 export async function createPreset(
-  input: { name: string; type: PresetType; channel: MessageChannel } & PresetCriteriaInput & PresetFollowUpInput
+  input: { name: string; category: PresetCategory; channel: MessageChannel } & PresetCriteriaInput & PresetFollowUpInput
 ) {
   const name = input.name.trim();
   if (!name) return { error: "Name is required" };
-  const secondError = await secondMessageError(input.secondMessage);
-  if (secondError) return { error: secondError };
+  const parsedCategory = categorySchema.safeParse(input.category);
+  if (!parsedCategory.success) return { error: "Choose a category" };
+  const category = parsedCategory.data;
 
   await db.insert(messagePresets).values({
     name,
-    type: input.type,
+    category,
+    type: typeForCategory(category),
     channel: input.channel,
     minScore: input.minScore,
     maxScore: input.maxScore,
@@ -88,16 +104,22 @@ export async function createPreset(
   return { error: null };
 }
 
-export async function updatePreset(id: string, input: { name: string } & PresetCriteriaInput & PresetFollowUpInput) {
+export async function updatePreset(
+  id: string,
+  input: { name: string; category: PresetCategory } & PresetCriteriaInput & PresetFollowUpInput
+) {
   const name = input.name.trim();
   if (!name) return { error: "Name is required" };
-  const secondError = await secondMessageError(input.secondMessage);
-  if (secondError) return { error: secondError };
+  const parsedCategory = categorySchema.safeParse(input.category);
+  if (!parsedCategory.success) return { error: "Choose a category" };
+  const category = parsedCategory.data;
 
   await db
     .update(messagePresets)
     .set({
       name,
+      category,
+      type: typeForCategory(category),
       minScore: input.minScore,
       maxScore: input.maxScore,
       minPrice: input.minPrice,
@@ -147,7 +169,14 @@ export async function deletePreset(id: string) {
 
 export async function createVariant(
   presetId: string,
-  input: { label: string; body: string; subject?: string; market?: string | null; skipSecondMessage?: boolean; weight?: number }
+  input: {
+    label: string;
+    body: string;
+    subject?: string;
+    market?: string | null;
+    moreMessages?: string[];
+    weight?: number;
+  }
 ) {
   const label = input.label.trim();
   const body = input.body.trim();
@@ -157,8 +186,14 @@ export async function createVariant(
   if (input.weight !== undefined && !(Number.isFinite(input.weight) && input.weight > 0)) {
     return { error: "Weight must be a number above 0" };
   }
+  const extra = cleanMoreMessages(input.moreMessages ?? []);
+  if (extra.error) return { error: extra.error };
   const bodyErrors = await templateErrors(body, "Message");
   if (bodyErrors.length) return { error: bodyErrors[0] };
+  for (let i = 0; i < extra.messages.length; i++) {
+    const extraErrors = await templateErrors(extra.messages[i], `Text ${i + 2}`);
+    if (extraErrors.length) return { error: extraErrors[0] };
+  }
   if (subject) {
     const subjectErrors = await templateErrors(subject, "Subject");
     if (subjectErrors.length) return { error: subjectErrors[0] };
@@ -176,7 +211,7 @@ export async function createVariant(
     body,
     subject,
     market: (await getMarkets()).parse(input.market),
-    skipSecondMessage: input.skipSecondMessage ?? false,
+    moreMessages: extra.messages,
     weight: input.weight ?? 1,
   });
   revalidatePath("/messaging");
@@ -185,7 +220,14 @@ export async function createVariant(
 
 export async function updateVariant(
   id: string,
-  input: { label: string; body: string; subject?: string; market?: string | null; skipSecondMessage?: boolean; weight?: number }
+  input: {
+    label: string;
+    body: string;
+    subject?: string;
+    market?: string | null;
+    moreMessages?: string[];
+    weight?: number;
+  }
 ) {
   const label = input.label.trim();
   const body = input.body.trim();
@@ -195,8 +237,16 @@ export async function updateVariant(
   if (input.weight !== undefined && !(Number.isFinite(input.weight) && input.weight > 0)) {
     return { error: "Weight must be a number above 0" };
   }
+  const extra = input.moreMessages !== undefined ? cleanMoreMessages(input.moreMessages) : null;
+  if (extra?.error) return { error: extra.error };
   const bodyErrors = await templateErrors(body, "Message");
   if (bodyErrors.length) return { error: bodyErrors[0] };
+  if (extra) {
+    for (let i = 0; i < extra.messages.length; i++) {
+      const extraErrors = await templateErrors(extra.messages[i], `Text ${i + 2}`);
+      if (extraErrors.length) return { error: extraErrors[0] };
+    }
+  }
   if (subject) {
     const subjectErrors = await templateErrors(subject, "Subject");
     if (subjectErrors.length) return { error: subjectErrors[0] };
@@ -234,8 +284,8 @@ export async function updateVariant(
       body,
       subject,
       ...(market !== undefined ? { market } : {}),
-      // Left out (the phone's editor) keeps it as it is.
-      ...(input.skipSecondMessage !== undefined ? { skipSecondMessage: input.skipSecondMessage } : {}),
+      // Left out (the phone's editor) keeps the extra texts as they are.
+      ...(extra ? { moreMessages: extra.messages } : {}),
       ...(input.weight !== undefined ? { weight: input.weight } : {}),
       ...(rotationChanged ? { rotationSince: new Date() } : {}),
     })
@@ -344,15 +394,23 @@ export interface PresetSummary {
   id: string;
   name: string;
   type: PresetType;
+  category: PresetCategory;
   channel: MessageChannel;
   enabled: boolean;
   aiGenerated: boolean;
   protected: boolean;
-  secondMessage: string | null;
   quickActionPresetIds: string[];
   quickActionOnly: boolean;
   attachments: AttachmentMeta[];
-  variants: { id: string; label: string; subject: string | null; body: string; enabled: boolean; market: string | null }[];
+  variants: {
+    id: string;
+    label: string;
+    subject: string | null;
+    body: string;
+    moreMessages: string[];
+    enabled: boolean;
+    market: string | null;
+  }[];
 }
 
 /** Every template that isn't archived, oldest first, with its variants. */
@@ -363,11 +421,11 @@ export async function listPresets(): Promise<PresetSummary[]> {
         id: messagePresets.id,
         name: messagePresets.name,
         type: messagePresets.type,
+        category: messagePresets.category,
         channel: messagePresets.channel,
         enabled: messagePresets.enabled,
         aiGenerated: messagePresets.aiGenerated,
         protected: messagePresets.protected,
-        secondMessage: messagePresets.secondMessage,
         quickActionPresetIds: messagePresets.quickActionPresetIds,
         quickActionOnly: messagePresets.quickActionOnly,
         attachments: attachmentMetaSql,
@@ -382,6 +440,7 @@ export async function listPresets(): Promise<PresetSummary[]> {
         label: messagePresetVariants.label,
         subject: messagePresetVariants.subject,
         body: messagePresetVariants.body,
+        moreMessages: messagePresetVariants.moreMessages,
         enabled: messagePresetVariants.enabled,
         market: messagePresetVariants.market,
       })
@@ -391,6 +450,7 @@ export async function listPresets(): Promise<PresetSummary[]> {
   ]);
   return presets.map((p) => ({
     ...p,
+    category: presetCategory(p),
     attachments: withContentTypes(p.attachments),
     // An AI draft's "variants" are the one-off drafts it has sent, not something to edit.
     variants: p.aiGenerated ? [] : variants.filter((v) => v.presetId === p.id).map(({ presetId: _, ...v }) => v),
@@ -403,7 +463,7 @@ export async function listPresets(): Promise<PresetSummary[]> {
  */
 export async function patchPreset(
   id: string,
-  input: { name?: string; enabled?: boolean; secondMessage?: string | null; quickActionPresetIds?: string[] }
+  input: { name?: string; enabled?: boolean; category?: PresetCategory; quickActionPresetIds?: string[] }
 ): Promise<{ error: string | null }> {
   const set: Partial<typeof messagePresets.$inferInsert> = {};
   if (input.name != null) {
@@ -412,10 +472,11 @@ export async function patchPreset(
     set.name = name;
   }
   if (input.enabled != null) set.enabled = input.enabled;
-  if (input.secondMessage !== undefined) {
-    const secondError = await secondMessageError(input.secondMessage);
-    if (secondError) return { error: secondError };
-    set.secondMessage = input.secondMessage?.trim() || null;
+  if (input.category !== undefined) {
+    const parsedCategory = categorySchema.safeParse(input.category);
+    if (!parsedCategory.success) return { error: "Choose a category" };
+    set.category = parsedCategory.data;
+    set.type = typeForCategory(parsedCategory.data);
   }
   if (input.quickActionPresetIds) {
     const ids = [...new Set(input.quickActionPresetIds)];

@@ -1,7 +1,7 @@
 /**
- * Read-only template health check. Validates every live variant (and every
- * template's second text) with the engine, then renders each against a sample
- * agent/listing in every market.
+ * Read-only template health check. Validates every live variant (body, subject
+ * and each of its extra messages) with the engine, then renders each against a
+ * sample agent/listing in every market.
  *
  *   npx tsx --env-file=.env.local scripts/check-templates.mts
  *
@@ -15,7 +15,9 @@ const { db } = await import("../src/db");
 const { messagePresetVariants, messagePresets, markets: marketsTable } = await import("../src/db/schema");
 const { DEFAULT_DRIVE, MarketIndex } = await import("../src/lib/markets");
 const { validateTemplate } = await import("../src/lib/template");
-const { tryRenderMessageBody, tryRenderSubject } = await import("../src/lib/messageTemplate");
+const { buildTemplateContext } = await import("../src/lib/template/context");
+const { renderTemplate } = await import("../src/lib/template/render");
+const { tryRenderSubject } = await import("../src/lib/messageTemplate");
 
 // Read only the market columns the templates need, rather than every column:
 // this script must keep working while another worker's schema change is waiting
@@ -78,7 +80,7 @@ const rows = await db
     market: messagePresetVariants.market,
     subject: messagePresetVariants.subject,
     body: messagePresetVariants.body,
-    secondMessage: messagePresets.secondMessage,
+    moreMessages: messagePresetVariants.moreMessages,
   })
   .from(messagePresetVariants)
   .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
@@ -106,10 +108,11 @@ function fail(row: (typeof rows)[number], market: string, field: string, error: 
 }
 
 for (const row of rows) {
+  const extraMessages = row.moreMessages ?? [];
   const fields: { name: string; text: string | null }[] = [
     { name: "body", text: row.body },
     { name: "subject", text: row.subject },
-    { name: "second text", text: row.secondMessage },
+    ...extraMessages.map((message, index) => ({ name: `message ${index + 2}`, text: message })),
   ];
   for (const field of fields) {
     if (!field.text) continue;
@@ -120,6 +123,31 @@ for (const row of rows) {
   }
 
   for (const market of markets) {
+    // The full context (not tryRenderMessageBody, which can't carry the feed-only
+    // facts): the drone/near-shoot templates need {{town}} / {{distance}}, and
+    // every message is rendered exactly as a send would.
+    const renderBody = (text: string) => {
+      const ctx = buildTemplateContext({
+        agent: { name: AGENT.name, brokerage: AGENT.brokerage },
+        listing: { address: LISTING.address, city: LISTING.city, state: LISTING.state },
+        officeClient: "Kelly",
+        market,
+        markets: mk,
+        variant: row.label,
+        channel: row.channel,
+        leadSection: "photo",
+        featuredShoot: false,
+        portfolioLink: "https://lukashahn.media/p/sample",
+        recentWork:
+          "Here's Oak street in Eugene we just finished, if you'd like to check it out: https://gallery.lukashahn.media/sample",
+        office: AGENT.brokerage,
+        town: "Eugene",
+        distance: "a few blocks from",
+        visitWhen: "on Thursday",
+      });
+      const r = renderTemplate(text.replaceAll("{{area}} as well as most of the state", "{{areaWholeState}}"), ctx);
+      return r.ok ? { text: r.text } : { error: r.errors.join("; ") };
+    };
     const extras = {
       markets: mk,
       marketKey: market,
@@ -131,19 +159,20 @@ for (const row of rows) {
       recentWork: "Here's Oak street in Eugene we just finished, if you'd like to check it out: https://gallery.lukashahn.media/sample",
       office: AGENT.brokerage,
     };
-    const body = tryRenderMessageBody(row.body, AGENT.name, LISTING.address, LISTING.city, "Kelly", null, extras);
+    const body = renderBody(row.body);
     checks++;
-    if ("error" in body) fail(row, market, "body render", body.error);
+    if ("error" in body) fail(row, market, "body render", body.error ?? "render failed");
 
     if (row.subject) {
       const subject = tryRenderSubject(row.subject, AGENT.name, extras);
       checks++;
       if ("error" in subject) fail(row, market, "subject render", subject.error);
     }
-    if (row.secondMessage) {
-      const second = tryRenderMessageBody(row.secondMessage, AGENT.name, LISTING.address, LISTING.city, "Kelly", null, extras);
+    for (const [index, message] of extraMessages.entries()) {
+      if (!message.trim()) continue;
+      const rendered = renderBody(message);
       checks++;
-      if ("error" in second) fail(row, market, "second text render", second.error);
+      if ("error" in rendered) fail(row, market, `message ${index + 2} render`, rendered.error ?? "render failed");
     }
   }
 }

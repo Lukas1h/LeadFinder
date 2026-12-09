@@ -1086,10 +1086,25 @@ export const MESSAGE_RESULTS = ["pending", "quoted", "booked", "declined"] as co
 export type MessageResult = (typeof MESSAGE_RESULTS)[number];
 export const messageResultEnum = pgEnum("message_result", MESSAGE_RESULTS);
 
+// How the Messaging page and the iPhone's templates list group a template
+// (2026-12-09), replacing name prefixes ("Feed: …", "Cold pitch: …", "Auto: …"):
+// outreach = the first cold text; outreach_follow_up = the cold follow-ups and
+// their pitches; reply = what goes out after an agent answers (portfolio link,
+// samples email, the auto-reply texts); follow_up = the Follow up page's feeds.
+// `type` stays (initial_outreach for outreach, follow_up for the rest) because
+// every send path filters on it. Null = derived from type (presetCategory()).
+export const PRESET_CATEGORIES = ["outreach", "outreach_follow_up", "reply", "follow_up"] as const;
+export type PresetCategory = (typeof PRESET_CATEGORIES)[number];
+
 export const messagePresets = pgTable("message_presets", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
   type: presetTypeEnum("type").notNull(),
+  category: text("category").$type<PresetCategory>(),
+  // Stable id for templates code looks up (the Follow up feeds' presets, the
+  // cold follow-ups): set to the template's old name on 2026-12-09, so the
+  // name itself can be edited freely. Never shown. See lib/feedTemplates.ts.
+  systemKey: text("system_key").unique(),
   channel: messageChannelEnum("channel").notNull().default("sms"),
   enabled: boolean("enabled").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1257,6 +1272,11 @@ export const messagePresetVariants = pgTable("message_preset_variants", {
   // I sent over a few samples…") for this variant, because its own body
   // already asks. Lets one variant test a single-text opener (2026-12-01).
   skipSecondMessage: boolean("skip_second_message").notNull().default(false),
+  // Texts only (2026-12-09): the messages sent after `body`, each its own
+  // text, in order. Replaced the preset's secondMessage + skipSecondMessage
+  // (filled from them, no longer read). A link is always its own message
+  // (splitLinkMessages in lib/template/messages.ts enforces it at render).
+  moreMessages: text("more_messages").array().notNull().default(sql`'{}'::text[]`),
   // Share of the A/B rotation relative to the other enabled variants of the
   // same template + market: four at 0.25 together go out as often as one at 1
   // (lib/variantRotation.ts). Always above 0; disable a variant to stop it.
@@ -2091,6 +2111,14 @@ export const imessageOutbox = pgTable("imessage_outbox", {
   variantId: uuid("variant_id").references(() => messagePresetVariants.id, { onDelete: "set null" }),
   recipientPhone: text("recipient_phone").notNull(),
   parts: text("parts").array().notNull(),
+  // Milliseconds the bridge waits before each part (same length as parts,
+  // first 0): a typing-speed pause so a multi-text template reads as typed,
+  // links pasted at once (partDelaysMs in lib/template/messages.ts). Null =
+  // the bridge's own 2–4 s. The bridge stops if the recipient texts mid-job.
+  partDelaysMs: integer("part_delays_ms").array(),
+  // Set when this text is a step of an auto-reply run (lib/autoReply/dispatch.ts):
+  // an inbound text from the agent cancels the run's still-pending rows.
+  replyRunId: uuid("reply_run_id"),
   status: text("status").notNull().default("pending"),
   error: text("error"),
   attempts: integer("attempts").notNull().default(0),

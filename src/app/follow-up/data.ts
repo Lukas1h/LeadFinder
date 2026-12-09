@@ -16,7 +16,7 @@ import { loadAllFeedPresets } from "@/lib/feedTemplates";
 import { LEAD_GOOD_PHOTO_SCORE } from "@/lib/leadSections";
 import { getMarkets } from "@/lib/marketsData";
 import { marketNews, marketNewsLabel, type MarketNews } from "@/lib/marketStatus";
-import { suggestFollowUpText } from "./suggest";
+import { suggestFollowUpTexts } from "./suggest";
 import { scoreAgent } from "@/lib/agentBadge";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -112,6 +112,8 @@ export interface FollowUpItem extends FollowUpEntry {
   city: string | null;
   /** A text to start from, in his voice (suggestFollowUpText). Fills Messages; he edits and sends. */
   suggestion: string;
+  /** Every text to send, first included, links split out; empty when the template failed. */
+  messages: string[];
 }
 
 /** Someone who isn't due yet, and when they will be. The page lists them so nobody is ever just missing. */
@@ -458,31 +460,36 @@ export async function getFollowUpBoard(): Promise<FollowUpBoard> {
     const base = { agent, lastReplyAt: h.lastIn ? new Date(h.lastIn) : null, activity };
     const cityOf = (city: string | null | undefined) => city ?? listed.get(agent.id)?.city ?? null;
     const push = (
-      item: Omit<Ranked, keyof typeof base | "band" | "shot" | "suggestion"> & { shot?: boolean; kind?: MarketNews }
+      item: Omit<Ranked, keyof typeof base | "band" | "shot" | "suggestion" | "messages"> & {
+        shot?: boolean;
+        kind?: MarketNews;
+      }
     ) => {
       const { kind, ...rest } = item;
       if (now < heldUntil) {
         upcoming.push({ agent, dueAt: new Date(heldUntil), note: item.label });
         return;
       }
+      const suggested = suggestFollowUpTexts(
+        {
+          agent,
+          reason: item.reason,
+          listing: item.listing,
+          address: item.address,
+          news: kind ? { kind, shot: item.shot ?? false } : undefined,
+          isClient: isClient(agent),
+        },
+        feedTemplates,
+        agentMarket,
+        mk
+      );
       due.push({
         ...base,
         shot: false,
         ...rest,
         band: driveBand(cityOf(item.city)),
-        suggestion: suggestFollowUpText(
-          {
-            agent,
-            reason: item.reason,
-            listing: item.listing,
-            address: item.address,
-            news: kind ? { kind, shot: item.shot ?? false } : undefined,
-            isClient: isClient(agent),
-          },
-          feedTemplates,
-          agentMarket,
-          mk
-        ),
+        suggestion: suggested.suggestion,
+        messages: suggested.messages,
       });
     };
 
@@ -648,7 +655,7 @@ export async function getFollowUpBoard(): Promise<FollowUpBoard> {
       b.at - a.at
   );
 
-  const items: FollowUpItem[] = due.map(({ agent, lastReplyAt, reason, label, listing, address, city, suggestion }) => ({
+  const items: FollowUpItem[] = due.map(({ agent, lastReplyAt, reason, label, listing, address, city, suggestion, messages }) => ({
     agent,
     lastReplyAt,
     reason,
@@ -657,6 +664,7 @@ export async function getFollowUpBoard(): Promise<FollowUpBoard> {
     address,
     city,
     suggestion,
+    messages,
   }));
   const doneToday = stats.today.done;
   const slots = Math.max(0, DAILY_TARGET - doneToday);

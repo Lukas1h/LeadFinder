@@ -115,6 +115,7 @@ function item(agent: Agent, listing: Listing, touched: number, lastIn: number, r
       .filter(Boolean)
       .join(" · "),
     suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
+    messages: "error" in rendered ? undefined : rendered.messages,
     listing,
     editorHref: null,
   };

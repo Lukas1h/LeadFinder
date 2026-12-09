@@ -37,12 +37,14 @@ const TZ = "America/Los_Angeles";
 const MIN_GAP_DAYS = 10;
 const LOOKAHEAD_DAYS = 7;
 /**
- * The templates whose sends mean they've had the offer: the feed's current
- * copy ("Feed: Drone shots") and the older email preset it replaced. Either
- * one counts, so history already in message_sends keeps marking agents as
- * offered even after the old preset is archived.
+ * The template whose sends mean they've had the offer: the feed's own preset,
+ * matched by its stable system_key (it may be renamed), and the older email
+ * preset it replaced, which has no system_key and is matched by its old name.
+ * Either counts, so history already in message_sends keeps marking agents as
+ * offered even after the preset is renamed.
  */
-const DRONE_PRESET_NAMES = new Set<string>([FEED_TEMPLATE_NAMES.droneOffers, "Follow-up: free drone shots"]);
+const DRONE_PRESET_KEYS = new Set<string>([FEED_TEMPLATE_NAMES.droneOffers]);
+const DRONE_PRESET_NAMES = new Set<string>(["Follow-up: free drone shots"]);
 
 /**
  * Towns that are one stop, and what a drive there passes through. By hand,
@@ -94,6 +96,8 @@ export interface DroneOfferItem {
   label: string;
   /** A text to start from: the "Feed: Drone shots" template, rendered above. */
   suggestion: string;
+  /** Every text of the chosen variant, first included, links split out. */
+  messages?: string[];
 }
 
 export interface DroneOfferGroup {
@@ -138,7 +142,13 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
       .where(inArray(listings.agentId, ids))
       .groupBy(listings.agentId, listings.city),
     db
-      .select({ agentId: messageSends.agentId, sentAt: messageSends.sentAt, respondedAt: messageSends.respondedAt, preset: messagePresets.name })
+      .select({
+        agentId: messageSends.agentId,
+        sentAt: messageSends.sentAt,
+        respondedAt: messageSends.respondedAt,
+        preset: messagePresets.name,
+        presetKey: messagePresets.systemKey,
+      })
       .from(messageSends)
       .innerJoin(messagePresets, eq(messageSends.presetId, messagePresets.id))
       .where(inArray(messageSends.agentId, ids)),
@@ -176,7 +186,8 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
       bump(lastTouch, s.agentId, s.respondedAt.getTime());
       bump(lastIn, s.agentId, s.respondedAt.getTime());
     }
-    if (s.preset && DRONE_PRESET_NAMES.has(s.preset)) offered.add(s.agentId);
+    if (s.presetKey && DRONE_PRESET_KEYS.has(s.presetKey)) offered.add(s.agentId);
+    else if (s.preset && DRONE_PRESET_NAMES.has(s.preset)) offered.add(s.agentId);
   }
   for (const i of interactions) {
     bump(lastTouch, i.agentId, i.at.getTime());
@@ -270,6 +281,7 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
         .filter(Boolean)
         .join(" · "),
       suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
+      messages: "error" in rendered ? undefined : rendered.messages,
     });
   }
 

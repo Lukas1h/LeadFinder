@@ -13,8 +13,15 @@ import type { FollowUpReason } from "./data";
  * A text to start from for each reason on the Follow up page, in Lukas's
  * voice: casual, upbeat, short. It fills Messages; he edits and sends it.
  *
+ * A reason's template can be several messages (the variant's body then its
+ * moreMessages), so `suggestFollowUpTexts` returns the whole rendered list
+ * (links split out, see lib/template/messages.ts) and the first one as
+ * `suggestion`; the card sends every message.
+ *
  * The copy is one SMS preset per reason (type follow_up), editable on the
- * Messaging page and seeded by scripts/seed-feed-templates.mts:
+ * Messaging page and seeded by scripts/seed-feed-templates.mts. The keys below
+ * are the presets' system_key values (their old names), not their display
+ * names:
  *
  * - weak_photos → "Feed: Weak photos" (coming-soon branch inside)
  * - samples → "Feed: Samples follow-up"
@@ -36,7 +43,15 @@ const REASON_PRESETS: Record<FollowUpReason, string> = {
   quiet: FEED_TEMPLATE_NAMES.checkIn,
 };
 
-export function suggestFollowUpText(
+export interface SuggestedFollowUpText {
+  /** The first message: what the board has always shown and copied. */
+  suggestion: string;
+  /** Every rendered message in order, first included, links split out. */
+  messages: string[];
+}
+
+/** Everything behind one board card's text: the first message, and the full list. */
+export function suggestFollowUpTexts(
   input: {
     agent: Agent;
     reason: FollowUpReason;
@@ -49,7 +64,7 @@ export function suggestFollowUpText(
   templates: FeedPresetMap,
   markets: Map<string, Market>,
   mk: MarketIndex
-): string {
+): SuggestedFollowUpText {
   const { agent, reason, listing, news, isClient } = input;
   // A home he shot that was booked by address alone has no listing row; the
   // address is still what the text names.
@@ -64,5 +79,23 @@ export function suggestFollowUpText(
     newsKind: news?.kind ?? null,
     newsShot: news?.shot ?? false,
   });
-  return "error" in rendered ? feedTemplateError(rendered.error) : rendered.text;
+  if ("error" in rendered) return { suggestion: feedTemplateError(rendered.error), messages: [] };
+  return { suggestion: rendered.text, messages: rendered.messages };
+}
+
+export function suggestFollowUpText(
+  input: {
+    agent: Agent;
+    reason: FollowUpReason;
+    listing: Listing | null;
+    address: string | null;
+    /** For news: what happened, and whether it's a home he shot. */
+    news?: { kind: MarketNews; shot: boolean };
+    isClient: boolean;
+  },
+  templates: FeedPresetMap,
+  markets: Map<string, Market>,
+  mk: MarketIndex
+): string {
+  return suggestFollowUpTexts(input, templates, markets, mk).suggestion;
 }

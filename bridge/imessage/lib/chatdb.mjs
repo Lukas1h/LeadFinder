@@ -183,6 +183,28 @@ WHERE substr(replace(replace(replace(replace(replace(h.id,'+',''),'-',''),' ',''
 }
 
 /**
+ * How many inbound rows from `phone` arrived after `cursor`. The bridge checks
+ * this between the parts of a job: a text back means the recipient is at the
+ * phone, so sending another part would talk over them. Read-only, same handle
+ * tolerance as the other phone queries (formatting, last 10 digits).
+ */
+export async function countInboundAfter(cursor, phone, { dbPath = DEFAULT_CHAT_DB } = {}) {
+  const safeCursor = integer(cursor);
+  const digits = String(phone ?? "").replace(/\D/g, "").slice(-10);
+  if (safeCursor === null || safeCursor < 0) throw new Error("invalid row cursor");
+  if (digits.length !== 10) throw new Error("invalid phone for inbound check");
+
+  const rows = await sqliteJson(
+    `SELECT count(*) AS n FROM message m JOIN handle h ON m.handle_id = h.ROWID
+WHERE m.ROWID > ${safeCursor}
+  AND m.is_from_me = 0
+  AND substr(replace(replace(replace(replace(replace(h.id,'+',''),'-',''),' ',''),'(',''),')',''), -10) = '${digits}';`,
+    { dbPath },
+  );
+  return Number(rows?.[0]?.n ?? 0);
+}
+
+/**
  * Who the newest outbound message went out as: its Apple ID (`account`, e.g.
  * "E:name@icloud.com") and sending number (`destination_caller_id`). null when
  * this user has never sent anything. Newest by date, not ROWID: rows synced

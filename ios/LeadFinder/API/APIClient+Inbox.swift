@@ -83,6 +83,9 @@ extension APIClient {
     /// picks the pending row up on its next poll (about ten seconds); no
     /// cold-outreach pacing applies to a text Lukas wrote himself.
     ///
+    /// `parts` sends several texts in order as one outbox row; a single part is
+    /// sent as `text` so older servers still take it.
+    ///
     /// The server requires text whenever files are attached (the bridge can't
     /// send a message of nothing but files), and caps a request at 5 files and
     /// Vercel's ~4.5 MB body — hence `ConversationRouter.prepareAttachments`.
@@ -96,18 +99,45 @@ extension APIClient {
         attachments: [UploadAttachment]? = nil,
         callerRecords: Bool = false
     ) async throws {
+        try await sendInboxText(
+            line: line,
+            handle: handle,
+            parts: [text],
+            attachments: attachments,
+            callerRecords: callerRecords
+        )
+    }
+
+    /// The same, for a template's full list of texts: one `/inbox/send` with
+    /// `parts`, each text its own message. Blank parts are dropped.
+    func sendInboxText(
+        line: String,
+        handle: String,
+        parts: [String],
+        attachments: [UploadAttachment]? = nil,
+        callerRecords: Bool = false
+    ) async throws {
         struct Body: Encodable, Sendable {
             let line: String
             let handle: String
-            let text: String
+            let text: String?
+            let parts: [String]?
             let attachments: [UploadAttachment]?
             let callerRecords: Bool
         }
+        let texts = parts.compactMap(\.nilIfBlank)
         let files = (attachments?.isEmpty ?? true) ? nil : attachments
         _ = try await send(
             "POST",
             "api/app/v1/inbox/send",
-            body: Body(line: line, handle: handle, text: text, attachments: files, callerRecords: callerRecords),
+            body: Body(
+                line: line,
+                handle: handle,
+                text: texts.count == 1 ? texts[0] : nil,
+                parts: texts.count > 1 ? texts : nil,
+                attachments: files,
+                callerRecords: callerRecords
+            ),
             as: OK.self
         )
     }

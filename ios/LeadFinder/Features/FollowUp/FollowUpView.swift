@@ -50,7 +50,7 @@ struct FollowUpView: View {
         .background(Theme.background)
         .navigationTitle(title)
         #if os(iOS)
-        .navigationBarTitleDisplayMode(feedKey == nil ? .automatic : .inline)
+        .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationDestination(for: FollowUpFeedRoute.self) { route in
             FollowUpView(feedKey: route.key)
@@ -600,7 +600,7 @@ struct FollowUpView: View {
                         }
                     }
                     iconButton("message", label: "Text \(agent.displayName)") {
-                        text(agent, digits: digits, body: item.suggestion ?? "", second: item.secondMessage, feedKey: feedKey)
+                        text(agent, digits: digits, body: item.suggestion ?? "", second: item.secondMessage, messages: item.messages, feedKey: feedKey)
                     }
                 }
                 if let email, let url = URL(string: "mailto:\(email)") {
@@ -609,7 +609,7 @@ struct FollowUpView: View {
             }
 
             if let suggestion = item.suggestion?.nilIfBlank {
-                suggestedText(suggestion, second: item.secondMessage, agent: agent, digits: digits, feedKey: feedKey)
+                suggestedText(suggestion, second: item.secondMessage, messages: item.messages, agent: agent, digits: digits, feedKey: feedKey)
             }
             if let listing = item.listing {
                 Button { openListing = listing } label: { ListingRow(listing: listing, showsChevron: true) }
@@ -640,9 +640,10 @@ struct FollowUpView: View {
     /// A text to start from, written by the server for this reason. Tapping it
     /// opens Messages with it, as the card's Text button does; nothing goes
     /// out until he sends it.
-    private func suggestedText(_ suggestion: String, second: String? = nil, agent: Agent, digits: String?, feedKey: String? = nil) -> some View {
-        Button {
-            if let digits { text(agent, digits: digits, body: suggestion, second: second, feedKey: feedKey) }
+    private func suggestedText(_ suggestion: String, second: String? = nil, messages: [String]? = nil, agent: Agent, digits: String?, feedKey: String? = nil) -> some View {
+        let next = Array(textMessages(body: suggestion, second: second, messages: messages).dropFirst())
+        return Button {
+            if let digits { text(agent, digits: digits, body: suggestion, second: second, messages: messages, feedKey: feedKey) }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Suggested text")
@@ -653,12 +654,16 @@ struct FollowUpView: View {
                     .foregroundStyle(Theme.primaryText)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                if let second = second?.nilIfBlank {
-                    Text("Then: \u{201C}\(second)\u{201D}")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                if !next.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(next.enumerated()), id: \.offset) { _, message in
+                            Text("Then: \u{201C}\(message)\u{201D}")
+                                .font(.caption)
+                                .foregroundStyle(Theme.secondaryText)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
             .padding(10)
@@ -705,11 +710,12 @@ struct FollowUpView: View {
 
     /// Opens Messages to this agent with the suggested text written, for him
     /// to edit and send. Only a text that went out is recorded.
-    /// `second`, when set, goes out the way ContactSheet sends a template's
-    /// second message: Messages opens again with it once the first is sent.
-    private func text(_ agent: Agent, digits: String, body: String, second: String? = nil, feedKey: String? = nil) {
+    /// `second`/`messages`, when set, go out the way ContactSheet sends a
+    /// template's follow-ups: one Messages sheet per message, after the first.
+    private func text(_ agent: Agent, digits: String, body: String, second: String? = nil, messages: [String]? = nil, feedKey: String? = nil) {
         contactError = nil
-        MessageComposer.present(recipients: [digits], body: body) { outcome in
+        let parts = textMessages(body: body, second: second, messages: messages)
+        MessageComposer.present(recipients: [digits], messages: parts) { outcome in
             switch outcome {
             case .unavailable:
                 contactError = "This device can't send texts right now."
@@ -717,10 +723,6 @@ struct FollowUpView: View {
                 break
             case .sent:
                 Task {
-                    // Before the reload below, which takes this card away.
-                    if let second = second?.nilIfBlank {
-                        _ = await MessageComposer.present(recipients: [digits], body: second)
-                    }
                     do {
                         try await APIClient.shared.confirmAgentTextSent(agentId: agent.id, followUpFeed: feedKey)
                         await appState.followUp.load(force: true)

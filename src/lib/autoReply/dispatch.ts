@@ -4,14 +4,17 @@ import {
   agents,
   imessageLines,
   imessageMessages,
+  imessageOutbox,
   markets,
   replyRuns,
   type AgentRelationshipStatus,
 } from "@/db/schema";
 import { setAgentRelationshipStatus } from "@/lib/agentIdentity";
+import { INTERRUPTED_REPLY_FLAG, markThreadSeenThrough } from "@/lib/imessageInbox";
 import type { ReplyRead } from "./intents";
 import { scheduleWait, type SendWindow } from "./modes";
 import { newerInboundAfter, nextSegment } from "./steps";
+import { warmIfStillCold } from "./stop";
 import type { RenderedCandidate, RenderedReplyStep } from "./types";
 
 /**
@@ -75,6 +78,37 @@ function stepText(step: RenderedReplyStep): string {
   }
 }
 
+/**
+ * The exact messages of a rendered text step. Reply runs recorded before
+ * multi-message templates (2026-12-09) carry only `text` (body and second
+ * message joined by a blank line); split that so an old run still sends the
+ * same two texts instead of one.
+ */
+function stepParts(step: Extract<RenderedReplyStep, { type: "text" }>): string[] {
+  const parts = (step as { parts?: unknown }).parts;
+  if (Array.isArray(parts)) {
+    const clean = parts.filter((part): part is string => typeof part === "string" && !!part.trim());
+    if (clean.length > 0) return clean;
+  }
+  return step.text
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Stops everything this run queued after it was cancelled (a row can be
+ * inserted in the moment between the run's status check and an inbound text
+ * cancelling it). Only `pending` rows: a `sending` one is already on the
+ * bridge.
+ */
+async function cancelPendingRunRows(runId: string): Promise<void> {
+  await db
+    .update(imessageOutbox)
+    .set({ status: "cancelled", error: INTERRUPTED_REPLY_FLAG })
+    .where(and(eq(imessageOutbox.replyRunId, runId), eq(imessageOutbox.status, "pending")));
+}
+
 export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promise<DispatchResult> {
   const result: DispatchResult = { checked: 0, sent: 0, cancelled: 0, failed: 0 };
   const due = await db
@@ -89,11 +123,22 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
     if (!run || run.status !== "scheduled") continue;
     result.checked++;
 
-    const cancel = async (reason: string) => {
+    const cancel = async (reason: string, options: { warm?: boolean } = {}) => {
       await db
         .update(replyRuns)
         .set({ status: "cancelled", flagReason: reason, decidedAt: new Date() })
         .where(and(eq(replyRuns.id, run.id), eq(replyRuns.status, "scheduled")));
+      // A cancelled run must not leave a text in the bridge's queue.
+      try {
+        await cancelPendingRunRows(run.id);
+      } catch (cleanupError) {
+        console.error("autoReply dispatch: cancelling queued parts failed", run.id, cleanupError);
+      }
+      if (options.warm && run.agentId) {
+        // The flow never set a status (nothing went out): the plain
+        // reply-means-warm rule applies, unless the agent isn't cold any more.
+        await warmIfStillCold(run.agentId);
+      }
       result.cancelled++;
     };
 
@@ -161,7 +206,7 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
     // Also checked on every resumed pass, so a text that lands during a wait
     // cancels the half-sent flow instead of answering the wrong message.
     if (newerInboundAfter(anchorAt, newer?.sentAt)) {
-      await cancel("The agent texted again before this reply went out.");
+      await cancel("The agent texted again before this reply went out.", { warm: true });
       continue;
     }
 
@@ -173,6 +218,13 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
         .set({ status: "failed", flagReason: "No rendered candidate to send.", decidedAt: new Date() })
         .where(eq(replyRuns.id, run.id));
       result.failed++;
+      // A failed run never set a status by design: the reply still means warm
+      // (only while the agent is still cold/ignored).
+      try {
+        await warmIfStillCold(run.agentId);
+      } catch (warmError) {
+        console.error("autoReply dispatch: fallback warm failed", run.id, warmError);
+      }
       continue;
     }
 
@@ -205,6 +257,11 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
           email: step.type === "email" ? emailFromRead(run.read) ?? agent.email ?? undefined : undefined,
           variantId: step.variantId,
           text: step.type === "text" ? step.text : undefined,
+          // A text step's exact rendered, link-split messages go out as one
+          // outbox row's parts; replyRunId lets ingest cancel the rest if the
+          // agent texts while they're going out.
+          parts: step.type === "text" ? stepParts(step) : undefined,
+          replyRunId: run.id,
         });
         if (sent.outboxId) outboxIds.push(sent.outboxId);
       }
@@ -219,7 +276,13 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
         if (!fresh || fresh.status !== "scheduled") stopped = true;
       }
       if (stopped) {
-        // The run was cancelled/dismissed mid-sequence; leave that status.
+        // The run was cancelled/dismissed mid-sequence; leave that status and
+        // stop anything this pass queued in the meantime.
+        try {
+          await cancelPendingRunRows(run.id);
+        } catch (cleanupError) {
+          console.error("autoReply dispatch: cancelling queued parts failed", run.id, cleanupError);
+        }
         continue;
       }
 
@@ -251,6 +314,21 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
         })
         .where(eq(replyRuns.id, run.id));
       result.sent++;
+      // Needs attention: a live/approved reply that went out handled the
+      // burst, so its inbound messages are seen (no dot, no push). Approve
+      // mode marks them at approval too; this covers resumed flows and the
+      // case where the agent texted between approval and dispatch. The text is
+      // already sent — bookkeeping must never mark the run failed.
+      try {
+        if (run.lineId) await markThreadSeenThrough(run.lineId, run.handle, anchorAt);
+        // Sent with no set_status step: fall back to the plain reply-means-warm
+        // rule (only if the agent is still cold/ignored).
+        if (!chosen.steps.some((step) => step.type === "set_status")) {
+          await warmIfStillCold(run.agentId);
+        }
+      } catch (bookkeepingError) {
+        console.error("autoReply dispatch: post-send bookkeeping failed", run.id, bookkeepingError);
+      }
     } catch (err) {
       failure = err instanceof Error ? err.message : String(err);
       await db
@@ -263,6 +341,12 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
         })
         .where(eq(replyRuns.id, run.id));
       result.failed++;
+      // A failed flow never set a status by design; the reply still means warm.
+      try {
+        await warmIfStillCold(run.agentId);
+      } catch (warmError) {
+        console.error("autoReply dispatch: fallback warm failed", run.id, warmError);
+      }
       console.error("autoReply dispatch failed", run.id, stepText(segment.steps[0] ?? chosen.steps[0]), err);
     }
   }

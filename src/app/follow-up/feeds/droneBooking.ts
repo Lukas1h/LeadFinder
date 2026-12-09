@@ -92,6 +92,7 @@ export async function getDroneBookingGroup(): Promise<FeedGroup> {
       lastReplyAt: lastIn ? new Date(lastIn) : null,
       label: [last ? `Last in touch ${shortDate(new Date(last))}` : null, volumeLine(agent)].filter(Boolean).join(" · "),
       suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
+      messages: "error" in rendered ? undefined : rendered.messages,
       secondText: "error" in rendered ? null : rendered.secondText,
       listing: null,
       editorHref: null,

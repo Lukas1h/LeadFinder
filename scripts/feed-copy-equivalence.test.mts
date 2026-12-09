@@ -410,16 +410,16 @@ const fakePresets: Map<string, FeedPreset> = new Map(
     name,
     {
       name,
+      systemKey: name,
       presetId: "preset",
-      secondMessage: null,
       variants: [
         {
           presetId: "preset",
           variantId: "variant",
           label: "A",
           body: templates.get(name)!,
+          moreMessages: [],
           market: null,
-          skipSecondMessage: false,
         },
       ],
       rotation: new Map(),

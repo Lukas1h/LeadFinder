@@ -18,6 +18,24 @@ import {
 // Base64 of a few photos is megabytes; give the upload room on Vercel.
 export const maxDuration = 60;
 
+const MAX_TEXT_PARTS = 20;
+
+/** `parts` is the whole rendered message list; each entry is one text. */
+function parseParts(value: unknown): string[] | null {
+  if (value == null) return null;
+  if (!Array.isArray(value)) throw new BadBody("parts must be an array");
+  if (value.length < 1 || value.length > MAX_TEXT_PARTS) {
+    throw new BadBody(`parts must have 1 to ${MAX_TEXT_PARTS} messages`);
+  }
+  return value.map((raw, index) => {
+    if (typeof raw !== "string") throw new BadBody(`parts[${index}] must be a string`);
+    const part = raw.trim();
+    if (!part) throw new BadBody(`parts[${index}] must not be empty`);
+    if (part.length > 2000) throw new BadBody(`parts[${index}] must be 2000 characters or fewer`);
+    return part;
+  });
+}
+
 function parseAttachments(value: unknown): ManualTextAttachmentInput[] {
   if (value == null) return [];
   if (!Array.isArray(value)) throw new BadBody("attachments must be an array");
@@ -37,7 +55,9 @@ function parseAttachments(value: unknown): ManualTextAttachmentInput[] {
 /**
  * POST /api/app/v1/inbox/send — type a text from a bridge line.
  *
- * Body `{ line, handle, text, attachments?, followUpFeed?, callerRecords? }` where each attachment is
+ * Body `{ line, handle, text? | parts?, attachments?, followUpFeed?, callerRecords? }`, where
+ * `parts` is the full rendered message list (1–20 messages; the server splits any inline link into
+ * its own text) and each attachment is
  * `{ name, contentType?, data }` (base64). Queueing is all this does: the
  * line's Mac bridge picks the pending manual row up on its next poll (about
  * 10 s), then fetches any files one at a time from
@@ -53,10 +73,11 @@ export const POST = withErrors(async (req: Request) => {
   const line = requiredString(body.line, "line");
   const handle = requiredString(body.handle, "handle");
   const text = optionalString(body.text, "text") ?? "";
+  const parts = parseParts(body.parts);
   const attachments = parseAttachments(body.attachments);
 
   if (!isUuid(line)) return badRequest("line must be a uuid");
-  if (!text && attachments.length === 0) return badRequest("text is required");
+  if (!parts && !text && attachments.length === 0) return badRequest("text is required");
 
   try {
     // `callerRecords`: the iPhone compose sheet's caller books the send itself
@@ -65,6 +86,7 @@ export const POST = withErrors(async (req: Request) => {
     const id = await queueManualText(line, handle, text, undefined, attachments, {
       followUpFeed: optionalString(body.followUpFeed, "followUpFeed"),
       callerRecords: body.callerRecords === true,
+      parts,
     });
     return NextResponse.json({ ok: true, id });
   } catch (err) {

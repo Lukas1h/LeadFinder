@@ -1,12 +1,17 @@
 import { requireAppAuth } from "@/lib/appApiAuth";
 import { listPresets, patchPreset } from "@/app/messaging/actions";
+import type { PresetCategory } from "@/db/schema";
 import { BadBody, badRequest, isUuid, notFound, readJson, withErrors } from "../../helpers";
 
 /**
- * Edit a template. Send only what changed: `name`, `enabled`, `secondMessage`
- * (null clears it) and `quickActionPresetIds` (the whole ordered list). The
- * recommendation criteria are edited on the web. Returns the template as
- * GET ../ lists it.
+ * Edit a template. Send only what changed: `name`, `enabled`, `category`
+ * (outreach | outreach_follow_up | reply | follow_up) and
+ * `quickActionPresetIds` (the whole ordered list). The recommendation criteria
+ * are edited on the web. Returns the template as GET ../ lists it.
+ *
+ * `secondMessage` from older phone builds is accepted and ignored: the
+ * preset-level second text is retired in favour of each variant's
+ * `moreMessages`.
  */
 export const PATCH = withErrors(async (req: Request, { params }: { params: Promise<{ id: string }> }) => {
   const denied = requireAppAuth(req);
@@ -25,11 +30,9 @@ export const PATCH = withErrors(async (req: Request, { params }: { params: Promi
     if (typeof body.enabled !== "boolean") throw new BadBody("enabled must be true or false");
     input.enabled = body.enabled;
   }
-  if (body.secondMessage !== undefined) {
-    if (body.secondMessage !== null && typeof body.secondMessage !== "string") {
-      throw new BadBody("secondMessage must be a string or null");
-    }
-    input.secondMessage = body.secondMessage;
+  if (body.category !== undefined) {
+    if (typeof body.category !== "string") throw new BadBody("category must be a string");
+    input.category = body.category as PresetCategory;
   }
   if (body.quickActionPresetIds !== undefined) {
     const ids = body.quickActionPresetIds;

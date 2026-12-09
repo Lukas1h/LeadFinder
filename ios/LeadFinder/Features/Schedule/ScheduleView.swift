@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Schedule tab: today first (past-due items stay visible under an "Earlier"
+/// Schedule page: today first (past-due items stay visible under an "Earlier"
 /// group), then the next ~30 days grouped by day, then the three booking
 /// buckets. Reminders can be added (+), ticked off (the circle) and edited
 /// (tap the row).
@@ -11,6 +11,10 @@ struct ScheduleView: View {
     @State private var reminderSheet: ReminderTarget?
     @State private var openAgent: AgentsResponse.Row?
     @State private var openListing: Listing?
+    /// Pushed inside the Jobs tab's stack rather than standing as its own: no
+    /// stack of its own then, no Bookings link back (the bookings list is the
+    /// root), and a small bar title.
+    var embedded = false
     /// Reminders whose tick is in flight, so a second tap doesn't undo the first.
     @State private var toggling: Set<String> = []
 
@@ -21,65 +25,69 @@ struct ScheduleView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            Group {
-                if appState.schedule.value != nil || appState.bookings.value != nil {
-                    content
-                } else if appState.schedule.error != nil || appState.bookings.error != nil {
-                    errorState
-                } else {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if embedded {
+            page
+        } else {
+            NavigationStack(path: $path) { page }
+        }
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        if embedded {
+            pageContent
+        } else {
+            pageContent
+                .navigationDestination(for: BookingsRoute.self) { _ in
+                    BookingsView()
+                }
+        }
+    }
+
+    private var pageContent: some View {
+        Group {
+            if appState.schedule.value != nil || appState.bookings.value != nil {
+                content
+            } else if appState.schedule.error != nil || appState.bookings.error != nil {
+                errorState
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(Theme.background)
+        .navigationTitle(embedded ? "Schedule" : "Jobs")
+        .titleDisplay(embedded ? .inline : .automatic)
+        .sheet(item: $openBooking) { booking in
+            BookingDetailView(booking: booking)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $reminderSheet) { target in
+            ReminderSheet(existing: target.item) {
+                Task { await appState.schedule.load(force: true) }
+            }
+        }
+        .sheet(item: $openAgent) { AgentDirectoryDetail(agent: $0) }
+        .sheet(item: $openListing) { LeadListingSheet(listing: $0) }
+        .toolbar {
+            ToolbarItem(placement: .leadingBar) {
+                Button {
+                    reminderSheet = ReminderTarget(item: nil)
+                } label: {
+                    Label("Add reminder", systemImage: "plus")
                 }
             }
-            .background(Theme.background)
-            .navigationTitle("Jobs")
-            .sheet(item: $openBooking) { booking in
-                BookingDetailView(booking: booking)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
-            }
-            .sheet(item: $reminderSheet) { target in
-                ReminderSheet(existing: target.item) {
-                    Task { await appState.schedule.load(force: true) }
-                }
-            }
-            .sheet(item: $openAgent) { AgentDirectoryDetail(agent: $0) }
-            .sheet(item: $openListing) { LeadListingSheet(listing: $0) }
-            .navigationDestination(for: BookingsRoute.self) { _ in
-                BookingsView()
-            }
-            .toolbar {
-                ToolbarItem(placement: .leadingBar) {
-                    Button {
-                        reminderSheet = ReminderTarget(item: nil)
-                    } label: {
-                        Label("Add reminder", systemImage: "plus")
-                    }
-                }
+            if !embedded {
                 ToolbarItem(placement: .trailingBar) {
                     NavigationLink(value: BookingsRoute()) {
                         Label("Bookings", systemImage: "list.bullet.rectangle")
                     }
                 }
             }
-            .task { await appState.schedule.load() }
-            .task { await appState.bookings.load() }
-            .task {
-                #if DEBUG
-                // `-bookings` lands on the bookings page directly, for
-                // screenshotting it without anyone tapping the header button.
-                guard DebugLaunchArguments.opensBookings else { return }
-                for _ in 0..<60 {
-                    if appState.bookings.value != nil {
-                        path.append(BookingsRoute())
-                        return
-                    }
-                    try? await Task.sleep(for: .milliseconds(250))
-                }
-                #endif
-            }
         }
+        .task { await appState.schedule.load() }
+        .task { await appState.bookings.load() }
     }
 
     // MARK: - Derived data

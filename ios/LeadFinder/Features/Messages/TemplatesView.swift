@@ -2,18 +2,28 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Every template, grouped the way the web's Messaging page groups them: texts
-/// then emails, initial outreach then follow-ups. Tap one to edit it.
+/// Every template, grouped by what it's for: outreach, outreach follow-ups,
+/// replies and follow up. Within a section, texts come before emails.
 struct TemplatesView: View {
     @State private var presets: [PresetSummary]?
     @State private var error: String?
 
-    private static let groups: [(channel: String, type: String, title: String)] = [
-        ("sms", "initial_outreach", "Texts · Initial outreach"),
-        ("sms", "follow_up", "Texts · Follow-up"),
-        ("email", "initial_outreach", "Emails · Initial outreach"),
-        ("email", "follow_up", "Emails · Follow-up"),
+    private static let sections: [(category: String, title: String)] = [
+        ("outreach", "Outreach"),
+        ("outreach_follow_up", "Outreach follow-ups"),
+        ("reply", "Replies"),
+        ("follow_up", "Follow up"),
     ]
+
+    /// The section a template belongs to: its category when the server sends
+    /// one, else the older type (initial outreach vs follow-up).
+    private static func category(of preset: PresetSummary) -> String {
+        if let category = preset.category?.nilIfBlank,
+           sections.contains(where: { $0.category == category }) {
+            return category
+        }
+        return preset.type == "initial_outreach" ? "outreach" : "follow_up"
+    }
 
     var body: some View {
         Group {
@@ -45,10 +55,17 @@ struct TemplatesView: View {
                     .foregroundStyle(Theme.danger)
                     .listRowBackground(Theme.card)
             }
-            ForEach(Self.groups, id: \.title) { group in
-                let rows = presets.filter { $0.channel == group.channel && $0.type == group.type }
+            ForEach(Self.sections, id: \.category) { section in
+                let rows = presets
+                    .filter { Self.category(of: $0) == section.category }
+                    .sorted { first, second in
+                        let firstIsText = first.channel == "sms"
+                        let secondIsText = second.channel == "sms"
+                        if firstIsText != secondIsText { return firstIsText }
+                        return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
+                    }
                 if !rows.isEmpty {
-                    Section(group.title) {
+                    Section(section.title) {
                         ForEach(rows) { preset in
                             NavigationLink {
                                 TemplateEditor(preset: preset, all: presets) { await load() }
@@ -119,8 +136,8 @@ private struct TemplateRow: View {
     }
 }
 
-/// One template: its name, whether it's on, the wording of each variant, the
-/// second message, its quick actions and its attachments.
+/// One template: its name, whether it's on, the wording of each variant, its
+/// quick actions and its attachments.
 ///
 /// The wording and settings are saved together with Save. Attachments are
 /// their own requests, so adding or removing one happens straight away.
@@ -138,13 +155,14 @@ struct TemplateEditor: View {
         var isNew = false
         var label: String
         var subject: String
-        var body: String
+        /// The first text, then every text after it. Each is sent as its own
+        /// message.
+        var messages: [String]
         var enabled: Bool
     }
 
     @State private var name: String
     @State private var enabled: Bool
-    @State private var secondMessage: String
     @State private var quickActionIds: [String]
     @State private var variants: [VariantDraft]
     @State private var attachments: [PresetAttachment]
@@ -162,7 +180,6 @@ struct TemplateEditor: View {
         self.onChange = onChange
         _name = State(initialValue: preset.name)
         _enabled = State(initialValue: preset.enabled)
-        _secondMessage = State(initialValue: preset.secondMessage ?? "")
         _quickActionIds = State(initialValue: preset.quickActionPresetIds)
         _variants = State(initialValue: preset.variants.map(Self.draft))
         _attachments = State(initialValue: preset.attachments)
@@ -173,7 +190,7 @@ struct TemplateEditor: View {
             id: variant.id,
             label: variant.label,
             subject: variant.subject ?? "",
-            body: variant.body,
+            messages: [variant.body] + (variant.moreMessages ?? []),
             enabled: variant.enabled
         )
     }
@@ -203,22 +220,7 @@ struct TemplateEditor: View {
 
             if !preset.aiGenerated {
                 ForEach($variants) { $variant in
-                    Section(variant.isNew ? "New variant" : "Variant \(variant.label)") {
-                        TextField("Label", text: $variant.label)
-                        if isEmail {
-                            TextField("Subject", text: $variant.subject)
-                        }
-                        TextField("Message", text: $variant.body, axis: .vertical)
-                            .lineLimit(3...14)
-                        if variant.isNew {
-                            Button("Remove", role: .destructive) {
-                                variants.removeAll { $0.id == variant.id }
-                            }
-                        } else {
-                            Toggle("In the rotation", isOn: $variant.enabled)
-                        }
-                    }
-                    .listRowBackground(Theme.card)
+                    variantSection($variant)
                 }
 
                 Section {
@@ -228,7 +230,7 @@ struct TemplateEditor: View {
                             isNew: true,
                             label: Self.nextLabel(after: variants.map(\.label)),
                             subject: "",
-                            body: "",
+                            messages: [""],
                             enabled: true
                         ))
                     } label: {
@@ -242,18 +244,8 @@ struct TemplateEditor: View {
 
             if !isEmail {
                 if !preset.quickActionOnly {
-                    Section {
-                        TextField("None", text: $secondMessage, axis: .vertical)
-                            .lineLimit(2...8)
-                    } header: {
-                        Text("Second message")
-                    } footer: {
-                        Text("Opens as a second text straight after the first is sent.")
-                    }
-                    .listRowBackground(Theme.card)
+                    quickActionsSection
                 }
-
-                quickActionsSection
             }
 
             attachmentsSection
@@ -292,6 +284,68 @@ struct TemplateEditor: View {
     private static func nextLabel(after labels: [String]) -> String {
         let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init)
         return letters.first { !labels.contains($0) } ?? "\(labels.count + 1)"
+    }
+
+    /// One message's text field, safe to remove while the list is on screen.
+    private func messageBinding(_ variant: Binding<VariantDraft>, at index: Int) -> Binding<String> {
+        Binding(
+            get: {
+                variant.wrappedValue.messages.indices.contains(index)
+                    ? variant.wrappedValue.messages[index]
+                    : ""
+            },
+            set: { value in
+                guard variant.wrappedValue.messages.indices.contains(index) else { return }
+                variant.wrappedValue.messages[index] = value
+            }
+        )
+    }
+
+    /// A variant's wording: its first text, then every text after it.
+    private func variantSection(_ variant: Binding<VariantDraft>) -> some View {
+        Section(variant.wrappedValue.isNew ? "New variant" : "Variant \(variant.wrappedValue.label)") {
+            TextField("Label", text: variant.label)
+            if isEmail {
+                TextField("Subject", text: variant.subject)
+            }
+            ForEach(Array(variant.wrappedValue.messages.indices), id: \.self) { index in
+                messageRow(variant, at: index)
+            }
+            if !isEmail {
+                Button {
+                    variant.wrappedValue.messages.append("")
+                } label: {
+                    Label("Add message", systemImage: "plus")
+                }
+            }
+            if variant.wrappedValue.isNew {
+                Button("Remove", role: .destructive) {
+                    variants.removeAll { $0.id == variant.wrappedValue.id }
+                }
+            } else {
+                Toggle("In the rotation", isOn: variant.enabled)
+            }
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    private func messageRow(_ variant: Binding<VariantDraft>, at index: Int) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            TextField(
+                index == 0 ? "Message" : "Message \(index + 1)",
+                text: messageBinding(variant, at: index),
+                axis: .vertical
+            )
+            .lineLimit(3...14)
+            if !isEmail, index > 0 {
+                Button(role: .destructive) {
+                    variant.wrappedValue.messages.remove(at: index)
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                }
+                .buttonStyle(.borderless)
+            }
+        }
     }
 
     // MARK: - Quick actions
@@ -501,7 +555,7 @@ struct TemplateEditor: View {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && variants.allSatisfy {
                 !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    && !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && !($0.messages.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
     }
 
@@ -516,19 +570,21 @@ struct TemplateEditor: View {
             var patch = APIClient.PresetPatch()
             if name != preset.name { patch.name = name }
             if enabled != preset.enabled { patch.enabled = enabled }
-            if secondMessage != (preset.secondMessage ?? "") { patch.secondMessage = secondMessage }
             if quickActionIds != preset.quickActionPresetIds { patch.quickActionPresetIds = quickActionIds }
-            if patch.name != nil || patch.enabled != nil || patch.secondMessage != nil || patch.quickActionPresetIds != nil {
+            if patch.name != nil || patch.enabled != nil || patch.quickActionPresetIds != nil {
                 _ = try await APIClient.shared.patchPreset(id: preset.id, patch)
             }
 
             for variant in variants {
                 let subject = isEmail ? variant.subject : nil
+                let body = variant.messages.first ?? ""
+                let moreMessages = isEmail ? [] : Array(variant.messages.dropFirst()).compactMap(\.nilIfBlank)
                 if variant.isNew {
                     try await APIClient.shared.createVariant(
                         presetId: preset.id,
                         label: variant.label,
-                        body: variant.body,
+                        body: body,
+                        moreMessages: moreMessages.isEmpty ? nil : moreMessages,
                         subject: subject
                     )
                 } else if let original = preset.variants.first(where: { $0.id == variant.id }),
@@ -536,7 +592,8 @@ struct TemplateEditor: View {
                     try await APIClient.shared.updateVariant(
                         id: variant.id,
                         label: variant.label,
-                        body: variant.body,
+                        body: body,
+                        moreMessages: moreMessages.isEmpty ? nil : moreMessages,
                         subject: subject,
                         enabled: variant.enabled
                     )

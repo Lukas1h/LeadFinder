@@ -88,6 +88,7 @@ export async function getOpenedBouncedGroup(): Promise<FeedGroup> {
       lastReplyAt: lastIn ? new Date(lastIn) : null,
       label: [`Link sent ${shortDate(new Date(at))}, opened but barely looked`, volumeLine(agent)].filter(Boolean).join(" · "),
       suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
+      messages: "error" in rendered ? undefined : rendered.messages,
       listing: null,
       editorHref: null,
     });

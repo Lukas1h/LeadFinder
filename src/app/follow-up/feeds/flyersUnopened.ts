@@ -46,6 +46,7 @@ export async function getFlyersUnopenedGroup(): Promise<FeedGroup> {
       return {
         ...i,
         suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
+        messages: "error" in rendered ? undefined : rendered.messages,
         secondText: "error" in rendered ? null : rendered.secondText,
       };
     });

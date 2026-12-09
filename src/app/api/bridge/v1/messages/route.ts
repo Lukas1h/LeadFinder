@@ -3,6 +3,7 @@ import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
 import {
   InboxError,
   ingestBridgeMessages,
+  pushReplyIfUnseen,
   type BridgeIncomingMessage,
 } from "@/lib/imessageInbox";
 
@@ -88,13 +89,26 @@ export async function POST(req: Request) {
     if (result.autoReplies.length > 0) {
       // Gemini reads/picks are slow; the bridge only waits 10 s for this poll.
       // Evaluate the first replies after the ack, on the server's own budget.
+      // The "{name} replied" push is decided here too: a burst the run handled
+      // was marked seen and stays quiet; the trigger's own "Reply needs you" /
+      // "Reply ready to approve" already cover flagged/awaiting runs.
       after(async () => {
         const { evaluateInboundReply } = await import("@/lib/autoReply/trigger");
         for (const pending of result.autoReplies) {
+          let notifyReply = true;
           try {
-            await evaluateInboundReply(pending);
+            const outcome = await evaluateInboundReply(pending);
+            notifyReply = outcome.notifyReply;
           } catch (err) {
+            // Evaluation crashed before deciding: the reply still needs Lukas,
+            // so fall through to the generic push rather than staying silent.
             console.error("auto-reply evaluation failed", pending.line.id, pending.messageId, err);
+          }
+          if (!notifyReply) continue;
+          try {
+            await pushReplyIfUnseen(pending);
+          } catch (err) {
+            console.error("iMessage reply push failed", pending.line.id, pending.messageId, err);
           }
         }
       });

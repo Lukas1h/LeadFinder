@@ -13,7 +13,8 @@
 // SMS row is verified against expectedPhone before success is reported. Message
 // text is never interpolated into AppleScript, no message bodies or full phone
 // numbers are ever logged, and every network failure backs off instead of
-// crashing.
+// crashing. A multi-part job stops after the parts it already sent if the
+// recipient texts back while it waits between them.
 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -41,6 +42,8 @@ import {
   sampleAttributedBodies,
   sameHandle,
 } from "./lib/chatdb.mjs";
+import { parseDelays } from "./lib/delays.mjs";
+import { waitBeforePart } from "./lib/interrupt.mjs";
 import { selectLineMessages } from "./lib/line-threads.mjs";
 import { createLogger, maskHandle, sanitizeMessage } from "./lib/log.mjs";
 import {
@@ -480,7 +483,9 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
     if (result.ok) {
       if (payload.ok) {
         logger.info(
-          `result: job ${shortId(payload.id)} ok${via} (${payload.guids?.length ?? 0} guid(s))`,
+          `result: job ${shortId(payload.id)} ok${via}` +
+            (payload.interrupted ? ` (interrupted after ${payload.sentParts} part(s))` : "") +
+            ` (${payload.guids?.length ?? 0} guid(s))`,
         );
       } else {
         logger.warn(
@@ -716,7 +721,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
     }
   }
 
-  async function sendJobViaSms({ id, recipient, parts, startRow, startedAt }) {
+  async function sendJobViaSms({ id, recipient, parts, delays, startRow, startedAt }) {
     let smsAccounts = 0;
     try {
       smsAccounts = await getSmsAccountCount();
@@ -738,6 +743,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
     }
 
     // Resend every part, including part 1, now that there is no iMessage path.
+    let sentParts = 0;
     for (let index = 0; index < parts.length; index += 1) {
       if (stopped) {
         logger.warn(
@@ -747,11 +753,23 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
       }
 
       if (index > 0) {
-        await sleep(betweenPartPauseMs());
+        const gap = await waitBeforePart({
+          delayMs: delays?.[index] ?? betweenPartPauseMs(),
+          startRow,
+          recipient,
+          onError: (err) => logChatError(err),
+        });
+        if (gap.interrupted) {
+          logger.warn(
+            `job ${shortId(id)}: recipient replied; stopping before SMS part ${index + 1}/${parts.length}`,
+          );
+          break;
+        }
       }
 
       try {
         await sendSms(parts[index], recipient);
+        sentParts = index + 1;
         logger.info(`job ${shortId(id)}: part ${index + 1}/${parts.length} sent via SMS`);
       } catch (err) {
         const detail = sanitizeMessage(err?.message || err, 300) || "osascript failed";
@@ -763,6 +781,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
       }
     }
 
+    const interrupted = sentParts < parts.length;
     logger.info(
       `job ${shortId(id)}: sent via SMS, waiting up to ${Math.round(
         CONFIRM_TIMEOUT_MS / 1000,
@@ -771,12 +790,15 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
     const confirmation = await confirmSmsDelivery({
       id,
       recipient,
-      parts,
+      parts: parts.slice(0, sentParts),
       startRow,
       startedAt,
     });
 
     if (!confirmation.ok) {
+      // Even when interrupted, an unconfirmed SMS (possibly from the wrong
+      // number) is reported as the failure it is: that check is what pauses a
+      // misconfigured line. "SMS send not confirmed" is never retried.
       logger.warn(`job ${shortId(id)}: ${confirmation.error}`);
       await deliverResult({
         id,
@@ -787,26 +809,43 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
       return null;
     }
 
-    return { guids: confirmation.guids };
+    return interrupted
+      ? { guids: confirmation.guids, interrupted: true, sentParts }
+      : { guids: confirmation.guids };
   }
 
   /**
    * Send parts 2..n on iMessage and confirm every part. Returns the guids it
-   * confirmed, or null after delivering a failure result (the text never
-   * fully went, so nothing is partial).
+   * confirmed — with `interrupted`/`sentParts` when the recipient replied
+   * mid-job — or null after delivering a failure result (the text never fully
+   * went, so nothing is partial).
    */
-  async function sendJobViaImessage({ id, recipient, parts, startRow, startedAt }) {
-    // Remaining parts keep using iMessage.
+  async function sendJobViaImessage({ id, recipient, parts, delays, startRow, startedAt }) {
+    // Part 1 is already out. Remaining parts keep using iMessage.
+    let sentParts = 1;
+
     for (let index = 1; index < parts.length; index += 1) {
       if (stopped) {
         logger.warn(`job ${shortId(id)}: stopping before part ${index + 1}/${parts.length}`);
         return null;
       }
 
-      await sleep(betweenPartPauseMs());
+      const gap = await waitBeforePart({
+        delayMs: delays?.[index] ?? betweenPartPauseMs(),
+        startRow,
+        recipient,
+        onError: (err) => logChatError(err),
+      });
+      if (gap.interrupted) {
+        logger.warn(
+          `job ${shortId(id)}: recipient replied; stopping before part ${index + 1}/${parts.length}`,
+        );
+        break;
+      }
 
       try {
         await sendImessage(parts[index], recipient);
+        sentParts = index + 1;
         logger.info(`job ${shortId(id)}: part ${index + 1}/${parts.length} sent via iMessage`);
       } catch (err) {
         const detail = sanitizeMessage(err?.message || err, 300) || "osascript failed";
@@ -818,6 +857,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
       }
     }
 
+    const interrupted = sentParts < parts.length;
     logger.info(
       `job ${shortId(id)}: waiting up to ${Math.round(
         CONFIRM_TIMEOUT_MS / 1000,
@@ -825,10 +865,30 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
     );
     const confirmation = await confirmImessageDelivery({
       recipient,
-      parts,
+      parts: parts.slice(0, sentParts),
       startRow,
       startedAt,
     });
+
+    // Wrong sender wins over an interruption: it must fail (and pause the line).
+    if (interrupted && !confirmation.wrongSender) {
+      // A reply is real contact: the interrupted result is a success (never
+      // retried) even if chat.db does not confirm every sent part. Keep a
+      // confirmation problem in the log rather than losing the interruption.
+      if (confirmation.errorCode !== null) {
+        logger.warn(
+          `job ${shortId(id)}: interrupted; a sent part reported code ${confirmation.errorCode}`,
+        );
+      }
+      if (confirmation.timedOut) {
+        logger.warn(
+          `job ${shortId(id)}: interrupted; not every sent part showed in chat.db after ${Math.round(
+            CONFIRM_TIMEOUT_MS / 1000,
+          )}s`,
+        );
+      }
+      return { guids: confirmation.guids, interrupted: true, sentParts };
+    }
 
     if (confirmation.wrongSender) {
       logger.error(`job ${shortId(id)}: ${confirmation.wrongSender} — check Messages settings`);
@@ -996,6 +1056,12 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
 
     const recipient = canonicalPhone(job.to);
     const parts = job.parts;
+    // Server-computed typing pauses, one per part. A bad array is ignored as a
+    // whole and the bridge falls back to its own random pause.
+    const delays = parseDelays(job.delays, parts.length);
+    if (job.delays !== undefined && delays === null) {
+      logger.warn(`job ${shortId(id)}: ignoring invalid delays`);
+    }
 
     const parsedAttachments = parseAttachments(job.attachments, { baseUrl: config.url });
     if (!parsedAttachments.ok) {
@@ -1119,6 +1185,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
 
     let textGuids = [];
     let service = null;
+    let interrupted = null;
 
     if (mode === "switch-sms") {
       if (!config.smsFallback) {
@@ -1130,15 +1197,36 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         });
         return;
       }
-      const outcome = await sendJobViaSms({ id, recipient, parts, startRow, startedAt });
+      const outcome = await sendJobViaSms({ id, recipient, parts, delays, startRow, startedAt });
       if (!outcome) return;
       textGuids = outcome.guids;
       service = "SMS";
+      if (outcome.interrupted) interrupted = outcome;
     } else {
-      const outcome = await sendJobViaImessage({ id, recipient, parts, startRow, startedAt });
+      const outcome = await sendJobViaImessage({ id, recipient, parts, delays, startRow, startedAt });
       if (!outcome) return;
       textGuids = outcome.guids;
       service = "iMessage";
+      if (outcome.interrupted) interrupted = outcome;
+    }
+
+    if (interrupted) {
+      // The recipient texted mid-job. The parts already sent are real
+      // contact: report a success with the interruption, and send nothing
+      // more (in particular, no attachments).
+      logger.info(
+        `job ${shortId(id)}: interrupted after ${interrupted.sentParts}/${parts.length} part(s)` +
+          (attachments.length > 0 ? "; no attachments sent" : ""),
+      );
+      await deliverResult({
+        id,
+        ok: true,
+        interrupted: true,
+        sentParts: interrupted.sentParts,
+        guids: textGuids,
+        service,
+      });
+      return;
     }
 
     if (attachments.length === 0) {

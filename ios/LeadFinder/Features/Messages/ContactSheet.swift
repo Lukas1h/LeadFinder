@@ -264,19 +264,32 @@ struct ContactSheet: View {
         }
     }
 
-    /// The follow-up the preset wants sent after this one. Once the first text
-    /// goes out, Messages opens again with this one filled in.
+    /// The follow-ups the preset wants sent after this one. Once the first text
+    /// goes out, Messages opens again with each of these in turn.
     @ViewBuilder
     private var secondMessageNote: some View {
-        if let second = selectedOption?.secondMessage?.nilIfBlank {
+        let texts = textMessages(
+            body: selectedOption?.text ?? "",
+            second: selectedOption?.secondMessage,
+            messages: selectedOption?.messages
+        )
+        let next = Array(texts.dropFirst())
+        if !next.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Label("Sent next — Messages opens again with this", systemImage: "text.bubble")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Theme.tertiaryText)
-                Text(second)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Label(
+                    next.count == 1
+                        ? "Sent next — Messages opens again with this"
+                        : "Sent next — Messages opens again with each",
+                    systemImage: "text.bubble"
+                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.tertiaryText)
+                ForEach(Array(next.enumerated()), id: \.offset) { _, message in
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
@@ -413,7 +426,14 @@ struct ContactSheet: View {
         focus = nil
         let body = text
         let option = selectedOption
-        MessageComposer.present(recipients: [digits], body: body) { outcome in
+        // The template's whole list, with any edit to the first message kept.
+        var messages = textMessages(body: body, second: option?.secondMessage, messages: option?.messages)
+        if messages.isEmpty {
+            messages = [body]
+        } else {
+            messages[0] = body
+        }
+        MessageComposer.present(recipients: [digits], messages: messages) { outcome in
             handle(outcome, body: body, option: option)
         }
     }
@@ -438,6 +458,8 @@ struct ContactSheet: View {
             body: body,
             option: option,
             recipient: phoneDigits,
+            // The composer already opened every follow-up message.
+            remaining: [],
             close: { dismiss() },
             onChange: onChange
         )

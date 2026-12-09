@@ -9,8 +9,10 @@ import { badRequest, isUuid, notFound, withErrors } from "../../../helpers";
 /**
  * Texting a portfolio link to its agent, from the builder's "Text it":
  *
- * - GET → `{ first, second, phone }`: the two texts to send, in order (the
- *   "Portfolio link" template's body, then its second message with the link).
+ * - GET → `{ first, second, messages, phone }`: the texts to send, in order
+ *   (the "Portfolio link" template's first message, then the rest with the
+ *   link). `messages` is the full list, first included, links split out;
+ *   `second` is everything after the first, joined, for older app builds.
  *   Always the agent's newest existing link — an older duplicate's id texts
  *   the newest page, whose URL it redirects to anyway. No side effects.
  * - POST, once Messages reports both sent → records them: one send in the
@@ -34,7 +36,7 @@ export const GET = withErrors(async (req: Request, { params }: { params: Promise
   if ("response" in l) return l.response;
   const texts = await portfolioLinkTexts(l.agentId);
   if (texts.error) return badRequest(texts.error);
-  return NextResponse.json({ first: texts.first, second: texts.second || null, phone: texts.phone });
+  return NextResponse.json({ first: texts.first, second: texts.second || null, messages: texts.messages ?? [], phone: texts.phone });
 });
 
 export const POST = withErrors(async (req: Request, { params }: { params: Promise<{ id: string }> }) => {

@@ -78,7 +78,11 @@ export function FollowUpList({
     );
   };
 
-  const card = (e: FeedItem, feedKey: string, muted = false, cold = false) => (
+  const card = (e: FeedItem, feedKey: string, muted = false, cold = false) => {
+    // The first message fills the sms: link; the rest is copied in the same tap.
+    const textBody = e.messages?.[0] ?? e.suggestion;
+    const textSecond = e.messages ? e.messages.slice(1).join("\n\n") || null : (e.secondText ?? null);
+    return (
     <AgentCard
       key={e.agent.id}
       agent={e.agent}
@@ -86,8 +90,8 @@ export function FollowUpList({
       listingDates={dates[e.agent.id] ?? []}
       followUpPass={() => pass(feedKey, e)}
       lastReplyAt={e.lastReplyAt}
-      textBody={e.suggestion}
-      textSecond={e.secondText}
+      textBody={textBody}
+      textSecond={textSecond}
       followUpFeed={feedKey}
       inboxRoute={routes[e.agent.id]}
       lead={
@@ -123,8 +127,8 @@ export function FollowUpList({
             Copy
           </button>
         </div>
-        <p className="text-sm text-foreground mt-1">{e.suggestion}</p>
-        {e.secondText && <p className="text-xs text-muted-foreground mt-1">Then: &ldquo;{e.secondText}&rdquo;</p>}
+        <p className="text-sm text-foreground mt-1">{textBody}</p>
+        {textSecond && <p className="text-xs text-muted-foreground mt-1">Then: &ldquo;{textSecond}&rdquo;</p>}
       </div>
       {e.listing ? (
         // follow-up/page.tsx attaches the drive lines on the server; feeds/types.ts
@@ -134,7 +138,8 @@ export function FollowUpList({
         e.address && <p className="text-sm text-foreground px-2">{[e.address, e.city].filter(Boolean).join(", ")}</p>
       )}
     </AgentCard>
-  );
+    );
+  };
 
   const shownFeeds = feeds.map((f) => {
     const groups = f.groups

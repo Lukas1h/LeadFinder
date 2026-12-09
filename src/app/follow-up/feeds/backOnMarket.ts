@@ -93,6 +93,7 @@ function item(agent: Agent, listing: Listing, lastIn: number, rendered: ReturnTy
     lastReplyAt: lastIn ? new Date(lastIn) : null,
     label: [`Back on the market ${shortDate(listing.backOnMarketAt!)}`, listing.city, volumeLine(agent)].filter(Boolean).join(" · "),
     suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
+    messages: "error" in rendered ? undefined : rendered.messages,
     listing,
     editorHref: null,
   };

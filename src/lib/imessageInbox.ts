@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentInteractions,
@@ -8,9 +8,11 @@ import {
   imessageMessages,
   imessageOutbox,
   listings,
+  markets,
   messagePresets,
   messagePresetVariants,
   messageSends,
+  replyRuns,
   type AgentRelationshipStatus,
   type ImessageLine,
 } from "@/db/schema";
@@ -25,6 +27,8 @@ import { LUKAS_PHONES } from "@/lib/lukasPhones";
 import { brokerageForAgent } from "@/lib/agentBrokerage";
 import type { ThreadReplyTools } from "@/lib/inboxActions";
 import { getThreadActivities, type ThreadActivity } from "@/lib/threadActivity";
+import { partDelaysMs, splitLinkMessages } from "@/lib/template/messages";
+import { warmIfStillCold } from "@/lib/autoReply/stop";
 
 export type { ThreadActivity };
 
@@ -65,6 +69,10 @@ export interface PendingAutoReply {
   messageId: string;
   inboundAt: Date;
   relationshipBefore: AgentRelationshipStatus;
+  /** For the "{name} replied" push when the burst stays unseen. */
+  agentName: string | null;
+  /** The newest bubble, shortened for that push's body. */
+  preview: string;
 }
 
 export interface IngestBridgeResult {
@@ -475,13 +483,15 @@ async function latestSendBefore(agentId: string, at: Date) {
  * would turn one reply into five in the timeline. The first bubble within a
  * ten-minute window creates the interaction, and each later one appends its
  * body to that same note. The reply itself still marks the latest send
- * responded and warms a cold/declined/ignored agent exactly as recordReply
- * does in src/app/messaging/replyActions.ts.
+ * responded exactly as recordReply does in src/app/messaging/replyActions.ts,
+ * and warms a cold/declined/ignored agent unless `warm` is false (an
+ * approve/live market's flow owns the status there).
  */
 async function recordInboundReply(
   lineId: string,
   message: NormalizedMessage,
-  agent: HandleAgent
+  agent: HandleAgent,
+  options: { warm?: boolean } = {}
 ): Promise<boolean> {
   const existing = await findBurstInteraction(agent.id, message.handle, message.sentAt);
   const prefix = inboundNotePrefix(message.handle);
@@ -536,9 +546,10 @@ async function recordInboundReply(
       .where(and(eq(listings.id, send.listingId), inArray(listings.status, ["new", "saved", "contacted"])));
   }
   if (
-    agent.relationshipStatus === "cold" ||
-    agent.relationshipStatus === "declined" ||
-    agent.relationshipStatus === "ignored"
+    options.warm !== false &&
+    (agent.relationshipStatus === "cold" ||
+      agent.relationshipStatus === "declined" ||
+      agent.relationshipStatus === "ignored")
   ) {
     await setAgentRelationshipStatus(agent.id, "warm");
   }
@@ -667,6 +678,56 @@ export async function saveReplyEmail(agentId: string, email: string): Promise<bo
     console.error("Saving reply email failed", agentId, err);
     return false;
   }
+}
+
+/**
+ * Why a reply run is cancelled when the agent texts while it is going out.
+ * The same sentence the bridge's interrupted result sets
+ * (api/bridge/v1/result), so the two paths read the same in the inbox.
+ */
+export const INTERRUPTED_REPLY_FLAG =
+  "Interrupted: the agent texted while the reply was going out";
+
+/**
+ * An inbound text from a handle cancels that line+handle's auto-reply outbox
+ * rows the bridge hasn't claimed yet, and the runs they belong to. The bridge
+ * stops a job it is already sending on its own (reporting interrupted); this
+ * covers the parts still waiting in the queue, so a multi-step reply can never
+ * go out after the agent said something new.
+ *
+ * Returns the run ids it cancelled (already-cancelled runs included in the
+ * outbox rows' reply_run_id, for the caller's warm fallback).
+ */
+async function cancelInterruptedReplyFlow(lineId: string, handle: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: imessageOutbox.id, replyRunId: imessageOutbox.replyRunId })
+    .from(imessageOutbox)
+    .where(
+      and(
+        eq(imessageOutbox.lineId, lineId),
+        eq(imessageOutbox.recipientPhone, handle),
+        eq(imessageOutbox.status, "pending"),
+        isNotNull(imessageOutbox.replyRunId)
+      )
+    );
+  if (rows.length === 0) return [];
+
+  await db
+    .update(imessageOutbox)
+    .set({ status: "cancelled", error: INTERRUPTED_REPLY_FLAG })
+    .where(inArray(imessageOutbox.id, rows.map((row) => row.id)));
+
+  const runIds = [...new Set(rows.map((row) => row.replyRunId).filter((id): id is string => !!id))];
+  if (runIds.length > 0) {
+    await db
+      .update(replyRuns)
+      .set({ status: "cancelled", flagReason: INTERRUPTED_REPLY_FLAG, decidedAt: new Date() })
+      // Any status but cancelled: dispatch may already have marked the run
+      // "sent" when it queued the row, and a row that never left means the run
+      // is interrupted, not sent.
+      .where(and(inArray(replyRuns.id, runIds), ne(replyRuns.status, "cancelled")));
+  }
+  return runIds;
 }
 
 /**
@@ -836,59 +897,115 @@ export async function ingestBridgeMessages(
     }
   }
 
-  // --- Inbound: one interaction per burst, then a push ---
+  // --- Inbound: one interaction per burst, one push per burst ---
   const inboundNew = rows
     .filter((row) => row.direction === "in" && !alreadyStored.has(row.guid) && isLive(row.sentAt))
     .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
   const inboxUrl = (handle: string) => `/inbox?line=${line.id}&h=${encodeURIComponent(handle)}`;
 
+  // The market's auto_reply_mode decides who owns a cold agent's status. In
+  // approve/live the flow does — its `set_status` steps, else the warm
+  // fallback — so ingest must not warm or auto-decline the reply. off/shadow
+  // keep the old behavior exactly.
+  const [marketMode] = line.marketKey
+    ? await db
+        .select({ mode: markets.autoReplyMode })
+        .from(markets)
+        .where(eq(markets.key, line.marketKey))
+    : [];
+  const flowOwnsStatus = marketMode?.mode === "approve" || marketMode?.mode === "live";
+  /** Can the auto-reply pipeline decide whether this burst needs a push? */
+  const pipelineMode =
+    marketMode?.mode === "shadow" || marketMode?.mode === "approve" || marketMode?.mode === "live";
+
+  // Group this poll's new bubbles by conversation: a burst arriving over
+  // several rows is logged once, pushed once, and — when the pipeline answers
+  // it — never pushed per bubble before that answer is known.
+  const byConversation = new Map<string, NormalizedMessage[]>();
   for (const message of inboundNew) {
-    const agent = agentByHandle.get(message.handle);
+    const key = conversationKey(line.id, message.handle);
+    const list = byConversation.get(key) ?? [];
+    list.push(message);
+    byConversation.set(key, list);
+  }
+
+  for (const bubbles of byConversation.values()) {
+    const handle = bubbles[0].handle;
+    const agent = agentByHandle.get(handle);
+    const newestBubble = bubbles[bubbles.length - 1];
+
     if (agent) {
+      // The agent texted again while a reply was queued: cancel the rest and
+      // the run it belongs to, then fall back to warm (the flow never set a
+      // status). stop.ts re-reads the status first, so a decline/step wins.
       try {
-        // What the whole burst says (not just this bubble) decides the
-        // bookkeeping: a decline is auto-recorded; the auto-reply pipeline
-        // reads a cold first reply and (in shadow/approve/live) records a run.
-        const burst = await classifyInboundBurst(line.id, message.handle, message.sentAt);
-        if (burst.classification.email) await saveReplyEmail(agent.id, burst.classification.email);
-        // Auto-decline only answers to cold outreach: the rules were fitted on
-        // first replies, and inside a live conversation "I'm good with that
-        // price" would read as a decline. A warm agent's "no" is Lukas's call.
-        const coldReply = agent.relationshipStatus === "cold" || agent.relationshipStatus === "ignored";
-        const messageId = idByGuid.get(message.guid);
-        if (messageId && coldReply) {
-          // The reply run itself never sends; it records what the market's
-          // auto_reply_mode would do. The route runs this after the bridge's
-          // ack (next/server after), so two Gemini calls don't hold the poll.
-          autoReplies.push({
-            line,
-            agentId: agent.id,
-            handle: message.handle,
-            messageId,
-            inboundAt: message.sentAt,
-            relationshipBefore: agent.relationshipStatus,
-          });
-        }
-        const logged =
-          burst.classification.intent === "decline" && coldReply
-            ? await recordDeclinedReply(message, agent, burst.text)
-            : await recordInboundReply(line.id, message, agent);
-        if (logged) loggedInbound++;
+        const cancelledRuns = await cancelInterruptedReplyFlow(line.id, handle);
+        if (cancelledRuns.length > 0) await warmIfStillCold(agent.id);
       } catch (err) {
-        console.error("iMessage reply log failed", line.id, message.guid, err);
+        console.error("iMessage reply-flow cancel failed", line.id, handle, err);
+      }
+
+      for (const message of bubbles) {
+        try {
+          // What the whole burst says (not just this bubble) decides the
+          // bookkeeping: a decline is auto-recorded; the auto-reply pipeline
+          // reads a cold first reply and (in shadow/approve/live) records a run.
+          const burst = await classifyInboundBurst(line.id, message.handle, message.sentAt);
+          if (burst.classification.email) await saveReplyEmail(agent.id, burst.classification.email);
+          // Auto-decline only answers to cold outreach: the rules were fitted
+          // on first replies, and inside a live conversation "I'm good with
+          // that price" would read as a decline. A warm agent's "no" is
+          // Lukas's call. In approve/live the flow decides (stop → decline, or
+          // a rule's reply), so ingest leaves the status alone.
+          const coldReply = agent.relationshipStatus === "cold" || agent.relationshipStatus === "ignored";
+          const logged =
+            burst.classification.intent === "decline" && coldReply && !flowOwnsStatus
+              ? await recordDeclinedReply(message, agent, burst.text)
+              : await recordInboundReply(line.id, message, agent, {
+                  // Approve/live: a cold/ignored agent's reply is warmed only
+                  // by the flow (a set_status step, else the same fallback).
+                  warm: !flowOwnsStatus || !coldReply,
+                });
+          if (logged) loggedInbound++;
+        } catch (err) {
+          console.error("iMessage reply log failed", line.id, message.guid, err);
+        }
       }
     }
 
-    try {
-      await notifyImessageReply(
-        agent?.name || maskedHandle(message.handle),
-        pushBody(message.body, message.hasAttachments),
-        inboxUrl(message.handle)
-      );
-    } catch (err) {
-      // A missing VAPID key or a dead subscription must not fail the ingest:
-      // the message is already stored and the bridge would only resend it.
-      console.error("iMessage reply push failed", line.id, message.guid, err);
+    // Only the newest bubble of a cold reply is evaluated (lib/autoReply/
+    // trigger.ts), and only where a mode can answer. Everything else pushes
+    // now, exactly as before; the evaluated burst's push is decided after the
+    // run (the route calls pushReplyIfUnseen → one "{name} replied").
+    const newestId = idByGuid.get(newestBubble.guid);
+    const coldForPush =
+      !!agent && (agent.relationshipStatus === "cold" || agent.relationshipStatus === "ignored");
+    if (agent && newestId && coldForPush && pipelineMode) {
+      autoReplies.push({
+        line,
+        agentId: agent.id,
+        handle,
+        messageId: newestId,
+        inboundAt: newestBubble.sentAt,
+        relationshipBefore: agent.relationshipStatus,
+        agentName: agent.name,
+        preview: pushBody(newestBubble.body, newestBubble.hasAttachments),
+      });
+    } else {
+      for (const message of bubbles) {
+        try {
+          await notifyImessageReply(
+            agent?.name || maskedHandle(message.handle),
+            pushBody(message.body, message.hasAttachments),
+            inboxUrl(message.handle)
+          );
+        } catch (err) {
+          // A missing VAPID key or a dead subscription must not fail the
+          // ingest: the message is already stored and the bridge would only
+          // resend it.
+          console.error("iMessage reply push failed", line.id, message.guid, err);
+        }
+      }
     }
   }
 
@@ -900,6 +1017,39 @@ export async function ingestBridgeMessages(
     loggedInbound,
     autoReplies,
   };
+}
+
+/** True when the conversation still has unseen inbound up to `through` (needs attention). */
+export async function hasUnseenInboundThrough(lineId: string, handle: string, through: Date): Promise<boolean> {
+  const normalized = normalizeHandle(handle);
+  if (!normalized) return false;
+  const result = await db.execute<{ n: number }>(sql`
+    select count(*)::int as n
+      from imessage_messages
+     where line_id = ${lineId}
+       and handle = ${normalized}
+       and direction = 'in'
+       and seen_at is null
+       and sent_at <= ${through.toISOString()}::timestamptz
+  `);
+  return Number(result.rows[0]?.n ?? 0) > 0;
+}
+
+/**
+ * The "{name} replied" push for a burst the auto-reply pipeline didn't fully
+ * handle (see "Needs attention" in docs/AGENT-GUIDE.md). Pushed at most once
+ * per evaluated burst, and only while its messages are still unseen — a run
+ * that went out in the meantime marked them seen, so it never pushes for a
+ * conversation that no longer needs Lukas. Returns whether it pushed.
+ */
+export async function pushReplyIfUnseen(pending: PendingAutoReply): Promise<boolean> {
+  if (!(await hasUnseenInboundThrough(pending.line.id, pending.handle, pending.inboundAt))) return false;
+  await notifyImessageReply(
+    pending.agentName || maskedHandle(pending.handle),
+    pending.preview,
+    `/inbox?line=${pending.line.id}&h=${encodeURIComponent(pending.handle)}`
+  );
+  return true;
 }
 
 // ── Inbox reads and manual texts ────────────────────────────────────────────
@@ -1306,6 +1456,8 @@ export interface ManualTextAttachmentInput {
 }
 
 const MAX_MANUAL_ATTACHMENT_FILES = 5;
+/** The send API's cap on a multi-message text. */
+const MAX_MANUAL_TEXT_PARTS = 20;
 // Vercel caps a request body at ~4.5 MB and base64 adds a third, so the files
 // together must stay near 3 MB; the iPhone sheet downsizes photos to fit.
 const MAX_MANUAL_ATTACHMENT_BYTES = 3 * 1024 * 1024;
@@ -1332,6 +1484,11 @@ function decodeAttachmentBase64(value: string): Buffer | null {
  * by the bridge one at a time through /api/bridge/v1/attachment. Returns the
  * outbox row id.
  *
+ * `options.parts` is the full rendered message list (first message included):
+ * each one goes out as its own text, links are split out the same way every
+ * template send path splits them, and the row stores the bridge's typing
+ * pauses. `text` is the older single-message shape.
+ *
  * The bridge requires at least one non-empty text part (isValidJob in
  * bridge/imessage/bridge.mjs), so a files-only upload is rejected here.
  */
@@ -1341,12 +1498,30 @@ export async function queueManualText(
   text: string,
   agentId?: string,
   attachments: ManualTextAttachmentInput[] = [],
-  options: { followUpFeed?: string | null; callerRecords?: boolean } = {}
+  options: { followUpFeed?: string | null; callerRecords?: boolean; parts?: string[] | null } = {}
 ): Promise<string> {
   const body = text.trim();
   if (body.length > 2000) throw new InboxError("text must be 2000 characters or fewer");
-  if (!body && attachments.length === 0) throw new InboxError("text is required");
-  if (!body) {
+
+  const rawParts = options.parts ?? null;
+  if (rawParts) {
+    if (rawParts.length < 1 || rawParts.length > MAX_MANUAL_TEXT_PARTS) {
+      throw new InboxError(`parts must have 1 to ${MAX_MANUAL_TEXT_PARTS} messages`);
+    }
+    rawParts.forEach((part, index) => {
+      if (typeof part !== "string" || !part.trim()) throw new InboxError(`parts[${index}] must not be empty`);
+      if (part.trim().length > 2000) throw new InboxError(`parts[${index}] must be 2000 characters or fewer`);
+    });
+  }
+  // `parts` wins over `text`: it is the whole rendered list, so sending the
+  // body too would repeat the first text.
+  const parts = rawParts
+    ? splitLinkMessages(rawParts.map((part) => part.trim()))
+    : body
+      ? [body]
+      : [];
+  if (parts.length === 0 && attachments.length === 0) throw new InboxError("text is required");
+  if (parts.length === 0) {
     throw new InboxError("text is required when files are attached — the Mac bridge needs at least one text part");
   }
   if (attachments.length > MAX_MANUAL_ATTACHMENT_FILES) {
@@ -1395,6 +1570,7 @@ export async function queueManualText(
     toAgent = (await findAgentForHandle(recipient))?.id ?? null;
   }
 
+  const delays = parts.length > 1 ? partDelaysMs(parts) : null;
   const [row] = await db
     .insert(imessageOutbox)
     .values({
@@ -1402,7 +1578,8 @@ export async function queueManualText(
       kind: "manual",
       agentId: toAgent,
       recipientPhone: recipient,
-      parts: [body],
+      parts,
+      partDelaysMs: delays,
       status: "pending",
       followUpFeed: options.followUpFeed?.trim() || null,
       callerRecords: options.callerRecords === true,
@@ -1458,6 +1635,32 @@ export async function markThreadSeen(lineId: string, handle: string): Promise<nu
          and handle = ${normalized}
          and direction = 'in'
          and seen_at is null
+      returning 1
+    )
+    select count(*)::int as n from updated
+  `);
+  return Number(result.rows[0]?.n ?? 0);
+}
+
+/**
+ * Marks this conversation's inbound messages seen up to (and including)
+ * `through` — the burst the automation just handled. Bounded so a newer
+ * message that arrived while the run was being evaluated still shows its dot.
+ * Returns how many changed.
+ */
+export async function markThreadSeenThrough(lineId: string, handle: string, through: Date): Promise<number> {
+  const normalized = normalizeHandle(handle);
+  if (!normalized) throw new InboxError("handle is required");
+
+  const result = await db.execute<{ n: number }>(sql`
+    with updated as (
+      update imessage_messages
+         set seen_at = now()
+       where line_id = ${lineId}
+         and handle = ${normalized}
+         and direction = 'in'
+         and seen_at is null
+         and sent_at <= ${through.toISOString()}::timestamptz
       returning 1
     )
     select count(*)::int as n from updated

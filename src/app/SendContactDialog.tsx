@@ -162,6 +162,12 @@ export function SendContactDialog({
 
   const selectedSms = smsPresets.find((p) => p.presetId === smsSelectedPresetId) ?? null;
   const selectedEmail = emailPresets.find((p) => p.presetId === emailSelectedPresetId) ?? null;
+  // Everything after the first text, joined for one paste — the same text older builds read as secondMessage.
+  const selectedSmsSecond = selectedSms
+    ? selectedSms.messages
+      ? selectedSms.messages.slice(1).join("\n\n") || null
+      : (selectedSms.secondMessage ?? null)
+    : null;
   // Whether a draft already exists for the selected AI preset, which is what
   // turns the single button from "Generate" into "Regenerate". The draft is
   // cached on the preset, so switching presets and back keeps it.
@@ -219,7 +225,7 @@ export function SendContactDialog({
   const handleSendSms = () => {
     if (!selectedSms || selectedSms.error) return;
     // Copied in the same tap, so the second text is one paste in Messages.
-    copyInTap(selectedSms.secondMessage);
+    copyInTap(selectedSmsSecond);
     window.location.href = smsUrl(phone, editedText);
     setIsSendingSms(true);
     (agentLeadId
@@ -410,13 +416,13 @@ export function SendContactDialog({
                 {selectedSms?.error && (
                   <p className="text-sm text-destructive">Template error: {selectedSms.error}</p>
                 )}
-                {selectedSms?.secondMessage && (
+                {selectedSmsSecond && (
                   <div className="rounded-md bg-muted/60 px-3 py-2 text-sm">
                     <p className="flex items-center gap-1 text-xs text-muted-foreground mb-0.5">
                       <Copy className="size-3" />
                       Then paste — copied when you send
                     </p>
-                    {selectedSms.secondMessage}
+                    {selectedSmsSecond}
                   </div>
                 )}
               </div>

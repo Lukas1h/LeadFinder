@@ -10,6 +10,8 @@ LeadFinder over HTTPS and:
 - downloads and sends any **attachments** on that job (images, PDFs) after the
   text, on the same service,
 - reads `~/Library/Messages/chat.db` **every 5 s** and uploads new messages,
+- stops a multi-part text when the recipient replies mid-job, so later parts
+  are never sent over the agent,
 - retries failed network calls with exponential backoff (max 60 s) and never
   crashes on a network error.
 
@@ -69,7 +71,9 @@ That gives you:
 │   ├── attributed-body.mjs
 │   ├── chatdb.mjs
 │   ├── dates.mjs
+│   ├── delays.mjs
 │   ├── exec.mjs
+│   ├── interrupt.mjs
 │   ├── log.mjs
 │   ├── routing.mjs
 │   ├── send.mjs
@@ -77,7 +81,10 @@ That gives you:
 └── test/
     ├── attachments.test.mjs
     ├── attributedBody.test.mjs
+    ├── delays.test.mjs
     ├── helpers.test.mjs
+    ├── history.test.mjs
+    ├── interrupt.test.mjs
     ├── lineThreads.test.mjs
     ├── routing.test.mjs
     ├── rows.test.mjs
@@ -243,7 +250,7 @@ node bridge.mjs --check
 # 2. One pass in dry-run: prints what it would do, sends nothing, posts nothing.
 node bridge.mjs --dry-run --once
 
-# 3. Unit tests (decoder, dates, masking, attachment names/args).
+# 3. Unit tests (decoder, dates, masking, attachments, delays, interruption).
 node --test test/*.test.mjs
 ```
 
@@ -356,6 +363,20 @@ Sending:
   parts. Before sending, the bridge counts the SMS accounts. Zero accounts
   fails with `result { ok:false, error:"not delivered (no iMessage, SMS
   forwarding off)" }`.
+- A job may carry `delays: [ms, ...]`, one non-negative whole number per part
+  (`0` for part 1, each `<= 15000`). The server computes them at typing speed.
+  Before part `i > 0` the bridge waits `delays[i]`; an invalid array is ignored
+  as a whole and the random 2–4 s pause is used instead. The same rule applies
+  to the iMessage and the SMS path (the pause between attachments is unchanged).
+- **A reply stops the job.** While waiting before a part — and once more right
+  before handing it to Messages — the bridge polls `chat.db` about every
+  **700 ms** for a new inbound row (`is_from_me = 0`) from the recipient with
+  `ROWID` greater than the job's starting ROWID. If the agent texts in, no
+  further parts or attachments are sent, and delivery is confirmed only for
+  the parts that actually went out. The result is
+  `{ id, ok:true, interrupted:true, sentParts:k, service, guids }` (`k >= 1`);
+  the server records it as sent, never as a failure. A chat.db read error
+  during the poll is logged and treated as "no reply" — the job continues.
 - After an SMS job, the bridge polls `chat.db` for up to 45 s for SMS rows to
   that handle with matching text. Messages can upgrade an SMS send to **RCS**
   (Android recipients), so an RCS row counts as the SMS family here — a
@@ -373,7 +394,8 @@ Sending:
   `result { ok:false, error:"not delivered (code N)" }`; otherwise it reports
   `ok:true` with the guids it found.
 - `result` includes `service: "iMessage" | "SMS"` for the channel that carried
-  the job.
+  the job — and, when the recipient replied mid-job, `interrupted: true` with
+  `sentParts: k` (the parts that went out).
 - Message bodies and full phone numbers are **never** logged; handles are
   shown as `***1234`.
 

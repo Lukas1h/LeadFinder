@@ -52,6 +52,8 @@ export async function GET(req: Request) {
     headline: e.label,
     reason: key,
     suggestion: e.suggestion,
+    // Every text to send, first included (links split). Older builds read secondMessage only.
+    messages: e.messages ?? [e.suggestion, ...(e.secondText ? [e.secondText] : [])].filter(Boolean),
     secondMessage: e.secondText ?? null,
     listingCount: counts[e.agent.id] ?? 0,
     avgDaysBetweenListings: resolveAvgDaysBetweenListings(e.agent, dates[e.agent.id] ?? []),

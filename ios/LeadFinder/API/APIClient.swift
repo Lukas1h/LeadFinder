@@ -365,11 +365,10 @@ actor APIClient {
     }
 
     /// Only the fields set are changed. `quickActionPresetIds` is the whole
-    /// ordered list; an empty `secondMessage` clears it.
+    /// ordered list.
     struct PresetPatch: Encodable, Sendable {
         var name: String?
         var enabled: Bool?
-        var secondMessage: String?
         var quickActionPresetIds: [String]?
     }
 
@@ -378,26 +377,30 @@ actor APIClient {
         return try await send("PATCH", "api/app/v1/presets/\(id)", body: patch, as: Response.self).preset
     }
 
-    func createVariant(presetId: String, label: String, body: String, subject: String?) async throws {
+    /// A variant's wording: `body` is the first text, `moreMessages` the ones
+    /// sent after it, each its own message.
+    func createVariant(presetId: String, label: String, body: String, moreMessages: [String]?, subject: String?) async throws {
         struct Body: Encodable, Sendable {
             let label: String
             let body: String
+            let moreMessages: [String]?
             let subject: String?
         }
         struct OK: Decodable, Sendable { let ok: Bool }
         _ = try await send(
             "POST",
             "api/app/v1/presets/\(presetId)/variants",
-            body: Body(label: label, body: body, subject: subject),
+            body: Body(label: label, body: body, moreMessages: moreMessages, subject: subject),
             as: OK.self
         )
     }
 
-    /// A variant's wording, all three together, and whether it's in the rotation.
-    func updateVariant(id: String, label: String, body: String, subject: String?, enabled: Bool) async throws {
+    /// A variant's wording, all of it, and whether it's in the rotation.
+    func updateVariant(id: String, label: String, body: String, moreMessages: [String]?, subject: String?, enabled: Bool) async throws {
         struct Body: Encodable, Sendable {
             let label: String
             let body: String
+            let moreMessages: [String]?
             let subject: String?
             let enabled: Bool
         }
@@ -405,7 +408,7 @@ actor APIClient {
         _ = try await send(
             "PATCH",
             "api/app/v1/presets/variants/\(id)",
-            body: Body(label: label, body: body, subject: subject, enabled: enabled),
+            body: Body(label: label, body: body, moreMessages: moreMessages, subject: subject, enabled: enabled),
             as: OK.self
         )
     }

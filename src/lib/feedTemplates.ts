@@ -5,6 +5,7 @@ import { messagePresets, messagePresetVariants } from "@/db/schema";
 import { variantsForMarket, type Market } from "@/lib/markets";
 import { buildTemplateContext, type BuildTemplateContextInput } from "@/lib/template/context";
 import { renderTemplate } from "@/lib/template/render";
+import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { pickNextVariant, rotationSendCounts, type RotationEntry } from "@/lib/variantRotation";
 
 /**
@@ -12,14 +13,20 @@ import { pickNextVariant, rotationSendCounts, type RotationEntry } from "@/lib/v
  * follow_up, channel sms), so Lukas can edit every suggested text on the
  * Messaging page. This module has the seed copy (what each feed used to build
  * in code) and the one loader/renderer every feed uses: read the preset by
- * name, honour its market variants, rotate A/B, and render with the engine via
- * buildTemplateContext. A missing preset or a refused render is the card's
- * error — there is no hard-coded fallback.
+ * system key, honour its market variants, rotate A/B, and render every message
+ * with the engine via buildTemplateContext. A missing preset or a refused
+ * render is the card's error — there is no hard-coded fallback.
  *
  * `existing: true` marks a preset that already existed before the feed copy
  * moved to the DB; scripts/seed-feed-templates.mts only lists those.
  */
 
+/**
+ * The presets' stable `message_presets.system_key` values. These are the OLD
+ * preset names, frozen on 2026-12-09 before the names themselves were made
+ * editable ("Feed: Congrats" is now "Congrats"): code looks templates up by
+ * systemKey, never by name.
+ */
 export const FEED_TEMPLATE_NAMES = {
   // Hard-coded feeds, converted 2026-12-08.
   backOnMarket: "Feed: Back on the market",
@@ -54,6 +61,11 @@ export const FEED_TEMPLATE_NAMES = {
 } as const;
 
 export interface FeedTemplateCopy {
+  /**
+   * The preset's `system_key` (its old name), and the name the seed script
+   * gives it when it creates the row. Once the row exists the display name can
+   * be edited freely; lookup never uses it.
+   */
   name: string;
   /** The Follow up feed (or board reason) the preset belongs to. */
   feed: string;
@@ -218,15 +230,18 @@ export interface FeedPresetVariant {
   variantId: string;
   label: string;
   body: string;
+  /** The texts after `body`, each its own message (unrendered; see variantMessages). */
+  moreMessages: string[];
   market: string | null;
-  skipSecondMessage: boolean;
 }
 
 /** A feed preset and its enabled, unarchived variants + A/B rotation. */
 export interface FeedPreset {
+  /** The template's editable display name. Never use it for lookup. */
   name: string;
+  /** The stable FEED_TEMPLATE_NAMES key the map is built from. */
+  systemKey: string;
   presetId: string;
-  secondMessage: string | null;
   variants: FeedPresetVariant[];
   rotation: Map<string, RotationEntry>;
 }
@@ -238,25 +253,25 @@ export const loadAllFeedPresets = cache(async (): Promise<FeedPresetMap> =>
   loadFeedPresets(FEED_TEMPLATE_COPY.map((t) => t.name))
 );
 
-/** Read the named presets (type follow_up, sms, enabled, not archived) and their enabled variants. */
+/** Read the named presets (type follow_up, sms, enabled, not archived) by system key, and their enabled variants. */
 export async function loadFeedPresets(names: readonly string[]): Promise<FeedPresetMap> {
   const [rows, rotation] = await Promise.all([
     db
       .select({
+        systemKey: messagePresets.systemKey,
         name: messagePresets.name,
         presetId: messagePresets.id,
-        secondMessage: messagePresets.secondMessage,
         variantId: messagePresetVariants.id,
         label: messagePresetVariants.label,
         body: messagePresetVariants.body,
+        moreMessages: messagePresetVariants.moreMessages,
         market: messagePresetVariants.market,
-        skipSecondMessage: messagePresetVariants.skipSecondMessage,
       })
       .from(messagePresetVariants)
       .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
       .where(
         and(
-          inArray(messagePresets.name, [...names]),
+          inArray(messagePresets.systemKey, [...names]),
           eq(messagePresets.type, "follow_up"),
           eq(messagePresets.channel, "sms"),
           eq(messagePresets.enabled, true),
@@ -271,24 +286,25 @@ export async function loadFeedPresets(names: readonly string[]): Promise<FeedPre
 
   const out: FeedPresetMap = new Map();
   for (const row of rows) {
-    let preset = out.get(row.name);
+    if (!row.systemKey) continue;
+    let preset = out.get(row.systemKey);
     if (!preset) {
       preset = {
         name: row.name,
+        systemKey: row.systemKey,
         presetId: row.presetId,
-        secondMessage: row.secondMessage,
         variants: [],
         rotation,
       };
-      out.set(row.name, preset);
+      out.set(row.systemKey, preset);
     }
     preset.variants.push({
       presetId: row.presetId,
       variantId: row.variantId,
       label: row.label,
       body: row.body,
+      moreMessages: row.moreMessages,
       market: row.market,
-      skipSecondMessage: row.skipSecondMessage,
     });
   }
   return out;
@@ -302,8 +318,12 @@ export function pickFeedVariant(preset: FeedPreset, market: Market | null): Feed
 export type FeedRenderInput = Omit<BuildTemplateContextInput, "variant" | "channel">;
 
 export interface RenderedFeedText {
+  /** The first message (same as messages[0]). */
   text: string;
+  /** Everything after the first, joined for display/older clients; null when there is none. */
   secondText: string | null;
+  /** Every rendered message in order, links split out into their own messages. */
+  messages: string[];
   variant: FeedPresetVariant;
 }
 
@@ -320,7 +340,11 @@ function renderVariantBody(
   return r.ok ? { ok: true, text: r.text } : { ok: false, error: r.errors.join("; ") };
 }
 
-/** Render one preset (body + its second text) for the market in `input`. */
+/**
+ * Render one preset for the market in `input`: every message of the picked
+ * variant (body, then moreMessages), each on its own, then splitLinkMessages.
+ * Any message that refuses to render refuses the whole card.
+ */
 export function renderFeedPreset(preset: FeedPreset, input: FeedRenderInput): FeedRenderResult {
   const market = input.market ?? null;
   const variant = pickFeedVariant(preset, market);
@@ -329,24 +353,32 @@ export function renderFeedPreset(preset: FeedPreset, input: FeedRenderInput): Fe
       error: `Template "${preset.name}" has no enabled variant for ${market ? `market "${market}"` : "the default market"}`,
     };
   }
-  const body = renderVariantBody(variant.body, variant.label, input);
-  if (!body.ok) return { error: body.error };
-  const second =
-    preset.secondMessage && !variant.skipSecondMessage
-      ? renderVariantBody(preset.secondMessage, variant.label, input)
-      : null;
-  if (second && !second.ok) return { error: second.error };
-  return { text: body.text, secondText: second?.text ?? null, variant };
+  const templates = variantMessages(variant);
+  if (templates.length === 0) return { error: `Template "${preset.name}" has an empty variant` };
+  const rendered: string[] = [];
+  for (const template of templates) {
+    const message = renderVariantBody(template, variant.label, input);
+    if (!message.ok) return { error: message.error };
+    rendered.push(message.text);
+  }
+  const messages = splitLinkMessages(rendered);
+  if (messages.length === 0) return { error: `Template "${preset.name}" rendered empty` };
+  return {
+    text: messages[0],
+    secondText: messages.slice(1).join("\n\n") || null,
+    messages,
+    variant,
+  };
 }
 
-/** Look the preset up by name and render it; a missing/archived preset is the card's error. */
+/** Look the preset up by system key and render it; a missing/archived preset is the card's error. */
 export function renderFeedPresetByName(
   presets: FeedPresetMap,
-  name: string,
+  systemKey: string,
   input: FeedRenderInput
 ): FeedRenderResult {
-  const preset = presets.get(name);
-  if (!preset) return { error: `Template "${name}" is missing on the Messaging page` };
+  const preset = presets.get(systemKey);
+  if (!preset) return { error: `Template "${systemKey}" is missing on the Messaging page` };
   return renderFeedPreset(preset, input);
 }
 

@@ -56,6 +56,56 @@ final class MessageComposerMac: NSObject, NSSharingServiceDelegate {
         attachments: [Attachment] = [],
         onFinish: @escaping (Outcome) -> Void
     ) {
+        present(recipients: recipients, messages: [body], attachments: attachments, onFinish: onFinish)
+    }
+
+    /// One share sheet per message, in order. The first message decides the
+    /// reported outcome: sending it and cancelling a later sheet is still
+    /// `.sent`.
+    static func present(
+        recipients: [String],
+        messages: [String],
+        attachments: [Attachment] = [],
+        onFinish: @escaping (Outcome) -> Void
+    ) {
+        let texts = messages.compactMap(\.nilIfBlank)
+        guard !texts.isEmpty else {
+            onFinish(.cancelled)
+            return
+        }
+        presentInOrder(recipients: recipients, messages: texts, attachments: attachments, onFinish: onFinish)
+    }
+
+    private static func presentInOrder(
+        recipients: [String],
+        messages: [String],
+        attachments: [Attachment],
+        firstSent: Bool = false,
+        onFinish: @escaping (Outcome) -> Void
+    ) {
+        guard let first = messages.first else {
+            onFinish(firstSent ? .sent : .cancelled)
+            return
+        }
+        presentOne(recipients: recipients, body: first, attachments: attachments) { outcome in
+            let rest = Array(messages.dropFirst())
+            switch outcome {
+            case .sent where !rest.isEmpty:
+                presentInOrder(recipients: recipients, messages: rest, attachments: [], firstSent: true, onFinish: onFinish)
+            case .sent:
+                onFinish(.sent)
+            default:
+                onFinish(firstSent ? .sent : outcome)
+            }
+        }
+    }
+
+    private static func presentOne(
+        recipients: [String],
+        body: String,
+        attachments: [Attachment],
+        onFinish: @escaping (Outcome) -> Void
+    ) {
         guard let service = NSSharingService(named: .composeMessage) else {
             onFinish(.unavailable)
             return

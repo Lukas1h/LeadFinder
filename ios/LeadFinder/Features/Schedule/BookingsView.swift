@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The bookings list, reached from the Schedule tab's header. The Schedule tab
-/// itself is about reminders and follow-ups; jobs are a longer list of a
-/// different shape (money, lockboxes, invoices), so they get their own page
-/// instead of sitting under thirty days of reminders.
+/// The bookings list: the Jobs tab's root, and reached from the Schedule
+/// tab's header on the Mac. The schedule itself is about reminders and
+/// follow-ups; jobs are a longer list of a different shape (money, lockboxes,
+/// invoices), so they get their own page instead of sitting under thirty days
+/// of reminders.
 ///
 /// Read-only in Phase 2 — marking an invoice sent or completing a job arrives
 /// with the booking actions.
@@ -11,6 +12,8 @@ struct BookingsView: View {
     @Environment(AppState.self) private var appState
     @State private var openBooking: Booking?
     @State private var newBooking = false
+    /// "Jobs" when it is the Jobs tab's root; "Bookings" when pushed.
+    var title = "Bookings"
 
     var body: some View {
         Group {
@@ -23,7 +26,7 @@ struct BookingsView: View {
             }
         }
         .background(Theme.background)
-        .navigationTitle("Bookings")
+        .navigationTitle(title)
         .task { await appState.bookings.load() }
         .toolbar {
             ToolbarItem(placement: .trailingBar) {

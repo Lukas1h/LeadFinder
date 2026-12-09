@@ -125,20 +125,23 @@ export async function getColdFollowUpGroups(): Promise<Record<ColdFeedKey, FeedG
     // The candidates arrive strongest trigger first, then longest silence: kept as-is.
     for (const c of candidates) {
       const seg = segments.get(c.agent.id);
-      const { text1, text2, pitch, error } = renderColdTexts(
+      const { text1Messages, text2Messages, pitch, error } = renderColdTexts(
         c,
         seg,
         templates,
         mk,
         markets.get(c.agent.id) ?? null
       );
+      // The opener's messages, then the pitch's, each its own text (links already split).
+      const messages = error ? [] : [...text1Messages, ...text2Messages];
       items[pitchFeedKey(pitch)][c.trigger].push({
         agent: c.agent,
         lastReplyAt: null,
         listing: c.listing,
         editorHref: null,
-        suggestion: error ? `Template error: ${error}` : text1,
-        secondText: error ? null : text2,
+        suggestion: error ? `Template error: ${error}` : messages[0],
+        messages: error ? undefined : messages,
+        secondText: error ? null : messages.slice(1).join("\n\n") || null,
         label: label(c, seg),
       });
     }

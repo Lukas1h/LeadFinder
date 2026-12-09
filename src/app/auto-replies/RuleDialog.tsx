@@ -386,7 +386,7 @@ function CandidateEditor({
   const addStep = (type: ReplyStep["type"]) => {
     const step: ReplyStep =
       type === "set_status"
-        ? { type, relationshipStatus: "interested" }
+        ? { type, relationshipStatus: "warm" }
         : type === "wait"
           ? { type, minutes: 10 }
           : { type, presetId: (type === "text" ? smsPresets : emailPresets)[0]?.id ?? "", variantId: null };

@@ -4,6 +4,7 @@ import {
   imessageLines,
   imessageMessages,
   imessageOutbox,
+  messagePresetVariants,
   messageSends,
   type MessageChannel,
 } from "@/db/schema";
@@ -12,8 +13,14 @@ import {
   portfolioLinkTexts,
   sendQuickActionEmail,
   type QuickAction,
+  type SendDetail,
 } from "@/app/messaging/replyActions";
+import { agentMarkets } from "@/lib/agentMarket";
 import { portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
+import { getMarkets } from "@/lib/marketsData";
+import { PORTFOLIO_LINK_MARKER, checkRenderedText, tryRenderMessageBody } from "@/lib/messageTemplate";
+import { recentWorkLine } from "@/lib/recentWork";
+import { partDelaysMs, splitLinkMessages } from "@/lib/template/messages";
 import { findAgentForHandle, InboxError, normalizeHandle } from "@/lib/imessageInbox";
 
 /**
@@ -52,6 +59,25 @@ export interface ThreadReplyTools {
   /** The agent's latest message_sends row, whose template supplies the quick actions. */
   sendId: string | null;
   quickActions: ThreadQuickAction[];
+}
+
+/**
+ * Every rendered message of a quick action, links split into their own text.
+ * The current shape carries `messages` (the full rendered list); an older one
+ * carries only `text` + `secondMessage`, and the oldest only `text`, so the
+ * extra messages are rendered from the variant when nothing carries them.
+ */
+async function actionMessages(detail: SendDetail, action: QuickAction): Promise<string[]> {
+  const carrier = action as QuickAction & { messages?: unknown; secondMessage?: unknown };
+  const messages = Array.isArray(carrier.messages)
+    ? carrier.messages.filter((message): message is string => typeof message === "string")
+    : [];
+  if (messages.length > 0) return splitLinkMessages(messages);
+  const second =
+    typeof carrier.secondMessage === "string" && carrier.secondMessage.trim()
+      ? carrier.secondMessage.split("\n\n")
+      : await quickActionMoreMessages(detail, action);
+  return splitLinkMessages([action.text, ...second]);
 }
 
 function toThreadQuickAction(action: QuickAction): ThreadQuickAction {
@@ -128,17 +154,114 @@ export interface ThreadQuickActionSend {
   note?: string | null;
 }
 
+/** The bridge's job shape: 1–20 texts, none blank, none over 2000 characters. */
+const MAX_TEXT_PARTS = 20;
+const MAX_TEXT_PART_CHARS = 2000;
+
+function jobParts(messages: readonly string[], templateName: string): string[] {
+  const parts = messages.map((message) => message.trim()).filter((message) => message.length > 0);
+  if (parts.length === 0) throw new InboxError(`"${templateName}" has no text to send`, 400);
+  if (parts.length > MAX_TEXT_PARTS) {
+    throw new InboxError(`"${templateName}" has more than ${MAX_TEXT_PARTS} messages`, 400);
+  }
+  if (parts.some((part) => part.length > MAX_TEXT_PART_CHARS)) {
+    throw new InboxError(`a message in "${templateName}" is longer than ${MAX_TEXT_PART_CHARS} characters`, 400);
+  }
+  return parts;
+}
+
+/** A multi-text job gets its typing pauses; a single text keeps the bridge's own pause. */
+function delaysFor(parts: string[]): number[] | null {
+  return parts.length > 1 ? partDelaysMs(parts) : null;
+}
+
+/**
+ * The template's messages *after* the previewed body, rendered for this send
+ * exactly as getSendDetail rendered the body (same greeting name, market,
+ * recent-work line). Since 2026-12-09 a text variant can carry extra messages
+ * (`moreMessages`), each sent as its own text. A variant that can't render
+ * refuses the whole send, same as every other send path.
+ */
+async function quickActionMoreMessages(detail: SendDetail, action: QuickAction): Promise<string[]> {
+  // sendThreadQuickAction refuses an action with no agent before reaching here.
+  const agent = detail.agent;
+  if (!agent) return [];
+  const [variant] = await db
+    .select({ label: messagePresetVariants.label, moreMessages: messagePresetVariants.moreMessages })
+    .from(messagePresetVariants)
+    .where(
+      and(
+        eq(messagePresetVariants.id, action.variantId),
+        eq(messagePresetVariants.presetId, action.presetId),
+        eq(messagePresetVariants.enabled, true)
+      )
+    );
+  if (!variant || variant.moreMessages.length === 0) return [];
+
+  const mk = await getMarkets();
+  const market = detail.listing
+    ? mk.marketFor(detail.listing)
+    : (await agentMarkets([agent.id])).get(agent.id) ?? null;
+  const name = detail.recipientName;
+  const address = detail.listing?.address ?? null;
+  const city = detail.listing?.city ?? agent.homeCity;
+  const extras = {
+    markets: mk,
+    marketKey: market,
+    listingState: detail.listing?.state ?? null,
+    variant: variant.label,
+    channel: "sms" as const,
+    recentWork: await recentWorkLine(city, mk),
+    portfolioLink: null as string | null,
+  };
+  // A link in an extra message needs the agent's existing page, exactly as
+  // the quick action's body does. Never made here.
+  if (variant.moreMessages.some((template) => template.includes(PORTFOLIO_LINK_MARKER))) {
+    const link = await portfolioLinkForAgent(agent.id);
+    if ("error" in link) throw new InboxError(link.error, 400);
+    extras.portfolioLink = link.url;
+  }
+
+  const messages: string[] = [];
+  for (const template of variant.moreMessages) {
+    if (!template.trim()) continue;
+    const rendered = tryRenderMessageBody(template, name, address, city, null, null, extras);
+    if ("error" in rendered) throw new InboxError(rendered.error, 400);
+    const leak = checkRenderedText(rendered.text, "Text");
+    if (leak) throw new InboxError(leak, 400);
+    messages.push(rendered.text);
+  }
+  return messages;
+}
+
+/** The Portfolio link helper's rendered messages: the new `messages` list, or the old first/second pair. */
+function renderedPortfolioMessages(value: unknown): string[] {
+  const texts = value as { messages?: unknown; first?: unknown; second?: unknown };
+  const messages = Array.isArray(texts.messages)
+    ? texts.messages.filter((message): message is string => typeof message === "string")
+    : [];
+  if (messages.length > 0) return messages;
+  const second = typeof texts.second === "string" ? texts.second.split("\n\n") : [];
+  return [typeof texts.first === "string" ? texts.first : "", ...second];
+}
+
 /**
  * Queues one of a thread's quick actions, exactly as the message dialog does:
  *
  * - **email:** sends it now through sendQuickActionEmail (real email; only
  *   ever called from Lukas's confirm UI).
- * - **text:** writes a manual outbox row with the rendered text, the preset's
- *   attachment names for the send's market, and after_send so the result route
- *   can record it once the bridge confirms (recordQuickActionText).
+ * - **text:** writes a manual outbox row with every rendered message of the
+ *   template (links split, typing pauses stored), the preset's attachment
+ *   names for the send's market, and after_send so the result route can record
+ *   it once the bridge confirms (recordQuickActionText). `opts.parts` is the
+ *   exact pre-rendered list from an auto-reply candidate; `opts.text` is an
+ *   older run's one stored text.
  * - **Portfolio link:** sends the agent's newest existing page in the
- *   template's two texts (or fails: "No portfolio link for …, make one
- *   first") and queues after_send portfolio_link.
+ *   template's messages (the link is its own text), or fails: "No portfolio
+ *   link for …, make one first". Queues after_send portfolio_link.
+ *
+ * `opts.replyRunId` is stored on the outbox row when the text is a step of an
+ * auto-reply run, so an interrupted job can cancel the rest of the run.
  *
  * Throws InboxError for anything the caller can fix (wrong preset, no phone).
  */
@@ -146,7 +269,13 @@ export async function sendThreadQuickAction(
   lineId: string,
   handle: string,
   presetId: string,
-  opts: { email?: string | null; variantId?: string | null; text?: string | null } = {}
+  opts: {
+    email?: string | null;
+    variantId?: string | null;
+    text?: string | null;
+    parts?: string[] | null;
+    replyRunId?: string | null;
+  } = {}
 ): Promise<ThreadQuickActionSend> {
   const normalized = normalizeHandle(handle);
   if (!normalized) throw new InboxError("handle is required");
@@ -181,18 +310,23 @@ export async function sendThreadQuickAction(
     throw new InboxError("This conversation is an email address, so a text can't be sent to it", 400);
   }
 
-  if (action.name === PORTFOLIO_PRESET_NAME) {
-    // Their newest existing page (never made here), then the two texts the
+  // A pre-rendered list from the auto-reply dispatcher goes out exactly as
+  // picked; only a manual action falls through to the Portfolio builder path.
+  if (opts.parts == null && action.name === PORTFOLIO_PRESET_NAME) {
+    // Their newest existing page (never made here), then every message the
     // builder's "Text it" sends.
     const link = await portfolioLinkForAgent(detail.agent.id);
     if ("error" in link) throw new InboxError(link.error, 400);
-    const texts = await portfolioLinkTexts(detail.agent.id, link.url);
+    const texts = (await portfolioLinkTexts(detail.agent.id, link.url)) as {
+      error?: string;
+      messages?: unknown;
+      first?: string;
+      second?: string;
+    };
     if (texts.error) throw new InboxError(texts.error, 400);
-    const parts = [texts.first, texts.second]
-      // portfolioLinkTexts fills both through the engine; this is just trimming.
-      .map((part) => part?.trim())
-      .filter((part): part is string => !!part);
-    if (parts.length === 0) throw new InboxError("The Portfolio link template has no text", 400);
+    // portfolioLinkTexts fills the template through the engine; splitting puts
+    // the {{portfolioLink}} link in a text of its own.
+    const parts = jobParts(splitLinkMessages(renderedPortfolioMessages(texts)), action.name);
 
     const [row] = await db
       .insert(imessageOutbox)
@@ -204,6 +338,8 @@ export async function sendThreadQuickAction(
         presetId: action.presetId,
         recipientPhone: normalized,
         parts,
+        partDelaysMs: delaysFor(parts),
+        replyRunId: opts.replyRunId ?? null,
         status: "pending",
         afterSend: { type: "portfolio_link", agentId: detail.agent.id, url: link.url },
       })
@@ -212,10 +348,19 @@ export async function sendThreadQuickAction(
   }
 
   // The auto-reply dispatcher passes the candidate it picked, including the
-  // exact variant, so what Gemini chose is what goes out; a manual quick action
-  // passes neither and keeps the previewed text.
-  const text = (opts.text ?? action.text).trim();
-  if (!text) throw new InboxError(`"${action.name}" has no text to send`, 400);
+  // exact variant and its full message list, so what Gemini chose is what goes
+  // out; a manual quick action passes none of those and keeps the template's
+  // rendered messages.
+  const parts = jobParts(
+    opts.parts != null
+      ? splitLinkMessages(opts.parts)
+      : opts.text
+        ? // An older stored run carries one display text: the messages joined
+          // with a blank line, so split them back apart.
+          splitLinkMessages(opts.text.split("\n\n"))
+        : await actionMessages(detail, action),
+    action.name
+  );
   const variantId = opts.variantId ?? action.variantId;
 
   // Names and content types only — the bridge fetches each file one at a time
@@ -237,7 +382,9 @@ export async function sendThreadQuickAction(
       presetId: action.presetId,
       variantId,
       recipientPhone: normalized,
-      parts: [text],
+      parts,
+      partDelaysMs: delaysFor(parts),
+      replyRunId: opts.replyRunId ?? null,
       status: "pending",
       attachments: attachments.length > 0 ? attachments : null,
       afterSend: {

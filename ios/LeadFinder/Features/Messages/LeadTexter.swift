@@ -27,9 +27,11 @@ enum LeadTexter {
         return pick
     }
 
-    /// After the first text went out: the preset's second text in its own
-    /// Messages sheet, then `close`, then the card comes off the board at once
-    /// while the send is recorded and the board reloaded in the background.
+    /// After the first text went out: the template's remaining texts, each in
+    /// its own Messages sheet, then `close`, then the card comes off the board
+    /// at once while the send is recorded and the board reloaded in the
+    /// background. `remaining` is what's still to send; nil means the preset's
+    /// own list, and `[]` means the composer already opened them.
     static func finishSend(
         appState: AppState,
         listingId: String,
@@ -37,6 +39,7 @@ enum LeadTexter {
         body: String,
         option: MessageOption?,
         recipient: String?,
+        remaining: [String]? = nil,
         close: @escaping @MainActor () -> Void = {},
         onChange: (() -> Void)? = nil
     ) {
@@ -47,6 +50,7 @@ enum LeadTexter {
             body: body,
             option: option,
             recipient: recipient,
+            remaining: remaining,
             close: close,
             onChange: onChange
         )
@@ -60,12 +64,17 @@ enum LeadTexter {
         body: String,
         option: MessageOption?,
         recipient: String?,
+        remaining: [String]? = nil,
         close: @escaping @MainActor () -> Void = {},
         onChange: (() -> Void)? = nil
     ) {
-        let second = option?.secondMessage?.nilIfBlank
+        let pending = remaining ?? Array(textMessages(
+            body: body,
+            second: option?.secondMessage,
+            messages: option?.messages
+        ).dropFirst())
         Task {
-            // The first text is recorded while the second is being sent.
+            // The first text is recorded while the rest are being sent.
             let recording = Task {
                 try await APIClient.shared.confirmTextSent(
                     target: target,
@@ -75,10 +84,10 @@ enum LeadTexter {
                     text: body
                 )
             }
-            // Closing the second sheet without sending is fine: the first text
+            // Closing a later sheet without sending is fine: the first text
             // went, and that's the one on record.
-            if let second, let recipient {
-                _ = await MessageComposer.present(recipients: [recipient], body: second)
+            if !pending.isEmpty, let recipient {
+                _ = await MessageComposer.present(recipients: [recipient], messages: pending)
             }
             close()
             if let listingId = target.listingId { appState.hideLead(listingId: listingId) }

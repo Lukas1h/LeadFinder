@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { presetSections } from "@/lib/presetSections";
+import { variantMessages } from "@/lib/template/messages";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -190,9 +191,13 @@ function VariantRow({
               <span className="text-xs text-muted-foreground">(disabled)</span>
             )}
           </div>
-          <p className="text-sm text-muted-foreground mt-1 whitespace-pre-wrap line-clamp-3">
-            {variant.body}
-          </p>
+          <div className="flex flex-col gap-1.5 mt-1">
+            {variantMessages(variant).map((message, index) => (
+              <p key={index} className="text-sm text-muted-foreground whitespace-pre-wrap line-clamp-3">
+                {message}
+              </p>
+            ))}
+          </div>
 
           <StatsSummary stats={stats} />
         </div>
@@ -343,9 +348,6 @@ export function PresetCard({
           )}
           {!preset.pitchesListing && (
             <p className="text-xs text-muted-foreground/80 mt-0.5">About you: the listing is just the reason</p>
-          )}
-          {preset.secondMessage && (
-            <p className="text-xs text-muted-foreground/80 mt-0.5">Then: &ldquo;{preset.secondMessage}&rdquo;</p>
           )}
           {preset.quickActionPresetIds.length > 0 && (
             <p className="text-xs text-muted-foreground/80 mt-0.5">

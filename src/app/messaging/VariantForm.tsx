@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
 import type { MessagePresetVariant, MessageChannel } from "@/db/schema";
 import { createVariant, updateVariant } from "./actions";
 import { tryRenderMessageBody, tryRenderSubject } from "@/lib/messageTemplate";
@@ -40,13 +41,36 @@ export function VariantForm({
   const [label, setLabel] = useState(variant?.label ?? "");
   const [subject, setSubject] = useState(variant?.subject ?? "");
   const [body, setBody] = useState(variant?.body ?? "");
+  const [moreMessages, setMoreMessages] = useState<string[]>(variant?.moreMessages ?? []);
   const [market, setMarket] = useState<string>(variant?.market ?? "");
-  const [skipSecondMessage, setSkipSecondMessage] = useState(variant?.skipSecondMessage ?? false);
   const [weight, setWeight] = useState(String(variant?.weight ?? 1));
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = !!variant;
   const isEmail = channel === "email";
+  const messages = [body, ...moreMessages];
+
+  const setMessage = (index: number, value: string) => {
+    if (index === 0) {
+      setBody(value);
+      return;
+    }
+    setMoreMessages((current) => current.map((message, i) => (i === index - 1 ? value : message)));
+  };
+
+  const moveMessage = (index: number, delta: number) => {
+    const next = [...messages];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    setBody(next[0]);
+    setMoreMessages(next.slice(1));
+  };
+
+  const removeMessage = (index: number) => {
+    setMoreMessages((current) => current.filter((_, i) => i !== index - 1));
+  };
+
   const previewChannel = isEmail ? ("email" as const) : ("sms" as const);
   const subjectPreview = tryRenderSubject(subject, "Sarah Nantucket", { channel: previewChannel });
   const bodyPreview = tryRenderMessageBody(body, "Sarah Nantucket", "827 Nantucket Ave", "Eugene", null, null, {
@@ -58,9 +82,15 @@ export function VariantForm({
     setError(null);
     setIsSubmitting(true);
 
-    const result = isEditing
-      ? await updateVariant(variant.id, { label, body, subject: isEmail ? subject : undefined, market: market || null, skipSecondMessage, weight: Number(weight) })
-      : await createVariant(presetId, { label, body, subject: isEmail ? subject : undefined, market: market || null, skipSecondMessage, weight: Number(weight) });
+    const input = {
+      label,
+      body,
+      subject: isEmail ? subject : undefined,
+      market: market || null,
+      moreMessages: isEmail ? undefined : moreMessages,
+      weight: Number(weight),
+    };
+    const result = isEditing ? await updateVariant(variant.id, input) : await createVariant(presetId, input);
 
     setIsSubmitting(false);
 
@@ -148,23 +178,6 @@ export function VariantForm({
               </div>
             )}
 
-            {!isEmail && (
-              <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="size-4 mt-0.5 accent-primary"
-                  checked={skipSecondMessage}
-                  onChange={(e) => setSkipSecondMessage(e.target.checked)}
-                />
-                <span>
-                  No second text
-                  <span className="block text-xs text-muted-foreground">
-                    Don&rsquo;t follow this variant with the template&rsquo;s second text (when this message already asks it).
-                  </span>
-                </span>
-              </label>
-            )}
-
             {isEmail && (
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="variant-subject">Subject</Label>
@@ -178,21 +191,95 @@ export function VariantForm({
               </div>
             )}
 
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="variant-body">Message</Label>
-              <Textarea
-                id="variant-body"
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder={
-                  isEmail
-                    ? "Hi {{firstName}}, I'm Lukas…"
-                    : "Hey {{firstName}}, I saw your listing on {{street}} go up…"
-                }
-                rows={isEmail ? 10 : 5}
-                required
-              />
-            </div>
+            {isEmail ? (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="variant-body">Message</Label>
+                <Textarea
+                  id="variant-body"
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  placeholder="Hi {{firstName}}, I'm Lukas…"
+                  rows={10}
+                  required
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <Label>Messages</Label>
+                <div className="flex flex-col gap-3">
+                  {messages.map((message, index) => (
+                    <div key={index} className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label htmlFor={`variant-message-${index}`} className="text-xs">
+                          Text {index + 1}
+                        </Label>
+                        {index > 0 && (
+                          <div className="flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
+                              onClick={() => moveMessage(index, -1)}
+                              aria-label={`Move text ${index + 1} up`}
+                            >
+                              <ArrowUp />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
+                              disabled={index === messages.length - 1}
+                              onClick={() => moveMessage(index, 1)}
+                              aria-label={`Move text ${index + 1} down`}
+                            >
+                              <ArrowDown />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
+                              onClick={() => removeMessage(index)}
+                              aria-label={`Remove text ${index + 1}`}
+                            >
+                              <X />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                      <Textarea
+                        id={`variant-message-${index}`}
+                        value={message}
+                        onChange={(e) => setMessage(index, e.target.value)}
+                        placeholder={
+                          index === 0
+                            ? "Hey {{firstName}}, I saw your listing on {{street}} go up…"
+                            : "Another text, sent a couple of seconds later…"
+                        }
+                        rows={index === 0 ? 5 : 3}
+                        required={index === 0}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  disabled={moreMessages.length >= 10}
+                  onClick={() => setMoreMessages((current) => [...current, ""])}
+                >
+                  <Plus />
+                  Add text
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  Each box goes out as its own text, a couple of seconds apart, like you&rsquo;re typing them. A link is always sent as its own text.
+                </p>
+              </div>
+            )}
 
             {(body.trim() || subject.trim()) && (
               <div className="flex flex-col gap-1.5">

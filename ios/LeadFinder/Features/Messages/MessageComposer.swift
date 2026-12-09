@@ -48,10 +48,28 @@ enum MessageComposer {
         attachments: [Attachment] = [],
         onFinish: @escaping (Outcome) -> Void
     ) {
+        present(recipients: recipients, messages: [body], attachments: attachments, onFinish: onFinish)
+    }
+
+    /// The same for a template that sends several texts: each opens its own
+    /// composer in order, and the first is the one that decides the outcome
+    /// (a cancelled second message doesn't undo the first). A LeadFinder
+    /// conversation gets all of them as one send instead.
+    static func present(
+        recipients: [String],
+        messages: [String],
+        attachments: [Attachment] = [],
+        onFinish: @escaping (Outcome) -> Void
+    ) {
+        let texts = messages.compactMap(\.nilIfBlank)
+        guard !texts.isEmpty else {
+            onFinish(.cancelled)
+            return
+        }
         #if os(iOS)
-        routeThroughLine(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+        routeThroughLine(recipients: recipients, messages: texts, attachments: attachments, onFinish: onFinish)
         #else
-        MessageComposerMac.present(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+        MessageComposerMac.present(recipients: recipients, messages: texts, attachments: attachments, onFinish: onFinish)
         #endif
     }
 
@@ -63,6 +81,19 @@ enum MessageComposer {
     ) async -> Outcome {
         await withCheckedContinuation { continuation in
             present(recipients: recipients, body: body, attachments: attachments) { outcome in
+                continuation.resume(returning: outcome)
+            }
+        }
+    }
+
+    /// The same, for a list of messages.
+    static func present(
+        recipients: [String],
+        messages: [String],
+        attachments: [Attachment] = []
+    ) async -> Outcome {
+        await withCheckedContinuation { continuation in
+            present(recipients: recipients, messages: messages, attachments: attachments) { outcome in
                 continuation.resume(returning: outcome)
             }
         }
@@ -87,18 +118,18 @@ enum MessageComposer {
     private static var confirmedRecipients: Set<String> = []
 
     /// A single recipient some LeadFinder line already talks to gets the
-    /// LeadFinder compose sheet, so the text lands in that conversation;
-    /// everyone else goes through the market check and the phone's composer.
-    /// Each sheet reports only once it is fully dismissed, so a preset's second
-    /// text (presented from the first one's `onFinish`) opens cleanly.
+    /// LeadFinder compose sheet, so the texts land in that conversation — all
+    /// of them in one send. Everyone else goes through the market check and the
+    /// phone's composer, one sheet per message. Each sheet reports only once it
+    /// is fully dismissed, so the next one opens cleanly.
     private static func routeThroughLine(
         recipients: [String],
-        body: String,
+        messages: [String],
         attachments: [Attachment],
         onFinish: @escaping (Outcome) -> Void
     ) {
         guard recipients.count == 1, let recipient = recipients.first else {
-            checkMarket(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+            checkMarket(recipients: recipients, messages: messages, attachments: attachments, onFinish: onFinish)
             return
         }
         let callback = Callback(onFinish)
@@ -111,13 +142,13 @@ enum MessageComposer {
                    lineId: lineId,
                    handle: handle,
                    recipients: recipients,
-                   body: body,
+                   messages: messages,
                    attachments: attachments,
                    onFinish: callback.body
                ) {
                 return
             }
-            checkMarket(recipients: recipients, body: body, attachments: attachments, onFinish: callback.body)
+            checkMarket(recipients: recipients, messages: messages, attachments: attachments, onFinish: callback.body)
         }
     }
 
@@ -132,17 +163,17 @@ enum MessageComposer {
     /// no-top-view-controller all just open it, as before.
     private static func checkMarket(
         recipients: [String],
-        body: String,
+        messages: [String],
         attachments: [Attachment],
         onFinish: @escaping (Outcome) -> Void
     ) {
         guard TextingLine.isRestricted, let recipient = recipients.first else {
-            open(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+            open(recipients: recipients, messages: messages, attachments: attachments, onFinish: onFinish)
             return
         }
         let key = digits(recipient)
         guard !confirmedRecipients.contains(key) else {
-            open(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+            open(recipients: recipients, messages: messages, attachments: attachments, onFinish: onFinish)
             return
         }
 
@@ -153,11 +184,11 @@ enum MessageComposer {
             let found = await market(for: recipient)
             // No answer, no market, or one of this phone's own: nothing to say.
             guard let market = found?.market, !TextingLine.allows(market) else {
-                open(recipients: recipients, body: body, attachments: attachments, onFinish: callback.body)
+                open(recipients: recipients, messages: messages, attachments: attachments, onFinish: callback.body)
                 return
             }
             guard let top = topViewController() else {
-                open(recipients: recipients, body: body, attachments: attachments, onFinish: callback.body)
+                open(recipients: recipients, messages: messages, attachments: attachments, onFinish: callback.body)
                 return
             }
 
@@ -177,7 +208,7 @@ enum MessageComposer {
             alert.addAction(UIAlertAction(title: "Text anyway", style: .destructive) { _ in
                 confirmedRecipients.insert(key)
                 afterAlertDismissed {
-                    open(recipients: recipients, body: body, attachments: attachments, onFinish: callback.body)
+                    open(recipients: recipients, messages: messages, attachments: attachments, onFinish: callback.body)
                 }
             })
             top.present(alert, animated: true)
@@ -203,20 +234,20 @@ enum MessageComposer {
     }
 
     /// The composer itself. `MessageComposerIOS` resolves the view controller
-    /// to present from when it runs.
+    /// to present from when it runs, and opens the remaining messages in order.
     private static func open(
         recipients: [String],
-        body: String,
+        messages: [String],
         attachments: [Attachment],
         onFinish: @escaping (Outcome) -> Void
     ) {
-        MessageComposerIOS.present(recipients: recipients, body: body, attachments: attachments, onFinish: onFinish)
+        MessageComposerIOS.present(recipients: recipients, messages: messages, attachments: attachments, onFinish: onFinish)
     }
 
     /// Runs `work` once the alert has animated away. Presenting from an alert
     /// action starts while the alert is still on screen, and UIKit drops a
     /// presentation that begins mid-dismissal — the same trap
-    /// `MessageComposerIOS` documents for a preset's second message.
+    /// `MessageComposerIOS` documents for a template's next message.
     private static func afterAlertDismissed(_ work: @escaping @MainActor () -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             MainActor.assumeIsolated { work() }

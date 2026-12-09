@@ -43,6 +43,7 @@ import {
 } from "@/lib/messageTemplate";
 import { recentWorkLine } from "@/lib/recentWork";
 import { emailFilesFor, splitEmailFiles } from "@/lib/emailPhotos";
+import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { noPortfolioLinkMessage } from "@/lib/portfolioLink";
 import { normalizeEmail, EMAIL_RE } from "@/lib/normalize";
 import { coldFollowUpSince, setAgentRelationshipStatus } from "@/lib/agentIdentity";
@@ -106,7 +107,11 @@ export interface QuickAction {
  * agent gets the Portland prices and pricing sheet.
  */
 async function nextVariants(presetIds: string[], market: Market | null = null) {
-  if (presetIds.length === 0) return new Map<string, { id: string; label: string; subject: string | null; body: string; market: string | null }>();
+  if (presetIds.length === 0)
+    return new Map<
+      string,
+      { id: string; label: string; subject: string | null; body: string; moreMessages: string[]; market: string | null }
+    >();
   const rows = await db
     .select({
       id: messagePresetVariants.id,
@@ -114,6 +119,7 @@ async function nextVariants(presetIds: string[], market: Market | null = null) {
       label: messagePresetVariants.label,
       subject: messagePresetVariants.subject,
       body: messagePresetVariants.body,
+      moreMessages: messagePresetVariants.moreMessages,
       inlinePhotos: messagePresetVariants.inlinePhotos,
       market: messagePresetVariants.market,
     })
@@ -696,7 +702,7 @@ export async function recordQuickActionText(
 export async function portfolioLinkTexts(
   agentId: string,
   url?: string
-): Promise<{ error?: string; first?: string; second?: string; phone?: string }> {
+): Promise<{ error?: string; first?: string; second?: string; messages?: string[]; phone?: string }> {
   // Callers that hold a link id pass its URL. It is only checked: the agent's
   // newest existing link is what goes out.
   if (url !== undefined && !/^https?:\/\//.test(url)) return { error: "That isn't a portfolio link" };
@@ -704,7 +710,12 @@ export async function portfolioLinkTexts(
   if ("error" in link) return { error: link.error };
   const ctx = await portfolioLinkContext(agentId, link.url);
   if ("error" in ctx) return { error: ctx.error };
-  return { first: ctx.first, second: ctx.secondTemplate, phone: ctx.agent.phone! };
+  return {
+    first: ctx.first,
+    second: ctx.secondTemplate,
+    messages: ctx.messages,
+    phone: ctx.agent.phone!,
+  };
 }
 
 async function portfolioLinkContext(agentId: string, url: string) {
@@ -718,7 +729,7 @@ async function portfolioLinkContext(agentId: string, url: string) {
     : [];
   const names = link?.content.featuredBookingId ? [FEATURED_PORTFOLIO_PRESET_NAME, PORTFOLIO_PRESET_NAME] : [PORTFOLIO_PRESET_NAME];
   const found = await db
-    .select({ id: messagePresets.id, name: messagePresets.name, type: messagePresets.type, secondMessage: messagePresets.secondMessage })
+    .select({ id: messagePresets.id, name: messagePresets.name, type: messagePresets.type })
     .from(messagePresets)
     .where(and(inArray(messagePresets.name, names), eq(messagePresets.channel, "sms"), eq(messagePresets.enabled, true), isNull(messagePresets.archivedAt)));
   const variants = await nextVariants(found.map((p) => p.id));
@@ -746,20 +757,25 @@ async function portfolioLinkContext(agentId: string, url: string) {
     featuredShoot: !!link?.content.featuredBookingId,
     portfolioLink: url,
   };
-  const secondTemplate = preset.secondMessage?.trim()
-    ? tryRenderMessageBody(preset.secondMessage, name, null, null, null, null, extras)
-    : null;
-  if (secondTemplate && "error" in secondTemplate) return { error: secondTemplate.error } as const;
-  const first = tryRenderMessageBody(variant.body, name, null, null, null, null, extras);
-  if ("error" in first) return { error: first.error } as const;
+  // Every message of the variant, each rendered on its own, then links split
+  // out: "Thanks!" and the link text go as two texts.
+  const rendered: string[] = [];
+  for (const template of variantMessages(variant)) {
+    const message = tryRenderMessageBody(template, name, null, null, null, null, extras);
+    if ("error" in message) return { error: message.error } as const;
+    rendered.push(message.text);
+  }
+  const messages = splitLinkMessages(rendered);
+  if (messages.length === 0) return { error: `The "${preset.name}" template has an empty variant` } as const;
   return {
     agent,
     preset,
     variant,
     latest,
     name,
-    first: first.text,
-    secondTemplate: secondTemplate?.text ?? "",
+    first: messages[0],
+    secondTemplate: messages.slice(1).join("\n\n"),
+    messages,
   };
 }
 
@@ -776,7 +792,7 @@ export async function recordPortfolioLinkText(
   agentId: string,
   url?: string,
   confirmed = false
-): Promise<{ error?: string; text?: string; second?: string; phone?: string }> {
+): Promise<{ error?: string; text?: string; second?: string; messages?: string[]; phone?: string }> {
   // Same compatibility parameter as portfolioLinkTexts: checked, not used for
   // the URL that goes out.
   if (url !== undefined && !/^https?:\/\//.test(url)) return { error: "That isn't a portfolio link" };
@@ -787,7 +803,6 @@ export async function recordPortfolioLinkText(
   const { agent, preset, variant, latest, name, first } = ctx;
   const second = ctx.secondTemplate;
   const firstText = first;
-
   const now = new Date();
   if (latest) await recordReply(latest, agent, "samples", `Replied. Sent "${preset.name}".`);
   else if (
@@ -807,7 +822,7 @@ export async function recordPortfolioLinkText(
       type: preset.type,
       channel: "sms",
       sentAt: now,
-      body: second ? `${firstText}\n\n${second}` : firstText,
+      body: ctx.messages.join("\n\n"),
       recipientName: name,
     })
     .returning({ id: messageSends.id });
@@ -820,5 +835,5 @@ export async function recordPortfolioLinkText(
   if (confirmed && interactionId) await resolvePendingInteraction(interactionId, "sent", `Sent "${preset.name}".`);
 
   revalidateAll();
-  return { text: firstText, second, phone: agent.phone! };
+  return { text: firstText, second, messages: ctx.messages, phone: agent.phone! };
 }

@@ -29,6 +29,7 @@ import {
   BLANK_SMS_BODY,
   AI_DRAFT_VARIANT_SENTINEL,
 } from "@/lib/messageTemplate";
+import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { draftMessage } from "@/lib/draftMessage";
 import { isKnownAgent, listingAgeDays, listingMatchFacts, pickRecommendedPreset, type PresetCriteria } from "@/lib/presetCriteria";
 import { presetSections } from "@/lib/presetSections";
@@ -130,7 +131,9 @@ export interface PresetOption {
   recommended: boolean;
   /** The "Blank"/"type your own" preset — see ensureBlankSmsPreset. Send dialogs default to this over `recommended`. */
   blank?: boolean;
-  /** Texts only: copied to the clipboard on Send, to paste as a second text (see messagePresets.secondMessage). */
+  /** Texts only: every message to send, first included, each link its own message (rendered). */
+  messages?: string[];
+  /** Texts only: everything after the first message, joined — copied on Send for one paste (older builds). */
   secondMessage?: string | null;
   /** Set when this option failed to render; the dialog shows it instead of text and the send is refused. */
   error?: string;
@@ -178,15 +181,14 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
       maxPhotoCount: messagePresets.maxPhotoCount,
       comingSoon: messagePresets.comingSoon,
       sitting: messagePresets.sitting,
-      secondMessage: messagePresets.secondMessage,
       sameOffice: messagePresets.sameOffice,
       officeBrokerage: messagePresets.officeBrokerage,
       officeCity: messagePresets.officeCity,
       variantId: messagePresetVariants.id,
       label: messagePresetVariants.label,
       body: messagePresetVariants.body,
+      moreMessages: messagePresetVariants.moreMessages,
       market: messagePresetVariants.market,
-      skipSecondMessage: messagePresetVariants.skipSecondMessage,
     })
     .from(messagePresetVariants)
     .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
@@ -284,30 +286,37 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
       leadSection: picked.leadSection,
       office: listing.brokerName,
     };
-    const rendered = tryRenderMessageBody(
-      picked.body,
-      listing.agentName,
-      listing.address,
-      listing.city,
-      officeClient?.name ?? null,
-      null,
-      extras
-    );
-    const second =
-      picked.skipSecondMessage || !picked.secondMessage?.trim()
-        ? null
-        : tryRenderMessageBody(picked.secondMessage, listing.agentName, listing.address, listing.city, officeClient?.name ?? null, null, extras);
-    const secondText = second && "text" in second ? second.text : null;
+    const renderedMessages: string[] = [];
+    let renderError: string | undefined;
+    const templates = variantMessages(picked);
+    if (templates.length === 0) renderError = `Template "${picked.presetName}" has an empty variant`;
+    for (const template of templates) {
+      if (renderError) break;
+      const message = tryRenderMessageBody(
+        template,
+        listing.agentName,
+        listing.address,
+        listing.city,
+        officeClient?.name ?? null,
+        null,
+        extras
+      );
+      if ("error" in message) renderError = message.error;
+      else renderedMessages.push(message.text);
+    }
+    const messages = renderError ? [] : splitLinkMessages(renderedMessages);
+    if (!renderError && messages.length === 0) renderError = `Template "${picked.presetName}" rendered empty`;
     return {
       presetId: picked.presetId,
       presetName: picked.presetName,
       variantId: picked.variantId,
       variantLabel: picked.label,
-      text: "text" in rendered ? rendered.text : rendered.error,
-      error: "error" in rendered ? rendered.error : second && "error" in second ? second.error : undefined,
+      text: messages[0] ?? renderError ?? "",
+      messages,
+      error: renderError,
       recommended: picked.presetId === recommendedPresetId || (blankForTexted && picked.protected),
       blank: picked.protected,
-      secondMessage: secondText,
+      secondMessage: messages.slice(1).join("\n\n") || null,
     };
   });
 
@@ -327,6 +336,7 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
       variantId: AI_DRAFT_VARIANT_SENTINEL,
       variantLabel: "AI",
       text: "",
+      messages: [],
       recommended: recommendedPresetId === aiPreset.id,
       secondMessage: aiPreset.secondMessage,
     });
@@ -479,15 +489,19 @@ async function buildAiDraftOption(
   const draftError = checkRenderedText(text, "AI draft");
   if (draftError) return null;
 
+  // AI drafts are per-send: the one extra message is the preset's secondMessage
+  // (the single exception while the template's own messages are per variant).
+  const second = preset.secondMessage?.trim() || null;
   return {
     presetId: preset.id,
     presetName: preset.name,
     variantId: AI_DRAFT_VARIANT_SENTINEL,
     variantLabel: "AI",
     text,
+    messages: [text, ...(second ? [second] : [])],
     // Never — see draftAiPresetOption's comment above.
     recommended: false,
-    secondMessage: preset.secondMessage,
+    secondMessage: second,
   };
 }
 

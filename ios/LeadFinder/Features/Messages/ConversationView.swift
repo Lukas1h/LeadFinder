@@ -545,14 +545,18 @@ private struct AutoReplyCard: View {
     private func stepView(_ step: InboxAutoReply.Step) -> some View {
         switch step.type {
         case "text":
-            Text(step.text ?? "")
-                .font(.subheadline)
-                .foregroundStyle(Theme.primaryText)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .textSelection(.enabled)
+            VStack(alignment: .trailing, spacing: 6) {
+                ForEach(Array(textParts(step).enumerated()), id: \.offset) { _, part in
+                    Text(part)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.primaryText)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         case "email":
             VStack(alignment: .leading, spacing: 3) {
                 Label("Email to \(step.to ?? "")", systemImage: "envelope")
@@ -582,6 +586,15 @@ private struct AutoReplyCard: View {
                 .font(.caption)
                 .foregroundStyle(Theme.tertiaryText)
         }
+    }
+
+    /// A text step's messages, one bubble each. The server sends the rendered
+    /// parts joined with a blank line (`text`), so a template that sends more
+    /// than one text reads here as separate bubbles, exactly as it goes out.
+    private func textParts(_ step: InboxAutoReply.Step) -> [String] {
+        guard let text = step.text?.nilIfBlank else { return [] }
+        let parts = text.components(separatedBy: "\n\n").compactMap(\.nilIfBlank)
+        return parts.isEmpty ? [text] : parts
     }
 }
 

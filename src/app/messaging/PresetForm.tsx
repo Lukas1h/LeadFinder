@@ -3,13 +3,13 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import type { MessagePreset, PresetType, MessageChannel } from "@/db/schema";
+import type { MessagePreset, PresetCategory, MessageChannel } from "@/db/schema";
 import { createPreset, updatePreset } from "./actions";
+import { PRESET_CATEGORY_LABELS, PRESET_CATEGORY_ORDER, presetCategory } from "@/lib/template/messages";
 import { presetSections } from "@/lib/presetSections";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -27,10 +27,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-const TYPE_OPTIONS: { value: PresetType; label: string }[] = [
-  { value: "initial_outreach", label: "Initial Outreach" },
-  { value: "follow_up", label: "Follow-up" },
-];
+const CATEGORY_OPTIONS: { value: PresetCategory; label: string }[] = PRESET_CATEGORY_ORDER.map((value) => ({
+  value,
+  label: PRESET_CATEGORY_LABELS[value],
+}));
 
 const CHANNEL_OPTIONS: { value: MessageChannel; label: string }[] = [
   { value: "sms", label: "SMS" },
@@ -55,13 +55,13 @@ const LEAD_SECTION_CHOICES: [string, string][] = [
 ];
 export function PresetForm({
   preset,
-  defaultType,
+  defaultCategory,
   defaultChannel,
   quickActionChoices = [],
   trigger,
 }: {
   preset?: MessagePreset;
-  defaultType?: PresetType;
+  defaultCategory?: PresetCategory;
   defaultChannel?: MessageChannel;
   /** Templates an SMS preset can offer as quick actions on its messages. */
   quickActionChoices?: { id: string; name: string; channel: MessageChannel }[];
@@ -71,7 +71,9 @@ export function PresetForm({
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [name, setName] = useState(preset?.name ?? "");
-  const [type, setType] = useState<PresetType>(preset?.type ?? defaultType ?? "initial_outreach");
+  const [category, setCategory] = useState<PresetCategory>(
+    preset ? presetCategory(preset) : defaultCategory ?? "outreach"
+  );
   const [channel, setChannel] = useState<MessageChannel>(preset?.channel ?? defaultChannel ?? "sms");
   const [minScore, setMinScore] = useState(preset?.minScore?.toString() ?? "");
   const [leadSections, setLeadSections] = useState<string[]>(presetSections(preset?.leadSection ?? null));
@@ -88,14 +90,12 @@ export function PresetForm({
   const [minPhotoCount, setMinPhotoCount] = useState(preset?.minPhotoCount?.toString() ?? "");
   const [maxPhotoCount, setMaxPhotoCount] = useState(preset?.maxPhotoCount?.toString() ?? "");
   const [pitchesListing, setPitchesListing] = useState(preset?.pitchesListing === false ? "agent" : "listing");
-  const [secondMessage, setSecondMessage] = useState(preset?.secondMessage ?? "");
   // Kept in the order they were ticked, which is the order the buttons show in.
   const [quickActionIds, setQuickActionIds] = useState<string[]>(preset?.quickActionPresetIds ?? []);
   const [quickActionOnly, setQuickActionOnly] = useState(preset?.quickActionOnly ?? false);
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = !!preset;
-  const typeIsLocked = isEditing || !!defaultType;
   const channelIsLocked = isEditing || !!defaultChannel;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -114,15 +114,14 @@ export function PresetForm({
       leadSection: leadSections.length > 0 ? leadSections.join(",") : null,
       comingSoon: comingSoon === "any" ? null : comingSoon === "yes",
       sitting: sitting === "any" ? null : sitting === "yes",
-      secondMessage: channel === "sms" ? secondMessage : null,
       quickActionPresetIds: channel === "sms" ? quickActionIds : [],
       quickActionOnly: channel === "sms" && quickActionOnly,
       pitchesListing: pitchesListing === "listing",
     };
 
     const result = isEditing
-      ? await updatePreset(preset.id, { name, ...criteria })
-      : await createPreset({ name, type, channel, ...criteria });
+      ? await updatePreset(preset.id, { name, category, ...criteria })
+      : await createPreset({ name, category, channel, ...criteria });
 
     setIsSubmitting(false);
 
@@ -162,23 +161,21 @@ export function PresetForm({
               />
             </div>
 
-            {!typeIsLocked && (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="preset-type">Used for</Label>
-                <Select value={type} onValueChange={(v) => setType(v as PresetType)}>
-                  <SelectTrigger id="preset-type" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {TYPE_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="preset-category">Category</Label>
+              <Select value={category} onValueChange={(v) => setCategory(v as PresetCategory)}>
+                <SelectTrigger id="preset-category" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CATEGORY_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
 
             {!channelIsLocked && (
               <div className="flex flex-col gap-1.5">
@@ -216,18 +213,6 @@ export function PresetForm({
 
             {channel === "sms" && (
               <div className="flex flex-col gap-3 border-t pt-4">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="second-message">Second message</Label>
-                  <Textarea
-                    id="second-message"
-                    value={secondMessage}
-                    onChange={(e) => setSecondMessage(e.target.value)}
-                    rows={2}
-                    className="text-sm resize-none"
-                    placeholder="Mind if I send over a few samples of my work and a pricing sheet?"
-                  />
-                  <p className="text-xs text-muted-foreground">Copied when you send, to paste as a second text.</p>
-                </div>
                 <div className="flex flex-col gap-1.5">
                   <Label>Quick actions</Label>
                   {quickActionChoices.filter((t) => t.id !== preset?.id).length === 0 ? (

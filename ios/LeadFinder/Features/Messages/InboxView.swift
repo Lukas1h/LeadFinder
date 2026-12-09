@@ -1,48 +1,46 @@
 import SwiftUI
 
-/// The Messages tab: the iMessage inbox across the texting lines. Replies come
+/// The Messages page: the iMessage inbox across the texting lines. Replies come
 /// first, newest on top; the texts nobody answered, and declined agents, sit behind "Cold & declined agents".
 /// The old send history, stats and templates (MessagesView) are a push away
-/// behind the toolbar button.
+/// behind the toolbar button. Content only: the Inbox tab's NavigationStack
+/// supplies the bar, title and title menu.
 struct InboxView: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
         let store = appState.inbox
-        NavigationStack {
-            Group {
-                if let inbox = store.conversations {
-                    list(inbox)
-                } else if let error = store.error {
-                    FullErrorView(title: "Couldn't load messages", message: error) {
-                        Task { await store.refresh() }
-                    }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if let inbox = store.conversations {
+                list(inbox)
+            } else if let error = store.error {
+                FullErrorView(title: "Couldn't load messages", message: error) {
+                    Task { await store.refresh() }
                 }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(Theme.background)
-            .navigationTitle("Messages")
-            .navigationDestination(for: InboxRoute.self) { route in
-                switch route {
-                case .cold: ColdConversationsView()
-                case .history: MessagesView(embedded: true)
-                case let .thread(line, handle, title): ConversationView(line: line, handle: handle, fallbackTitle: title)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .trailingBar) {
-                    NavigationLink(value: InboxRoute.history) {
-                        Label("Sent & templates", systemImage: "doc.text")
-                    }
-                }
-            }
-            .task {
-                await store.refresh()
-                store.startPolling()
-            }
-            .onDisappear { store.stopPolling() }
         }
+        .background(Theme.background)
+        .navigationDestination(for: InboxRoute.self) { route in
+            switch route {
+            case .cold: ColdConversationsView()
+            case .history: MessagesView(embedded: true)
+            case let .thread(line, handle, title): ConversationView(line: line, handle: handle, fallbackTitle: title)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .trailingBar) {
+                NavigationLink(value: InboxRoute.history) {
+                    Label("Sent & templates", systemImage: "doc.text")
+                }
+            }
+        }
+        .task {
+            await store.refresh()
+            store.startPolling()
+        }
+        .onDisappear { store.stopPolling() }
     }
 
     private func list(_ inbox: InboxConversations) -> some View {

@@ -127,7 +127,15 @@ function presetRef(text: { variant: { presetId: string; variantId: string; body:
   };
 }
 
-/** A candidate's two texts, rendered for their agent and listing. */
+/**
+ * A candidate's texts, rendered for their agent and listing.
+ *
+ * Each cold template can be several messages (its variant's body then
+ * moreMessages), so each one is returned as a list: every message rendered on
+ * its own with the engine, links split out (`renderFeedPreset`). The card sends
+ * `text1Messages` then `text2Messages`, each message its own text. `text1` /
+ * `text2` are the same lists joined, for callers that store one string.
+ */
 export function renderColdTexts(
   c: ColdCandidate,
   seg: AgentSegment | undefined,
@@ -137,8 +145,14 @@ export function renderColdTexts(
   /** The agent's market (messagePresets variants), else the candidate's listing market. */
   market?: Market | null
 ): {
+  /** Text 1 (the excuse): its messages joined, for one-string callers. */
   text1: string;
+  /** Text 2 (the pitch): its messages joined. */
   text2: string;
+  /** Text 1's rendered messages in order, links split out. */
+  text1Messages: string[];
+  /** Text 2's rendered messages in order, links split out. */
+  text2Messages: string[];
   pitch: ColdPitch;
   error?: string;
   /** When both rendered: the preset + variant each text came from. */
@@ -153,12 +167,25 @@ export function renderColdTexts(
     markets: mk ?? null,
   };
   const text1 = renderFeedPresetByName(templates, COLD_TEXT1_PRESETS[c.trigger], values);
-  if ("error" in text1) return { text1: text1.error, text2: "", pitch, error: text1.error };
+  if ("error" in text1) {
+    return { text1: text1.error, text2: "", text1Messages: [], text2Messages: [], pitch, error: text1.error };
+  }
   const text2 = renderFeedPresetByName(templates, COLD_PITCH_PRESETS[pitch], values);
-  if ("error" in text2) return { text1: text1.text, text2: text2.error, pitch, error: text2.error };
+  if ("error" in text2) {
+    return {
+      text1: text1.messages.join("\n\n"),
+      text2: text2.error,
+      text1Messages: text1.messages,
+      text2Messages: [],
+      pitch,
+      error: text2.error,
+    };
+  }
   return {
-    text1: text1.text,
-    text2: text2.text,
+    text1: text1.messages.join("\n\n"),
+    text2: text2.messages.join("\n\n"),
+    text1Messages: text1.messages,
+    text2Messages: text2.messages,
     pitch,
     text1Ref: presetRef(text1),
     text2Ref: presetRef(text2),

@@ -50,7 +50,7 @@ struct MenuView: View {
             .appDestinations()
             .sheet(isPresented: $showTextingLine) { TextingLineSettingsView() }
         }
-        .environment(\.openRoute) { path.append($0) }
+        .environment(\.openRoute) { route in path.append(route) }
     }
 
     private func link<Route: Hashable>(_ title: String, icon: String, tint: Color, value: Route) -> some View {

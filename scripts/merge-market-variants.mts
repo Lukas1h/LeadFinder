@@ -5,7 +5,10 @@
  * "Sacramento B", …); every other market rotates the plain variants. This
  * script folds each label's per-market texts into one body (and subject, for
  * email) with `{{#if market == "…"}}…{{else}}…{{/if}}` branches, so there is
- * one template per purpose and the wording differences live inside it.
+ * one template per purpose and the wording differences live inside it. Each
+ * variant's `more_messages` (the texts sent after the body) are copied to the
+ * merged row unchanged; a letter whose markets disagree on them is left
+ * unmerged, since one row cannot send two different lists.
  *
  *   npx tsx --env-file=.env.local scripts/merge-market-variants.mts
  *   npx tsx --env-file=.env.local scripts/merge-market-variants.mts --write
@@ -50,7 +53,6 @@ interface PresetRow {
   type: string;
   channel: "sms" | "email";
   enabled: boolean;
-  secondMessage: string | null;
   leadSection: string | null;
   aiGenerated: boolean;
   protected: boolean;
@@ -67,7 +69,8 @@ interface VariantRow {
   weight: number;
   subject: string | null;
   body: string;
-  skipSecondMessage: boolean;
+  /** The texts after `body`, each its own message (unrendered); see lib/template/messages.ts. */
+  moreMessages: string[];
   inlinePhotos: unknown;
   createdAt: Date;
   archivedAt: Date | null;
@@ -99,7 +102,8 @@ interface LetterPlan {
   weight: number;
   /** Old share of this letter in each market's rotation (key null = plain). */
   oldShare: Map<MarketKey, number>;
-  skipSecondMessage: boolean;
+  /** The texts after the body, shared by every source (a merged row sends them unchanged). */
+  moreMessages: string[];
   inlinePhotos: unknown;
 }
 
@@ -415,7 +419,6 @@ async function main() {
       type: messagePresets.type,
       channel: messagePresets.channel,
       enabled: messagePresets.enabled,
-      secondMessage: messagePresets.secondMessage,
       leadSection: messagePresets.leadSection,
       aiGenerated: messagePresets.aiGenerated,
       protected: messagePresets.protected,
@@ -437,7 +440,7 @@ async function main() {
       weight: messagePresetVariants.weight,
       subject: messagePresetVariants.subject,
       body: messagePresetVariants.body,
-      skipSecondMessage: messagePresetVariants.skipSecondMessage,
+      moreMessages: messagePresetVariants.moreMessages,
       inlinePhotos: messagePresetVariants.inlinePhotos,
       createdAt: messagePresetVariants.createdAt,
       archivedAt: messagePresetVariants.archivedAt,
@@ -570,9 +573,9 @@ async function main() {
 
     const plans: LetterPlan[] = [];
     const presetNotes: string[] = [];
-    if (preset.secondMessage?.includes("{{variant")) {
+    if (presetVariants.some((v) => v.moreMessages.some((message) => message.includes("{{variant")))) {
       presetNotes.push(
-        'second_message uses {{variant}}; merged labels become "A"/"B"/… instead of "Portland A", so its rendered text would change. Review before --write.'
+        'a variant\'s more_messages use {{variant}}; merged labels become "A"/"B"/… instead of "Portland A", so their rendered text would change. Review before --write.'
       );
     }
     for (const [letter, sources] of [...byLetter.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
@@ -602,9 +605,11 @@ async function main() {
         problems.push(`${preset.name} / ${letter}: ${duplicated.join(", ")} has more than one enabled variant of this letter. Left unmerged.`);
         continue;
       }
-      const skipFlags = new Set(enabledSources.map((v) => v.skipSecondMessage));
-      if (skipFlags.size > 1) {
-        problems.push(`${preset.name} / ${letter}: skip_second_message differs by market; one merged row cannot reproduce it. Left unmerged.`);
+      const extras = new Set(enabledSources.map((v) => JSON.stringify(v.moreMessages)));
+      if (extras.size > 1) {
+        problems.push(
+          `${preset.name} / ${letter}: more_messages differs by market; one merged row cannot reproduce it. Left unmerged.`
+        );
         continue;
       }
       const inlinePhotos = new Set(enabledSources.map((v) => JSON.stringify(v.inlinePhotos ?? null)));
@@ -666,7 +671,7 @@ async function main() {
         mergedSubject,
         weight,
         oldShare: new Map(shares.map((s) => [s.key, s.share])),
-        skipSecondMessage: enabledSources[0].skipSecondMessage,
+        moreMessages: [...enabledSources[0].moreMessages],
         inlinePhotos: enabledSources[0].inlinePhotos ?? null,
       });
     }
@@ -695,9 +700,6 @@ async function main() {
 
   for (const { preset, plans, notes: presetNotes } of presetPlans) {
     console.log(`\n${preset.name} (${preset.type}, ${preset.channel}) — ${plans.length} merged letter${plans.length === 1 ? "" : "s"}`);
-    if (preset.channel === "sms") {
-      console.log(`  second text (preset-level, shared by every variant — unchanged): ${JSON.stringify(preset.secondMessage)}`);
-    }
     for (const plan of plans) {
       const sourceList = plan.enabledSources
         .map((v) => `${v.label}=${v.id} [${marketLabel(v.market)}]${v.enabled ? "" : " off"} (${v.sends} sends)`)
@@ -707,6 +709,9 @@ async function main() {
       console.log(`     branches: ${branchMarkets || "(none — all markets use the plain wording)"} ; else: plain "${plan.base.label}"`);
       if (plan.mergedSubject !== null) console.log(`     subject: ${JSON.stringify(plan.mergedSubject)}`);
       console.log(indent(plan.mergedBody, 7));
+      if (plan.moreMessages.length > 0) {
+        console.log(`     extra texts (unchanged): ${JSON.stringify(plan.moreMessages)}`);
+      }
     }
     for (const note of presetNotes) console.log(`  note: ${note}`);
   }
@@ -922,15 +927,15 @@ async function main() {
       for (const plan of plans) {
         const result = await client.query<{ id: string }>(
           `insert into message_preset_variants
-             (preset_id, label, subject, body, enabled, market, skip_second_message, weight, inline_photos)
-           values ($1, $2, $3, $4, true, null, $5, $6, $7::jsonb)
+             (preset_id, label, subject, body, enabled, market, more_messages, weight, inline_photos)
+           values ($1, $2, $3, $4, true, null, $5::text[], $6, $7::jsonb)
            returning id`,
           [
             preset.id,
             plan.letter,
             plan.mergedSubject,
             plan.mergedBody,
-            plan.skipSecondMessage,
+            plan.moreMessages,
             plan.weight,
             plan.inlinePhotos === null ? null : JSON.stringify(plan.inlinePhotos),
           ]

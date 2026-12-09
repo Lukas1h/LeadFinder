@@ -102,7 +102,10 @@ struct LeadCard: View {
             showContact = true
             return
         }
-        switch await MessageComposer.present(recipients: [digits], body: option.text) {
+        switch await MessageComposer.present(
+            recipients: [digits],
+            messages: textMessages(body: option.text, second: option.secondMessage, messages: option.messages)
+        ) {
         case .sent:
             LeadTexter.finishSend(
                 appState: appState,
@@ -110,7 +113,9 @@ struct LeadCard: View {
                 type: "initial_outreach",
                 body: option.text,
                 option: option,
-                recipient: digits
+                recipient: digits,
+                // Already opened with the whole list above.
+                remaining: []
             )
         case .cancelled:
             break

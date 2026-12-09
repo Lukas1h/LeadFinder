@@ -847,8 +847,9 @@ npx tsx --env-file=.env.local scripts/check-templates.mts
   history. Deleting a variant that has sends archives it (`archived_at` plus
   `enabled` false) rather than removing it, and unarchiving a variant leaves it
   disabled so it has to be switched back on deliberately. A variant's
-  `skip_second_message` leaves off the template's `second_message` for that
-  variant (send dialog, iPhone app and queue); "No second text" on the variant form. Out-of-state market pricing sheets print that market's number
+  `skip_second_message` and the preset's `second_message` are no longer read
+  (2026-12-09): a text variant's own `more_messages` are its extra texts — see
+  "Multi-text templates and categories" below. Out-of-state market pricing sheets print that market's number
   (`resolveLukasPhone`; Oregon sheets keep 541). Placeholders include `{{firstName}}`,
   `{{streetLower}}` (the street all lowercase), `{{area}}`, `{{city}}`, `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
   `{{bundlePrice}}` (the send's market's prices), `{{recentWork}}`, `{{portfolioLink}}` (`src/lib/messageTemplate.ts`;
@@ -906,6 +907,45 @@ npx tsx --env-file=.env.local scripts/check-templates.mts
   read/write it, and auto-outreach eligibility counts its rows as contact.
 
 Email is plain text by choice: no HTML, no tracking pixels.
+
+### Multi-text templates and categories (since 2026-12-09)
+
+- **Messages per variant.** A text variant is an ordered list: `body` is text
+  1, `message_preset_variants.more_messages` the rest; each goes out as its
+  own text. It replaced the preset's `second_message` + the variant's
+  `skip_second_message` (backfilled from them; neither is read any more,
+  except that AI Draft presets still append the preset's `second_message`,
+  since their variants are made per send). Every send path renders each
+  message separately with the strict engine (one refusal refuses the send),
+  then `splitLinkMessages` (`src/lib/template/messages.ts`) puts **every link
+  in a text of its own** ("Portfolio link" is now "Thanks!" / the link /
+  "Here's a link to my pricing…"). APIs keep `text`/`suggestion` = text 1 and
+  `secondText`/`secondMessage` = the rest joined by a blank line for older
+  iPhone builds, and add `messages: string[]` (the full list). The web's sms:
+  links can only prefill one text, so the rest are copied to the clipboard.
+- **Typing pauses + interruption.** A multi-text outbox row stores
+  `part_delays_ms` (`partDelaysMs`: 1.2 s + 40 ms/char, max 7 s, ±20%; a link
+  0.8–1.6 s). Bridge 1.3.0 waits that long before each text and polls chat.db
+  every 700 ms; if the recipient texts mid-job it sends nothing more (no
+  attachments either) and reports `{ ok: true, interrupted: true, sentParts }`.
+  The result route records it as sent with `error = "interrupted after k of n
+  parts"` (never counts toward pausing the line; a wrong-sender confirmation
+  still fails). Typing indicators aren't possible from AppleScript (would need
+  SIP off). `POST /inbox/send` takes `parts: string[]` (1–20, ≤2000 chars).
+- **Categories.** `message_presets.category`: `outreach` (first cold text or
+  email), `outreach_follow_up` (cold follow-up openers and pitches), `reply`
+  (after an agent answers: portfolio link, samples email, auto-reply texts),
+  `follow_up` (the Follow up page's feeds). `type` stays in step
+  (`typeForCategory`: outreach → initial_outreach, else follow_up) because
+  every send path filters on it. The Messaging page groups Texts / Emails by
+  category; so does the iPhone templates list. The old name prefixes ("Feed:",
+  "Cold follow-up:", "Cold pitch:", "Auto:") were dropped from the names.
+- **`system_key`.** Code that looks templates up (every `FEED_TEMPLATE_NAMES`
+  entry in `src/lib/feedTemplates.ts`: the feeds, cold follow-ups and pitches,
+  Free drone/flyers with booking) matches `message_presets.system_key`, which
+  holds the template's old name, never `name`. Names are free to edit.
+  "Portfolio link" / "Portfolio link: featured shoot" / "New agent…" are still
+  read by name — don't rename those.
 
 ### Automated iMessage outreach (since 2026-12-07)
 
@@ -1001,7 +1041,8 @@ or test-send to an agent without his explicit ask).
   message the Mac sees, keyed by Apple's guid, including ones Lukas types on
   the line's iPhone. An inbound one from an agent logs one inbound
   interaction per 10-minute burst, marks the latest send responded, moves its
-  listing to replied, warms a cold agent, and pushes "{name} replied"
+  listing to replied, warms a cold agent (not in an approve/live auto-reply
+  market — the flow owns the status there, see "Auto replies"), and pushes "{name} replied"
   (`notifyImessageReply`). Messages older than 2 hours (a backfill) are
   stored but never logged or pushed. `/inbox` on the web: "Cold & declined
   agents" (threads with no reply, plus every thread whose agent is
@@ -1078,8 +1119,13 @@ or test-send to an agent without his explicit ask).
   iPhone: the per-market dashboard with Sent & templates a push away),
   **Agents** (portfolio links inside), **Jobs** (web: /booked and /schedule
   with a Booked|Schedule segment switch, `src/app/JobsSegments.tsx`; iPhone:
-  the Schedule screen titled Jobs, bookings in its toolbar) and **More**
+  the booked jobs list titled Jobs, with a Schedule button top-left that pushes the schedule) and **More**
   (markets, finances, Leads at `/`, settings; web mobile: `/more`). Web:
+  iPhone Inbox tab (2026-12-09): one NavigationStack, inline title on both
+  pages, the title is a menu (`toolbarTitleMenu`) switching Messages / Follow
+  up (remembered in `@SceneStorage("inboxSegment")`), replacing the segmented
+  pill. `openRoute` takes `any Hashable` (an `AnyHashable` route matched no
+  destination: the Outreach market card opened a warning triangle).
   `src/app/nav-links.ts` holds `NAV_LINKS` (each with its `group`),
   `NAV_GROUPS` and `MOBILE_TABS`; the sidebar groups links by section and the
   bottom bar shows exactly the five tabs. `/` is still the Leads page, but
@@ -1206,6 +1252,41 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   "Needs you: <reason>" (`flagged`, with Dismiss), or a muted "Would have
   sent" note (`shadow`). Rendered steps show waits as "Waits 10 min" (web and
   iOS).
+
+- **Who sets the status (2026-12-09).** In an `approve`/`live` market ingest
+  no longer warms or auto-declines a cold/ignored agent's reply; the chosen
+  flow's `set_status` steps do (live rules: "not interested" → thanks then
+  declined; office handles it, samples email, portfolio link → warm, set
+  before any wait). Fallback warm (`warmIfStillCold`, only while still
+  cold/ignored): no run, flagged, shadow, failed, dismissed, cancelled because
+  the agent texted again, or sent with no `set_status` step. STOP/hostile keeps
+  stop.ts's decline. `off`/`shadow` markets keep the old ingest behavior.
+- **Needs attention.** The inbox dot / unread count is still `seen_at IS NULL`
+  on inbound, but automation now marks a burst it fully handled as seen
+  (a live run scheduled/sent, approved and sent, or do-not-contact in
+  approve/live), so those never show a dot or push. Everything else stays
+  unseen and pushes once: flagged ("Reply needs you"), awaiting approval
+  ("Reply ready to approve"), shadow, no run (automation off, not the first
+  reply, any reply after the flow), interrupted. The bridge messages route
+  decides the generic "{name} replied" push after evaluation
+  (`pushReplyIfUnseen`).
+- **Interrupted flows.** Text steps go out as one outbox row per step with
+  `reply_run_id`. Any inbound from the agent cancels the run's still-pending
+  rows and the run ("Interrupted: the agent texted while the reply was going
+  out"); a job already on the bridge stops between texts (bridge 1.3.0).
+- **Pick prompt** (2026-12-09): natural/human first; answer the agent's last
+  message; for samples/pricing/"sure" only a candidate that actually sends
+  them; when in doubt return null. Also returns `agent_wants`, stored in
+  `ai_reason` as "They want: …".
+- **Render fix** (2026-12-09): `renderDb` compared a template's channel
+  (`sms`) with the step type (`text`), so every text candidate was dropped and
+  every run flagged before this date.
+- **Replay check**: `npx tsx --env-file=.env.local scripts/auto-reply-eval.mts
+  --limit 40 [--pick] [--market key]` replays real first replies through the
+  read, the rules and (with `--pick`) the render + pick, read-only, into
+  `exports/briefs/templates-2026-12-09/eval.md`. 2026-12-09 run: 36 replies,
+  every send/abort judged right (e.g. "I won't click on links" and "email them
+  to me" refused the portfolio-link text; questions handed off).
 
 ### Bookings (jobs)
 

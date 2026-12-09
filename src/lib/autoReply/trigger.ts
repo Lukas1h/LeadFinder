@@ -16,6 +16,7 @@ import {
 } from "@/db/schema";
 import { brokerageForAgent } from "@/lib/agentBrokerage";
 import { isBigBrokerage } from "@/lib/bigBrokerages";
+import { markThreadSeenThrough } from "@/lib/imessageInbox";
 import { broadcastPush } from "@/lib/push";
 import { localTime } from "./modes";
 import { isLowConfidence, shouldDoNotContact } from "./intents";
@@ -24,7 +25,7 @@ import { pickCandidate } from "./pick";
 import { readReply } from "./read";
 import { renderMatchedCandidates } from "./renderDb";
 import { gatherCandidates } from "./rules";
-import { markDoNotContact } from "./stop";
+import { markDoNotContact, warmIfStillCold } from "./stop";
 import type { ExchangeMessage } from "./types";
 
 /**
@@ -46,6 +47,18 @@ export interface EvaluateInboundInput {
   inboundAt: Date;
   /** The agent's status before ingest warms them; only cold/ignored agents are answered. */
   relationshipBefore: AgentRelationshipStatus;
+}
+
+export interface EvaluateInboundResult {
+  runId: string | null;
+  /**
+   * True when the burst still needs Lukas: no run, a shadow run, or a run that
+   * ended cancelled/failed. The caller pushes "{name} replied" (once) if the
+   * thread is still unseen. Flagged and awaiting_approval bursts are unseen
+   * too, but the trigger already pushed "Reply needs you" / "Reply ready to
+   * approve" for those, so the caller must not push a second notification.
+   */
+  notifyReply: boolean;
 }
 
 const FIRST_REPLY = "first_reply";
@@ -76,17 +89,38 @@ async function notify(title: string, body: string, url: string): Promise<void> {
   }
 }
 
-export async function evaluateInboundReply(input: EvaluateInboundInput): Promise<{ runId: string | null }> {
+export async function evaluateInboundReply(input: EvaluateInboundInput): Promise<EvaluateInboundResult> {
   let runId: string | null = null;
+  /**
+   * In approve/live the flow owns the agent's status (ingest no longer warms
+   * on a reply). Anything that ends the evaluation without a `set_status`
+   * step falls back to the plain reply-means-warm rule — only if the agent is
+   * still cold/ignored, so it can't undo a step or a decline.
+   */
+  let flowOwnsStatus = false;
+  const noRun = async (notifyReply = true): Promise<EvaluateInboundResult> => {
+    if (flowOwnsStatus) {
+      try {
+        await warmIfStillCold(input.agentId);
+      } catch (warmError) {
+        console.error("autoReply trigger: fallback warm failed", warmError);
+      }
+    }
+    return { runId: null, notifyReply };
+  };
   try {
     const line = input.line;
-    if (!line.marketKey || input.handle.includes("@")) return { runId: null };
+    if (!line.marketKey) return await noRun();
 
     const [market] = await db
       .select({ key: markets.key, label: markets.label, mode: markets.autoReplyMode })
       .from(markets)
       .where(eq(markets.key, line.marketKey));
-    if (!market || market.mode === "off") return { runId: null };
+    if (!market) return await noRun();
+    flowOwnsStatus = market.mode === "approve" || market.mode === "live";
+    // Auto replies only ever text a phone number.
+    if (input.handle.includes("@")) return await noRun();
+    if (market.mode === "off") return await noRun();
 
     const [newest] = await db
       .select({ id: imessageMessages.id, sentAt: imessageMessages.sentAt, body: imessageMessages.body })
@@ -101,8 +135,9 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
       .limit(1);
     // The bridge reports a burst bubble by bubble. Only the newest one runs the
-    // evaluation, so a three-line reply is read and answered once.
-    if (!newest || newest.id !== input.messageId) return { runId: null };
+    // evaluation, so a three-line reply is read and answered once. This bubble
+    // is covered by that evaluation: don't warm or push for it here.
+    if (!newest || newest.id !== input.messageId) return { runId: null, notifyReply: false };
 
     const [lastOutbound] = await db
       .select({ sentAt: imessageMessages.sentAt })
@@ -117,7 +152,7 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       )
       .orderBy(desc(imessageMessages.sentAt), desc(imessageMessages.id))
       .limit(1);
-    if (!lastOutbound) return { runId: null };
+    if (!lastOutbound) return await noRun();
 
     const burstStart = new Date(Math.max(newest.sentAt.getTime() - DAY_MS, lastOutbound.sentAt.getTime()));
 
@@ -138,10 +173,10 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
         )
       )
       .limit(1);
-    if (earlierInbound) return { runId: null };
+    if (earlierInbound) return await noRun();
 
     if (input.relationshipBefore !== "cold" && input.relationshipBefore !== "ignored") {
-      return { runId: null };
+      return await noRun();
     }
 
     const [agent] = await db
@@ -157,7 +192,7 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       })
       .from(agents)
       .where(eq(agents.id, input.agentId));
-    if (!agent) return { runId: null };
+    if (!agent) return await noRun();
 
     // Which cold text is being answered: the auto_cold outbox row, or the
     // message_sends row a confirmed cold text created (record.ts). Newest wins
@@ -210,7 +245,7 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
     const coldVariantId = useOutbox ? coldOutbox?.variantId ?? null : coldSend?.variantId ?? null;
     const coldListingId = useOutbox ? coldOutbox?.listingId ?? null : coldSend?.listingId ?? null;
     const coldAt = useOutbox ? outboxAt : sendAt;
-    if (!coldAt) return { runId: null };
+    if (!coldAt) return await noRun();
 
     const [priorRun] = await db
       .select({ id: replyRuns.id, status: replyRuns.status })
@@ -230,10 +265,14 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       if (priorRun.status === "awaiting_approval" || priorRun.status === "scheduled") {
         await db
           .update(replyRuns)
-          .set({ status: "cancelled", decidedAt: new Date() })
+          .set({
+            status: "cancelled",
+            flagReason: "The agent texted again before this reply went out.",
+            decidedAt: new Date(),
+          })
           .where(eq(replyRuns.id, priorRun.id));
       } else {
-        return { runId: null };
+        return await noRun();
       }
     }
 
@@ -366,7 +405,8 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
 
     // STOP / hostile never gets a reply and is recorded by the same path the
     // inbox's auto-decline uses. Shadow mode only logs: it never marks the
-    // agent (ingest's own rule-based auto-decline still runs regardless).
+    // agent. (In an off/shadow market ingest's own rule-based auto-decline
+    // still runs; in approve/live the flow — this path — owns the status.)
     const doNotContact = !!read && shouldDoNotContact(read);
     if (read && doNotContact && market.mode !== "shadow") {
       await markDoNotContact({
@@ -421,7 +461,9 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
         ruleIds: gathered.ruleIds,
         candidates: rendered.candidates as unknown[],
         chosenIndex,
-        aiReason: pick?.reason ?? null,
+        aiReason: [pick?.reason, pick?.agentWants ? `They want: ${pick.agentWants}` : null]
+          .filter(Boolean)
+          .join(" ") || null,
         flagReason: decision.flagReason ?? null,
         status: decision.status as ReplyRunStatus,
         scheduledFor: decision.scheduledFor ?? null,
@@ -440,9 +482,44 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       await notify(`Hostile reply from ${name}`, "The agent was marked do-not-contact. Nothing was sent.", url);
     }
 
-    return { runId: run.id };
+    // Needs attention (docs/AGENT-GUIDE.md): a burst the automation fully
+    // handled is marked seen, so it never shows a dot or pushes. Everything
+    // else stays unseen for Lukas. The run's status is already stored: these
+    // two are bookkeeping and must never turn a scheduled reply into a flagged
+    // one, so failures are only logged.
+    try {
+      if (flowOwnsStatus && (decision.status === "scheduled" || decision.status === "do_not_contact")) {
+        await markThreadSeenThrough(line.id, input.handle, newest.sentAt);
+      }
+      if (flowOwnsStatus && (decision.status === "flagged" || decision.status === "shadow")) {
+        // The flow ended without a set_status step: fall back to the plain
+        // reply-means-warm rule. do_not_contact keeps stop.ts's decline.
+        await warmIfStillCold(agent.id);
+      }
+    } catch (bookkeepingError) {
+      console.error("autoReply trigger: post-decision bookkeeping failed", run.id, bookkeepingError);
+    }
+    // Flagged / awaiting_approval are unseen too, but the pushes above already
+    // tell Lukas; pushing "{name} replied" as well would double-notify.
+    const notifyReply = !(
+      decision.status === "flagged" ||
+      decision.status === "awaiting_approval" ||
+      decision.status === "scheduled" ||
+      (decision.status === "do_not_contact" && flowOwnsStatus)
+    );
+
+    return { runId: run.id, notifyReply };
   } catch (err) {
     console.error("autoReply trigger failed", err);
+    if (flowOwnsStatus) {
+      // A failed evaluation is a "no run / flagged" ending: fallback warm, but
+      // never let it mask the original failure.
+      try {
+        await warmIfStillCold(input.agentId);
+      } catch (warmError) {
+        console.error("autoReply trigger: fallback warm failed", warmError);
+      }
+    }
     if (runId) {
       try {
         await db
@@ -458,6 +535,9 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       }
       await notify("Reply needs you", "The auto-reply evaluation failed. Check the inbox.", inboxUrl(input.line.id, input.handle));
     }
-    return { runId };
+    // Before a run existed nothing was pushed ("Reply needs you" above needs a
+    // run). The burst stays unseen, so the caller must still send the generic
+    // "{name} replied" — otherwise a failed evaluation would go silent.
+    return { runId, notifyReply: !runId };
   }
 }

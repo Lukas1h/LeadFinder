@@ -7,6 +7,17 @@ import Foundation
 // Everything here is a plain Sendable struct of value types, so decoding a
 // 2.5 MB /agents payload off the main actor is safe.
 
+/// The texts to send for one text message, in order.
+///
+/// Newer servers send the full rendered list (`messages`, first message
+/// included, every link split into its own message); older ones only send the
+/// body and its second message. Blank entries are dropped either way.
+func textMessages(body: String, second: String?, messages: [String]?) -> [String] {
+    let list = (messages ?? []).compactMap(\.nilIfBlank)
+    if !list.isEmpty { return list }
+    return [body, second].compactMap { $0?.nilIfBlank }
+}
+
 // MARK: - Shared
 
 struct Agent: Codable, Sendable, Identifiable, Hashable {
@@ -243,8 +254,12 @@ struct FollowUpResponse: Codable, Sendable {
         /// agent. Fills Messages; nothing is sent until he sends it.
         var suggestion: String?
         /// Feed items only: a second text to send right after (the template's
-        /// second message). Optional: older servers don't send it.
+        /// second message). Optional: older servers don't send it. Kept for
+        /// older servers; `messages` is the full list when it's sent.
         var secondMessage: String?
+        /// Feed items only: every text to send, first included, each link its
+        /// own message. Optional: older servers only send `secondMessage`.
+        var messages: [String]?
         /// Tracked listings, for the card's "12 listings". Optional: a response
         /// cached before the server sent it still decodes.
         var listingCount: Int?
@@ -985,6 +1000,9 @@ struct PresetSummary: Codable, Sendable, Identifiable, Hashable {
     var aiGenerated: Bool
     var protected: Bool
     var secondMessage: String?
+    /// "outreach" | "outreach_follow_up" | "reply" | "follow_up". Optional:
+    /// older servers don't send it (the list falls back to `type`).
+    var category: String?
     var quickActionPresetIds: [String]
     /// Only ever a quick action (the vCard, the photos), never in a send dialog.
     var quickActionOnly: Bool
@@ -997,6 +1015,9 @@ struct PresetSummary: Codable, Sendable, Identifiable, Hashable {
         var label: String
         var subject: String?
         var body: String
+        /// The texts after `body`, each sent as its own message. Optional:
+        /// older servers only send `body`.
+        var moreMessages: [String]?
         var enabled: Bool
     }
 
@@ -1027,6 +1048,9 @@ struct MessageOption: Codable, Sendable, Hashable {
     var blank: Bool?
     /// Copied to the clipboard on send so a second text can be pasted after.
     var secondMessage: String?
+    /// Every text to send, first included, each link its own message. Optional:
+    /// older servers only send `text` and `secondMessage`.
+    var messages: [String]?
     var subject: String?
 
     /// The AI draft placeholder: variantId "draft" with empty text, filled in
