@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
-import { NAV_LINKS, mobileTabFor } from "./nav-links";
+import { NAV_LINKS, MORE_PAGE, mobileTabFor } from "./nav-links";
 
 export function MobileHeader() {
   const pathname = usePathname();
-  const title = NAV_LINKS.find((link) => link.href === pathname)?.label ?? "LeadFinder";
-  // Each tab's header links to its paired page when it has one (Booked →
-  // Schedule, …), and the paired page's header links back.
+  const title = [...NAV_LINKS, MORE_PAGE].find((link) => link.href === pathname)?.label ?? "LeadFinder";
+  // Each tab's header links to its paired page when it has one (Inbox →
+  // Follow up, …), and every other page in the tab links back to it. Jobs
+  // switches its two pages with a segment control instead.
   const pair = mobileTabFor(pathname);
 
   return (
@@ -24,7 +25,7 @@ export function MobileHeader() {
       style={{ paddingTop: "env(safe-area-inset-top)" }}
     >
       <div className="relative flex h-14 items-center justify-center px-4">
-        {pair?.onCompanion && (
+        {pair?.onCompanion && !pair.segmented && (
           <Link
             href={pair.tab.href}
             className="absolute left-2 flex items-center gap-0.5 rounded-md px-2 py-1.5 text-sm text-white/80 active:bg-white/10"

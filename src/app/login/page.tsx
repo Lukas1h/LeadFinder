@@ -32,7 +32,7 @@ function LoginCard({ error, misconfigured, next }: { error?: boolean; misconfigu
           {/* Not a real field — iOS Keychain only offers to save a password when
               the form names a username, and this app has exactly one user. */}
           <input type="text" name="username" value="lukas" autoComplete="username" readOnly hidden />
-          <input type="hidden" name="next" value={next ?? "/"} />
+          <input type="hidden" name="next" value={next || "/inbox"} />
           <Input
             type="password"
             name="password"

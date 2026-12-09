@@ -14,6 +14,9 @@ struct ConversationView: View {
     @State private var openAgent: AgentsResponse.Row?
     @State private var quickSheet: QuickActionSheetRoute?
     @State private var toast: String?
+    /// The auto-reply engine's run for this conversation, if any is showing.
+    @State private var autoReply: InboxAutoReply.Run?
+    @State private var isActingOnAutoReply = false
     @FocusState private var composerFocused: Bool
 
     private var store: InboxStore { appState.inbox }
@@ -87,7 +90,41 @@ struct ConversationView: View {
             await store.thread(line: line, handle: handle)
             await store.markSeen()
         }
+        // Re-read the auto reply whenever the thread gains a message (a new
+        // inbound reply is what creates a run).
+        .task(id: "\(line)|\(handle)|\(thread?.messages.count ?? -1)") {
+            await loadAutoReply()
+        }
         .onDisappear { store.closeThread() }
+    }
+
+    private func loadAutoReply() async {
+        guard let run = try? await APIClient.shared.inboxAutoReply(line: line, handle: handle) else {
+            autoReply = nil
+            return
+        }
+        autoReply = run
+    }
+
+    private func actOnAutoReply(approve: Bool) {
+        guard let run = autoReply, !isActingOnAutoReply else { return }
+        isActingOnAutoReply = true
+        Task {
+            defer { isActingOnAutoReply = false }
+            do {
+                if approve {
+                    try await APIClient.shared.approveAutoReply(runId: run.id)
+                } else {
+                    try await APIClient.shared.dismissAutoReply(runId: run.id)
+                }
+                showToast(approve ? "Approved, it will send shortly" : "Dismissed")
+                withAnimation(.snappy) { autoReply = nil }
+                _ = await store.thread(line: line, handle: handle)
+                await loadAutoReply()
+            } catch {
+                showToast(error.localizedDescription)
+            }
+        }
     }
 
     private func showToast(_ text: String) {
@@ -326,6 +363,14 @@ struct ConversationView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
+            if thread != nil, let run = autoReply {
+                AutoReplyCard(
+                    run: run,
+                    isBusy: isActingOnAutoReply,
+                    approve: { actOnAutoReply(approve: true) },
+                    dismiss: { actOnAutoReply(approve: false) }
+                )
+            }
             if thread != nil, let error = store.threadError {
                 Text(error)
                     .font(.caption)
@@ -389,6 +434,153 @@ struct ConversationView: View {
             if !(await store.send(text: text)) && draft.isEmpty {
                 draft = text
             }
+        }
+    }
+}
+
+/// The auto-reply engine's view of the open conversation, as on the web
+/// inbox: a reply waiting for one tap, a flagged run that needs Lukas, or a
+/// muted note of what shadow mode would have sent.
+private struct AutoReplyCard: View {
+    let run: InboxAutoReply.Run
+    let isBusy: Bool
+    let approve: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        switch run.phase {
+        case .shadow:
+            if let chosen = run.chosen {
+                (Text("Would have sent (\(chosen.label)): ").fontWeight(.medium)
+                    + Text(chosen.steps.map(\.summary).joined(separator: " · ")))
+                    .font(.caption)
+                    .foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case .flagged:
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.bubble.fill")
+                    .foregroundStyle(Theme.warning)
+                (Text("Needs you: ").fontWeight(.semibold)
+                    + Text(run.flagReason?.nilIfBlank ?? "the auto reply couldn't decide"))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.primaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Dismiss", action: dismiss)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+            }
+            .padding(10)
+            .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Theme.warning.opacity(0.35), lineWidth: 0.5)
+            )
+        case .awaitingApproval:
+            if let chosen = run.chosen {
+                awaiting(chosen)
+            }
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func awaiting(_ chosen: InboxAutoReply.Candidate) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text("Reply ready to approve · \(chosen.label)" + (run.intent.map { " · \($0)" } ?? ""))
+            } icon: {
+                Image(systemName: "sparkles")
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.secondaryText)
+
+            ForEach(Array(chosen.steps.enumerated()), id: \.offset) { _, step in
+                stepView(step)
+            }
+
+            if let reason = run.aiReason?.nilIfBlank {
+                Text(reason)
+                    .font(.caption2)
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button(action: dismiss) {
+                    Text("Dismiss")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.primaryText)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Theme.cardRaised, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                Button(action: approve) {
+                    Text("Approve")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.background)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Theme.accent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .disabled(isBusy)
+            .opacity(isBusy ? 0.6 : 1)
+        }
+        .padding(12)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Theme.border, lineWidth: 0.5)
+        )
+    }
+
+    @ViewBuilder
+    private func stepView(_ step: InboxAutoReply.Step) -> some View {
+        switch step.type {
+        case "text":
+            Text(step.text ?? "")
+                .font(.subheadline)
+                .foregroundStyle(Theme.primaryText)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .textSelection(.enabled)
+        case "email":
+            VStack(alignment: .leading, spacing: 3) {
+                Label("Email to \(step.to ?? "")", systemImage: "envelope")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                Text(step.subject ?? "")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.primaryText)
+                Text(step.body ?? "")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(6)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        case "wait":
+            Label("Waits \(step.minutes ?? 0) min", systemImage: "clock")
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+        case "set_status":
+            Label("Status → \(step.relationshipStatus ?? step.type)", systemImage: "tag")
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+        default:
+            Text(step.type)
+                .font(.caption)
+                .foregroundStyle(Theme.tertiaryText)
         }
     }
 }

@@ -28,6 +28,17 @@ export async function renderCandidates(
     const steps: RenderedCandidate["steps"] = [];
     let error: string | null = null;
     for (const step of candidate.steps) {
+      // A wait has nothing to render; it splits the send into segments at
+      // dispatch time. Everything else needs the injected renderer.
+      if (step.type === "wait") {
+        const minutes = Math.round(Number(step.minutes));
+        if (!Number.isFinite(minutes) || minutes < 1) {
+          error = "A wait step needs at least one minute.";
+          break;
+        }
+        steps.push({ type: "wait", minutes });
+        continue;
+      }
       try {
         const rendered = await renderStep(step);
         if (!rendered.ok) {

@@ -11,54 +11,66 @@ import {
   Map as MapIcon,
   MessageCircle,
   Bot,
+  Briefcase,
+  Ellipsis,
 } from "lucide-react";
 
-// The desktop sidebar shows every link. Mobile shows MOBILE_TABS instead.
-// Agent-first order: finding agents, keeping in touch, then the rest.
+/**
+ * Outreach-first navigation (Lukas, 2026-12-09): five sections, each a mobile
+ * tab — Inbox (the landing page), Outreach, Agents, Jobs, More. The desktop
+ * sidebar shows every link grouped under its section.
+ */
 export const NAV_LINKS = [
-  { href: "/", label: "Leads", icon: Inbox },
-  { href: "/follow-up", label: "Follow up", icon: HeartHandshake },
-  { href: "/agents", label: "Agents", icon: Users },
-  { href: "/inbox", label: "Inbox", icon: MessageCircle },
-  { href: "/messaging", label: "Messaging", icon: Send },
-  { href: "/auto-replies", label: "Auto replies", icon: Bot },
-  { href: "/markets", label: "Markets", icon: MapIcon },
-  { href: "/booked", label: "Booked", icon: CalendarCheck },
-  { href: "/schedule", label: "Schedule", icon: CalendarDays },
-  { href: "/finances", label: "Finances", icon: Wallet },
-  { href: "/portfolio-links", label: "Portfolio links", icon: Link2 },
-  { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/inbox", label: "Inbox", icon: MessageCircle, group: "Inbox" },
+  { href: "/follow-up", label: "Follow up", icon: HeartHandshake, group: "Inbox" },
+  { href: "/messaging", label: "Messaging", icon: Send, group: "Outreach" },
+  { href: "/auto-replies", label: "Auto replies", icon: Bot, group: "Outreach" },
+  { href: "/agents", label: "Agents", icon: Users, group: "Agents" },
+  { href: "/portfolio-links", label: "Portfolio links", icon: Link2, group: "Agents" },
+  { href: "/booked", label: "Booked", icon: CalendarCheck, group: "Jobs" },
+  { href: "/schedule", label: "Schedule", icon: CalendarDays, group: "Jobs" },
+  { href: "/markets", label: "Markets", icon: MapIcon, group: "More" },
+  { href: "/finances", label: "Finances", icon: Wallet, group: "More" },
+  { href: "/", label: "Leads", icon: Inbox, group: "More" },
+  { href: "/settings", label: "Settings", icon: Settings, group: "More" },
 ] as const;
 
-type NavLink = (typeof NAV_LINKS)[number];
-const link = (href: NavLink["href"]) => NAV_LINKS.find((l) => l.href === href)!;
+export const NAV_GROUPS = ["Inbox", "Outreach", "Agents", "Jobs", "More"] as const;
+export type NavGroup = (typeof NAV_GROUPS)[number];
+
+/** The mobile "More" page: a plain list of the More section's links. */
+export const MORE_PAGE = { href: "/more", label: "More", icon: Ellipsis };
+
+type NavItem = { href: string; label: string; icon: typeof Inbox };
+const link = (href: string): NavItem => NAV_LINKS.find((l) => l.href === href)!;
 
 /**
- * Mobile's bottom tabs, each optionally paired with one less-used page that
- * the mobile header links to from that tab (and back again). The tab stays lit
- * on its paired page, so every page belongs to exactly one tab.
+ * Mobile's five bottom tabs. `tab` is what the tab opens (labelled with the
+ * section name); `companion` is a paired page the mobile header links to from
+ * the tab and back again; `also` are further pages that keep the tab lit.
  */
-export const MOBILE_TABS: { tab: NavLink; companion?: NavLink; also?: NavLink[] }[] = [
-  // Leads has no paired page since the Pipeline page went (2026-12-08).
-  { tab: link("/") },
-  // A tab of its own since 2026-11-10: following up is as much of the work as
-  // new leads. Portfolio links are what most follow-ups send.
-  { tab: link("/follow-up"), companion: link("/portfolio-links") },
-  // Finances is reached from the link on the Booked page.
-  { tab: link("/booked"), companion: link("/schedule"), also: [link("/finances")] },
-  // Inbox has no mobile tab slot; it is Messaging's companion page.
-  { tab: link("/messaging"), companion: link("/inbox") },
-  { tab: link("/agents"), companion: link("/settings") },
+export const MOBILE_TABS: { group: NavGroup; tab: NavItem; companion?: NavItem; also?: NavItem[]; segmented?: boolean }[] = [
+  // Follow up is a section of the inbox's work, a header link away.
+  { group: "Inbox", tab: link("/inbox"), companion: link("/follow-up") },
+  { group: "Outreach", tab: { ...link("/messaging"), label: "Outreach" }, companion: link("/auto-replies") },
+  { group: "Agents", tab: link("/agents"), companion: link("/portfolio-links") },
+  // Jobs: Booked and Schedule, switched by the segment control on both pages.
+  { group: "Jobs", tab: { ...link("/booked"), label: "Jobs", icon: Briefcase }, also: [link("/schedule")], segmented: true },
+  {
+    group: "More",
+    tab: MORE_PAGE,
+    also: [link("/markets"), link("/finances"), link("/"), link("/settings")],
+  },
 ];
 
 const matches = (pathname: string, href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
-/** The mobile tab a page belongs to, and whether it's the tab's paired page. */
+/** The mobile tab a page belongs to, and whether it's not the tab's own page. */
 export function mobileTabFor(pathname: string) {
   for (const pair of MOBILE_TABS) {
+    if (matches(pathname, pair.tab.href)) return { ...pair, onCompanion: false };
     if ((pair.companion && matches(pathname, pair.companion.href)) || pair.also?.some((l) => matches(pathname, l.href)))
       return { ...pair, onCompanion: true };
-    if (matches(pathname, pair.tab.href)) return { ...pair, onCompanion: false };
   }
   return null;
 }

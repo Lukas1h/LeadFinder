@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { JobsSegments } from "@/app/JobsSegments";
 import { connection } from "next/server";
 import { todayScheduleDate } from "@/lib/schedule";
 import { loadScheduleItems } from "@/lib/scheduleItems";
@@ -8,6 +9,7 @@ import { ScheduleSkeleton } from "./loading";
 export default function SchedulePage() {
   return (
     <main className="max-w-3xl mx-auto w-full px-6 py-10">
+      <JobsSegments />
       <Suspense fallback={<ScheduleSkeleton />}>
         <ScheduleContent />
       </Suspense>

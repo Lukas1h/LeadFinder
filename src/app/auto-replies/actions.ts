@@ -29,6 +29,8 @@ const stepSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), presetId: z.uuid(), variantId: z.uuid().nullable().optional() }),
   z.object({ type: z.literal("email"), presetId: z.uuid(), variantId: z.uuid().nullable().optional() }),
   z.object({ type: z.literal("set_status"), relationshipStatus: z.enum(AGENT_RELATIONSHIP_STATUSES) }),
+  // A wait splits the candidate into timed segments; 1 minute to 7 days.
+  z.object({ type: z.literal("wait"), minutes: z.number().int().min(1).max(10_080) }),
 ]);
 
 const candidateSchema = z.object({
@@ -89,7 +91,9 @@ export type RuleInput = {
 /** Every step's template must exist, not be archived, and match the step's channel. */
 async function checkPresets(candidates: z.output<typeof ruleSchema>["candidates"]): Promise<string | null> {
   const ids = [
-    ...new Set(candidates.flatMap((c) => c.steps.flatMap((s) => (s.type === "set_status" ? [] : [s.presetId])))),
+    ...new Set(
+      candidates.flatMap((c) => c.steps.flatMap((s) => (s.type === "text" || s.type === "email" ? [s.presetId] : [])))
+    ),
   ];
   if (ids.length === 0) return null;
   const rows = await db
@@ -99,7 +103,7 @@ async function checkPresets(candidates: z.output<typeof ruleSchema>["candidates"
   const byId = new Map(rows.map((r) => [r.id, r]));
   for (const c of candidates) {
     for (const s of c.steps) {
-      if (s.type === "set_status") continue;
+      if (s.type !== "text" && s.type !== "email") continue;
       const p = byId.get(s.presetId);
       if (!p || p.archivedAt) return `"${c.label}": a template is missing or archived`;
       if ((s.type === "text") !== (p.channel === "sms")) return `"${c.label}": a ${s.type} step uses a ${p.channel} template`;

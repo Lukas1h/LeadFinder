@@ -147,6 +147,22 @@ export function scheduleLive(now: Date, window: SendWindow, random: () => number
   return moveIntoWindow(new Date(now.getTime() + minutes * 60 * 1000), window);
 }
 
+/**
+ * A wait step: now + its minutes with ±20% jitter (so a flow doesn't look
+ * metronomic), then clamped into the line's send window like the initial
+ * live delay. Pure so the test script can pin randomness.
+ */
+export function scheduleWait(
+  now: Date,
+  minutes: number,
+  window: SendWindow,
+  random: () => number = Math.random
+): Date {
+  const jitter = 0.8 + Math.min(0.999999, Math.max(0, random())) * 0.4;
+  const delayMs = Math.round(Math.max(0, minutes) * 60_000 * jitter);
+  return moveIntoWindow(new Date(now.getTime() + delayMs), window);
+}
+
 export interface DecideRunInput {
   mode: string | null | undefined;
   read: ReplyRead | null;

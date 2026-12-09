@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { JobsSegments } from "@/app/JobsSegments";
 import Link from "next/link";
 import { Wallet } from "lucide-react";
 import { BookedList } from "./BookedList";
@@ -8,6 +9,7 @@ import { loadBookingsWithDetails } from "./data";
 export default function BookedPage() {
   return (
     <main className="max-w-3xl mx-auto w-full px-6 py-10">
+      <JobsSegments />
       <Suspense fallback={<BookedSkeleton />}>
         <BookedContent />
       </Suspense>

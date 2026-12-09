@@ -365,9 +365,10 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
     const rendered = await renderMatchedCandidates(gathered.candidates, renderContext);
 
     // STOP / hostile never gets a reply and is recorded by the same path the
-    // inbox's auto-decline uses.
+    // inbox's auto-decline uses. Shadow mode only logs: it never marks the
+    // agent (ingest's own rule-based auto-decline still runs regardless).
     const doNotContact = !!read && shouldDoNotContact(read);
-    if (read && doNotContact) {
+    if (read && doNotContact && market.mode !== "shadow") {
       await markDoNotContact({
         agentId: agent.id,
         agentName: agent.name,

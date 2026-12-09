@@ -1011,6 +1011,11 @@ or test-send to an agent without his explicit ask).
   {template} · {variant}" above it (`ThreadBubble.sentBy`, from the outbox
   row the message links to). iPhone API: `GET /inbox`,
   `GET /inbox/thread?line=&h=`, `POST /inbox/send`, `POST /inbox/seen`.
+  Auto-reply card (since 2026-12-09, same run as the web card, see "Auto
+  replies"): `GET /inbox/auto-reply?line=&h=` (`{ run: null }` or the newest
+  run when awaiting_approval/flagged/shadow, with `chosen.steps` rendered),
+  `POST /inbox/auto-reply/approve` and `/dismiss` with `{ runId }`
+  (`approveRun`/`dismissRun`); the iPhone shows it above the composer.
 - **In-thread activity notes** (since 2026-12-08): `GET /inbox/thread` also
   returns `activities` — the agent's tracked portfolio visits
   (`portfolio_sessions.started_at`), the portfolio taps worth knowing
@@ -1065,14 +1070,26 @@ or test-send to an agent without his explicit ask).
   that conversation instead of the phone. `POST /inbox/send` takes up to 3 MB
   of base64 files (`imessage_files`, deleted once the bridge reports back;
   the bridge fetches each once via `/api/bridge/v1/attachment`).
-- **iPhone tabs (since 2026-12-08)**: Home, Messages, Follow up, Schedule,
-  Menu. Home is a three-card dashboard: Markets (`GET /api/app/v1/dashboard`,
-  `lib/marketPerformance.ts`: per market cold texts sent, reply rate over the
-  last 100 initial-outreach texts at least 12 h old, the same rate as it stood
-  a week ago for the up/down note, and an automated line's today/cap/next-send
-  status), Portfolio links activity, and To do. The old Home (goal, money,
-  funnel, bookings) is "Classic dashboard" in the Menu tab, which also holds
-  Leads and every screen that left the tab bar. A text's market is its
+- **Navigation (outreach-first, since 2026-12-09; web and iPhone alike)**:
+  five sections — **Inbox** (default landing; Follow up is its second
+  segment/companion page), **Outreach** (web: /messaging + /auto-replies;
+  iPhone: the per-market dashboard with Sent & templates a push away),
+  **Agents** (portfolio links inside), **Jobs** (web: /booked and /schedule
+  with a Booked|Schedule segment switch, `src/app/JobsSegments.tsx`; iPhone:
+  the Schedule screen titled Jobs, bookings in its toolbar) and **More**
+  (markets, finances, Leads at `/`, settings; web mobile: `/more`). Web:
+  `src/app/nav-links.ts` holds `NAV_LINKS` (each with its `group`),
+  `NAV_GROUPS` and `MOBILE_TABS`; the sidebar groups links by section and the
+  bottom bar shows exactly the five tabs. `/` is still the Leads page, but
+  signing in without a `next` (and an unauthenticated bare `/`) lands on
+  `/inbox` (`src/proxy.ts`, `login/page.tsx`); the PWA `start_url` is `/inbox`.
+  iPhone: `App/AppTab.swift` (`AppTab` = inbox, outreach, agents, jobs, more;
+  `-tab N` in that order). The iPhone Outreach dashboard: Markets
+  (`GET /api/app/v1/dashboard`, `lib/marketPerformance.ts`: per market cold
+  texts sent, reply rate over the last 100 initial-outreach texts at least
+  12 h old, the same rate as it stood a week ago for the up/down note, and an
+  automated line's today/cap/next-send status), Portfolio links activity, and
+  To do. The classic dashboard (HomeView) was removed. A text's market is its
   listing's, else the agent's (same as the funnel).
 - **iPhone app**: an automated market's Leads tab shows `AutoOutreachPanel`
   (same as the web); the Messages tab is the inbox (`InboxView` → Cold
@@ -1135,9 +1152,12 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   the strict template engine and the quick actions' variant rotation; text
   steps may use `{{portfolioLink}}` (the agent's newest existing page, never
   made here), and an email step needs an address (from the reply, else the
-  agent's) or it is dropped. Any render error drops that whole candidate.
+  agent's) or it is dropped. Any render error drops that whole candidate. A
+  `wait` step (`{ type: "wait", minutes }`) has no text and is carried through
+  as-is; it never counts as the candidate's message step.
 - **Pick** (`lib/autoReply/pick.ts`): a second Gemini call sees the exchange
-  and every surviving candidate's full text and returns
+  and every surviving candidate's full text, with waits shown as
+  `[waits 10 minutes]` so it can judge the flow, and returns
   `{ choice, natural, reason }` — an index or null, never text. No matching
   rule, no surviving candidate, a handoff, a read under 0.7 confidence, or no
   natural choice flags the run and pushes Lukas.
@@ -1146,7 +1166,8 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   `live` schedules 2-10 minutes out (random), moved into the line's
   `send_days`/`send_start_minute`/`send_end_minute`/`time_zone` window when
   outside it. `approveRun`/`dismissRun` in `lib/autoReply/actions.ts` are the
-  server actions.
+  server actions; approving starts the flow at step 0. A wait step uses
+  `scheduleWait`: its minutes ±20% jitter, then the same window clamp.
 - **Dispatcher** (`lib/autoReply/dispatch.ts`): hooked into the bridge's
   `/api/bridge/v1/next` poll and `/api/cron/imessage-lines` (every 5 min).
   Before sending it re-checks the run is still `scheduled`, the market is
@@ -1154,7 +1175,12 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   Text steps become `imessage_outbox` rows through the inbox quick-action
   path (`sendThreadQuickAction`), email steps use its existing email send, and
   a `set_status` step changes the agent. `message_sends`/`agent_interactions`
-  are recorded exactly as a manual quick action.
+  are recorded exactly as a manual quick action. Steps run in order from
+  `reply_runs.next_step` until the next `wait`: the wait stores the cursor
+  past itself, keeps status `scheduled`, sets `scheduled_for` via
+  `scheduleWait`, and keeps the accumulated `outbox_ids`; the resumed pass
+  repeats the newer-inbound check (a text during a wait cancels the rest) and
+  continues at the cursor. No wait left → `sent`.
 - **Old suggester removed**: the intent suggestion card and its API fields
   (`replyTools.suggestion`, `InboxConversations.lastInboundIntent`) are gone
   from the web inbox and iOS. Quick actions, tappable email addresses, the
@@ -1165,14 +1191,16 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   mode switch (approve/live ask for confirmation; `setMarketAutoReplyMode`),
   the ordered rules list (up/down reorder saves positions 10, 20, …; enable
   toggle; create/edit dialog with every condition, candidates of ordered
-  text/email/status steps from non-archived templates, handoff, stop after,
-  notes), and the last 50 `reply_runs` with a detail sheet (exchange, every
-  candidate's rendered text, the chosen one). Writes: `src/app/auto-replies/actions.ts`
+  text/email/status/wait steps from non-archived templates, handoff, stop
+  after, notes), and the last 50 `reply_runs` with a detail sheet (exchange,
+  every candidate's rendered text, the chosen one). A wait step is a minutes
+  input and summarizes as "wait 10 min". Writes: `src/app/auto-replies/actions.ts`
   (zod-validated); reads: `src/app/auto-replies/data.ts`.
 - **Inbox card**: above the composer, the open thread's newest run shows as
   Approve/Dismiss (`awaiting_approval`, calling `approveRun`/`dismissRun`),
   "Needs you: <reason>" (`flagged`, with Dismiss), or a muted "Would have
-  sent" note (`shadow`).
+  sent" note (`shadow`). Rendered steps show waits as "Waits 10 min" (web and
+  iOS).
 
 ### Bookings (jobs)
 

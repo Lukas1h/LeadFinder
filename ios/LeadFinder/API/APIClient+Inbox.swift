@@ -144,6 +144,28 @@ extension APIClient {
         _ = try await send("POST", "api/app/v1/inbox/seen", body: Body(line: line, handle: handle), as: OK.self)
     }
 
+    // MARK: - Auto replies
+
+    /// The conversation's auto-reply run, if one is awaiting approval, flagged
+    /// or shadow; nil otherwise.
+    func inboxAutoReply(line: String, handle: String) async throws -> InboxAutoReply.Run? {
+        let res: InboxAutoReply = try await get("api/app/v1/inbox/auto-reply", encodedQuery: [("line", line), ("h", handle)])
+        return res.run
+    }
+
+    /// Approves an awaiting-approval run: the server schedules it inside the
+    /// line's send window and the bridge sends it. Only for the Approve button.
+    func approveAutoReply(runId: String) async throws {
+        struct Body: Encodable, Sendable { let runId: String }
+        _ = try await send("POST", "api/app/v1/inbox/auto-reply/approve", body: Body(runId: runId), as: OK.self)
+    }
+
+    /// Cancels an awaiting-approval, scheduled or flagged run. Sends nothing.
+    func dismissAutoReply(runId: String) async throws {
+        struct Body: Encodable, Sendable { let runId: String }
+        _ = try await send("POST", "api/app/v1/inbox/auto-reply/dismiss", body: Body(runId: runId), as: OK.self)
+    }
+
     // MARK: - Percent-encoded query
 
     /// A GET whose query values are encoded here rather than by URLComponents.

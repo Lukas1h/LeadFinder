@@ -2,8 +2,8 @@
 
 import SwiftUI
 
-/// The Menu tab: everything that isn't one of the four main tabs, as a plain
-/// grouped list, so trimming the tab bar (2026-12-08) left nothing unreachable.
+/// The More tab: everything that isn't one of the four main tabs (Inbox,
+/// Outreach, Agents, Jobs), as a plain grouped list, so nothing is unreachable.
 struct MenuView: View {
     @State private var path = NavigationPath()
     @State private var showTextingLine = false
@@ -12,15 +12,10 @@ struct MenuView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                Section("Dashboards") {
-                    link("Classic dashboard", icon: "chart.bar.xaxis", tint: Theme.sky, value: ClassicDashboardRoute())
-                }
-
                 Section("Outreach") {
                     link("Leads", icon: "sparkles", tint: Theme.emerald, value: LeadsRoute())
-                    link("Agents", icon: "person.2", tint: Theme.violet, value: AgentsRoute())
-                    link("Portfolio links", icon: "link", tint: Theme.sky, value: PortfolioLinksRoute())
                     link("Sent messages & templates", icon: "text.bubble", tint: Theme.slate, value: SentMessagesRoute())
+                    link("Follow up", icon: "arrow.triangle.2.circlepath", tint: Theme.violet, value: FollowUpRoute())
                 }
 
                 Section("Money & jobs") {
@@ -51,7 +46,7 @@ struct MenuView: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(Theme.background)
-            .navigationTitle("Menu")
+            .navigationTitle("More")
             .appDestinations()
             .sheet(isPresented: $showTextingLine) { TextingLineSettingsView() }
         }

@@ -30,12 +30,9 @@ struct AgentsView: View {
                         PortfolioLinksView()
                     }
                     .toolbar {
-                        ToolbarItemGroup(placement: .trailingBar) {
+                        ToolbarItem(placement: .trailingBar) {
                             NavigationLink(value: PortfolioLinksRoute()) {
                                 Label("Portfolio links", systemImage: "link")
-                            }
-                            NavigationLink(value: FollowUpRoute()) {
-                                Label("Follow up", systemImage: "arrow.triangle.2.circlepath")
                             }
                         }
                     }

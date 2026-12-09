@@ -2,7 +2,7 @@
 
 import SwiftUI
 
-/// The Home tab since 2026-12-08: three calm cards and nothing else.
+/// The Outreach tab (Home until 2026-12-09): three calm cards and nothing else.
 ///
 /// 1. **Markets**: per market, today's texting (automated ones: progress
 ///    against the cap and when the next text goes) and the reply rate over the
@@ -10,10 +10,9 @@ import SwiftUI
 /// 2. **Portfolio links**: the same section the classic dashboard shows.
 /// 3. **Left to do today**: likewise shared.
 ///
-/// The old stat-heavy Home lives on as HomeView, under Menu ▸ Classic dashboard.
+/// The old stat-heavy classic dashboard (HomeView) was dropped 2026-12-09.
 struct DashboardView: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.selectTab) private var selectTab
     @Environment(\.openRoute) private var openRoute
     @State private var openBooking: Booking?
     @State private var showTextingLine = false
@@ -32,7 +31,7 @@ struct DashboardView: View {
 
                 TodayToDoSection(
                     onTexts: { openRoute(LeadsRoute()) },
-                    onFollowUps: { selectTab(.followUp) },
+                    onFollowUps: { openRoute(FollowUpRoute()) },
                     onOpenBooking: { openBooking = $0 }
                 )
             }
@@ -42,7 +41,7 @@ struct DashboardView: View {
         }
         .refreshable { await reload() }
         .background(Theme.background)
-        .navigationTitle("Home")
+        .navigationTitle("Outreach")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { showTextingLine = true } label: {

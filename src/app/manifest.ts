@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "LeadFinder",
     short_name: "LeadFinder",
     description: "New listings, ranked by how badly they need a photographer.",
-    start_url: "/",
+    start_url: "/inbox",
     display: "standalone",
     background_color: "#111116",
     theme_color: "#111116",

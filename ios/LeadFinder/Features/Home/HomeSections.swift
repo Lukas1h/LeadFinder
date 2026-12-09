@@ -2,8 +2,8 @@
 
 import SwiftUI
 
-// The sections both Home screens share: the new dashboard (DashboardView) and
-// the classic one (HomeView, under Menu). Each is a header plus a card. The
+// The Outreach tab's dashboard sections (DashboardView; the classic HomeView
+// was dropped 2026-12-09). Each is a header plus a card. The
 // links push routes, so the stack showing them has to register
 // PortfolioLinksRoute, BookingsRoute and FinancesRoute (`.appDestinations()`).
 
@@ -251,6 +251,70 @@ struct TodayToDoSection: View {
     private static func timeAndPlace(_ booking: Booking) -> String {
         let time = DateFormatting.parse(booking.jobDate).map { DateFormatting.time.string(from: $0) }
         return [time, booking.city?.nilIfBlank].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// One thing that happened on a portfolio link, laid out like a row of the
+/// Messages tab's history: icon, who, what, when, and a badge for the
+/// ones that matter.
+struct PortfolioEventRow: View {
+    let event: PortfolioOverview.Event
+
+    private var info: (title: String, symbol: String, strong: Bool) {
+        switch event.event {
+        case "visit": ("Opened the page", "eye", false)
+        case "save_contact": ("Saved your contact", "person.crop.circle.badge.plus", true)
+        case "book_shoot": ("Tapped Book a shoot", "message", true)
+        case "sound_on": ("Turned the sound on", "speaker.wave.2", false)
+        case "sound_off": ("Turned the sound off", "speaker.slash", false)
+        case "reviews": ("Opened your reviews", "star", false)
+        default: (event.event, "circle", false)
+        }
+    }
+
+    var body: some View {
+        let info = info
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: info.symbol)
+                .font(.callout)
+                .foregroundStyle(info.strong ? Theme.emerald : Theme.tertiaryText)
+                .frame(width: 22)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.agentName?.nilIfBlank ?? "No agent attached")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.primaryText)
+                    .lineLimit(1)
+                Text(info.title)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+                Text(sub)
+                    .font(.caption2)
+                    .foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 0)
+
+            if info.strong {
+                BadgeChip(text: event.event == "book_shoot" ? "Book" : "Saved", tint: Theme.emerald)
+            }
+        }
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "Oct 24, 2:34 PM · 2s on page · scrolled 13%" for a visit, else when and where.
+    private var sub: String {
+        var parts = [PortfolioFormat.when(event.at)]
+        if event.event == "visit" {
+            if let seconds = event.activeSeconds { parts.append("\(PortfolioFormat.duration(seconds)) on page") }
+            if let scroll = event.maxScrollPct { parts.append("scrolled \(scroll)%") }
+        } else if let detail = event.detail?.nilIfBlank {
+            parts.append(detail)
+        }
+        return parts.joined(separator: " \u{00B7} ")
     }
 }
 

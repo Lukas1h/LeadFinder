@@ -9,17 +9,20 @@ import {
   localTime,
   moveIntoWindow,
   scheduleLive,
+  scheduleWait,
   statusForMode,
   type SendWindow,
 } from "../src/lib/autoReply/modes";
 import { readReply } from "../src/lib/autoReply/read";
-import { pickCandidate } from "../src/lib/autoReply/pick";
+import { buildPickPrompt, pickCandidate } from "../src/lib/autoReply/pick";
+import { newerInboundAfter, nextSegment } from "../src/lib/autoReply/steps";
 import type {
   ExchangeMessage,
   MatchedCandidate,
   RenderStep,
   ReplyFacts,
   RenderedCandidate,
+  RenderedReplyStep,
 } from "../src/lib/autoReply/types";
 
 let passed = 0;
@@ -180,6 +183,113 @@ await t("render drops a candidate whose step fails, and keeps the rest", async (
   assert.equal(result.candidates[0].label, "Good");
   assert.equal(result.dropped.length, 1);
   assert.equal(result.dropped[0].label, "Bad second step");
+});
+
+await t("render keeps wait steps and still drops a candidate whose message step fails", async () => {
+  const matched: MatchedCandidate[] = [
+    { label: "Waiting", ruleId: "r-wait", steps: [TEXT_STEP, { type: "wait", minutes: 10 }, TEXT_STEP] },
+    {
+      label: "Bad after wait",
+      ruleId: "r-bad-wait",
+      steps: [TEXT_STEP, { type: "wait", minutes: 10 }, { type: "email", presetId: "preset-email" }],
+    },
+    { label: "Bad wait", ruleId: "r-bad-wait-value", steps: [TEXT_STEP, { type: "wait", minutes: 0 }] },
+  ];
+  const renderedTexts: string[] = [];
+  const renderStep: RenderStep = async (step) => {
+    if (step.type === "email") return { ok: false, error: "No email address for this agent." };
+    if (step.type === "set_status") return { ok: true, step: { type: "set_status", relationshipStatus: step.relationshipStatus } };
+    const text = `Hi ${renderedTexts.length + 1}`;
+    renderedTexts.push(text);
+    return { ok: true, step: { type: "text", presetId: step.presetId, variantId: step.variantId ?? null, text } };
+  };
+  const result = await renderCandidates(matched, renderStep);
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].label, "Waiting");
+  assert.deepEqual(
+    result.candidates[0].steps.map((s) => s.type),
+    ["text", "wait", "text"]
+  );
+  assert.deepEqual(result.candidates[0].steps[1], { type: "wait", minutes: 10 });
+  assert.deepEqual(
+    result.dropped.map((d) => d.label),
+    ["Bad after wait", "Bad wait"]
+  );
+  // The injected renderer never saw a wait (one that reached it would throw):
+  // two texts for "Waiting", one for each dropped candidate's first text.
+  assert.equal(renderedTexts.length, 4);
+});
+
+await t("the pick prompt describes waits so Gemini can judge the flow", () => {
+  const candidate: RenderedCandidate = {
+    label: "Samples after a wait",
+    ruleId: "r-wait",
+    steps: [
+      { type: "text", presetId: "preset-reply", variantId: null, text: "Thanks, I'll type something up and send it over in a few." },
+      { type: "wait", minutes: 10 },
+      { type: "text", presetId: "preset-sent", variantId: null, text: "Sent you an email!" },
+    ],
+  };
+  const prompt = buildPickPrompt(EXCHANGE, [candidate]);
+  assert.ok(prompt.includes("[waits 10 minutes]"));
+});
+
+await t("dispatch splits at a wait and resumes after it without resending", () => {
+  const steps: RenderedReplyStep[] = [
+    { type: "text", presetId: "preset-thanks", variantId: null, text: "Thanks, I'll type something up and send it over in a few." },
+    { type: "wait", minutes: 10 },
+    { type: "text", presetId: "preset-sent", variantId: null, text: "Sent you an email!" },
+    { type: "text", presetId: "preset-site", variantId: null, text: "Here's my website…" },
+  ];
+
+  const first = nextSegment(steps, 0);
+  assert.deepEqual(
+    first.steps.map((s) => (s.type === "text" ? s.text : s.type)),
+    ["Thanks, I'll type something up and send it over in a few."]
+  );
+  assert.deepEqual(first.wait, { minutes: 10, nextStep: 2 });
+
+  // The run is parked with nextStep = 2; the resumed pass sends the rest.
+  const second = nextSegment(steps, first.wait!.nextStep);
+  assert.equal(second.wait, null);
+  assert.deepEqual(
+    second.steps.map((s) => (s.type === "text" ? s.text : s.type)),
+    ["Sent you an email!", "Here's my website…"]
+  );
+  assert.ok(second.steps.every((step) => !first.steps.includes(step)));
+
+  // Nothing left to run, and a wait-first flow still sends everything after it.
+  assert.equal(nextSegment(steps, steps.length).steps.length, 0);
+  const waitFirst = nextSegment([{ type: "wait", minutes: 5 }, ...steps.slice(1)], 0);
+  assert.equal(waitFirst.steps.length, 0);
+  assert.deepEqual(waitFirst.wait, { minutes: 5, nextStep: 1 });
+});
+
+await t("a wait is jittered ±20% and clamped into the line's send window", () => {
+  const now = new Date("2026-12-08T12:00:00-08:00"); // Tuesday noon
+  const low = scheduleWait(now, 10, WINDOW, () => 0);
+  assert.equal(low.getTime() - now.getTime(), 8 * 60 * 1000);
+  const mid = scheduleWait(now, 10, WINDOW, () => 0.5);
+  assert.equal(mid.getTime() - now.getTime(), 10 * 60 * 1000);
+  const high = scheduleWait(now, 10, WINDOW, () => 0.999999);
+  assert.ok(high.getTime() - now.getTime() > 11.9 * 60 * 1000);
+  assert.ok(high.getTime() - now.getTime() <= 12 * 60 * 1000);
+
+  // 4:50pm Tuesday + 10 min is outside 9:00-17:00, so it moves to Wednesday 9:00.
+  const late = new Date("2026-12-08T16:50:00-08:00");
+  const clamped = scheduleWait(late, 10, WINDOW, () => 0.5);
+  assert.equal(localTime(clamped, WINDOW.timeZone).minute, 540);
+  assert.equal(localTime(clamped, WINDOW.timeZone).weekday, 3);
+});
+
+await t("a newer inbound during a wait cancels the resumed run", () => {
+  const anchor = EXCHANGE[1].sentAt;
+  // The run parked on a wait; the agent texts again before it resumes.
+  const duringWait = new Date("2026-12-08T17:20:00Z");
+  assert.equal(newerInboundAfter(anchor, duringWait), true);
+  // No newer inbound: the resumed pass goes ahead.
+  assert.equal(newerInboundAfter(anchor, null), false);
+  assert.equal(newerInboundAfter(anchor, new Date("2026-12-08T17:00:00Z")), false);
 });
 
 await t("pick none / no candidates / low confidence / handoff all flag", () => {

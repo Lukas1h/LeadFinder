@@ -36,7 +36,15 @@ export function AutoReplyCard({ run }: { run: RunRow }) {
       <div className="border-t px-4 py-2 text-xs text-muted-foreground">
         <span className="font-medium">Would have sent ({chosen.label}):</span>{" "}
         {chosen.steps
-          .map((s) => (s.type === "text" ? s.text : s.type === "email" ? `Email "${s.subject}"` : `status → ${s.relationshipStatus}`))
+          .map((s) =>
+            s.type === "text"
+              ? s.text
+              : s.type === "email"
+                ? `Email "${s.subject}"`
+                : s.type === "wait"
+                  ? `Waits ${s.minutes} min`
+                  : `status → ${s.relationshipStatus}`
+          )
           .join(" · ")}
       </div>
     );

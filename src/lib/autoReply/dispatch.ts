@@ -10,6 +10,8 @@ import {
 } from "@/db/schema";
 import { setAgentRelationshipStatus } from "@/lib/agentIdentity";
 import type { ReplyRead } from "./intents";
+import { scheduleWait, type SendWindow } from "./modes";
+import { newerInboundAfter, nextSegment } from "./steps";
 import type { RenderedCandidate, RenderedReplyStep } from "./types";
 
 /**
@@ -21,7 +23,10 @@ import type { RenderedCandidate, RenderedReplyStep } from "./types";
  * Before anything goes out it re-checks the run is still scheduled, the
  * market is still live/approve, the agent hasn't been marked declined, and no
  * newer inbound arrived (which cancels the stale run instead of answering the
- * wrong message).
+ * wrong message). A candidate's `wait` steps split it into segments: the run
+ * sends up to the wait, parks itself (cursor past the wait, scheduledFor now +
+ * the wait, clamped to the line's window), and the next pass repeats every
+ * check before resuming at the cursor.
  */
 
 export interface DispatchResult {
@@ -65,6 +70,8 @@ function stepText(step: RenderedReplyStep): string {
       return `Email: ${step.subject}`;
     case "set_status":
       return `Status: ${step.relationshipStatus}`;
+    case "wait":
+      return `Wait: ${step.minutes} min`;
   }
 }
 
@@ -125,6 +132,13 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
       continue;
     }
 
+    const window: SendWindow = {
+      sendDays: line.sendDays,
+      sendStartMinute: line.sendStartMinute,
+      sendEndMinute: line.sendEndMinute,
+      timeZone: line.timeZone,
+    };
+
     const [anchor] = run.messageId
       ? await db
           .select({ sentAt: imessageMessages.sentAt })
@@ -133,7 +147,7 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
       : [];
     const anchorAt = anchor?.sentAt ?? run.createdAt;
     const [newer] = await db
-      .select({ id: imessageMessages.id })
+      .select({ sentAt: imessageMessages.sentAt })
       .from(imessageMessages)
       .where(
         and(
@@ -144,7 +158,9 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
         )
       )
       .limit(1);
-    if (newer) {
+    // Also checked on every resumed pass, so a text that lands during a wait
+    // cancels the half-sent flow instead of answering the wrong message.
+    if (newerInboundAfter(anchorAt, newer?.sentAt)) {
       await cancel("The agent texted again before this reply went out.");
       continue;
     }
@@ -160,12 +176,14 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
       continue;
     }
 
-    const outboxIds: string[] = [];
+    // Everything before the next wait runs now; the wait parks the rest.
+    const segment = nextSegment(chosen.steps, run.nextStep);
+    const outboxIds: string[] = [...run.outboxIds];
     let stopped = false;
     let failure: string | null = null;
 
     try {
-      for (const step of chosen.steps) {
+      for (const step of segment.steps) {
         // Re-check the run before each step: a new inbound (or Lukas dismissing
         // it) must stop the rest of the sequence.
         const [fresh] = await db
@@ -205,9 +223,32 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
         continue;
       }
 
+      if (segment.wait) {
+        // Park the run until the wait is up. The cursor points past the wait,
+        // so the next pass re-checks the inbox and resumes at the next step.
+        const scheduledFor = scheduleWait(now, segment.wait.minutes, window);
+        await db
+          .update(replyRuns)
+          .set({
+            status: "scheduled",
+            scheduledFor,
+            nextStep: segment.wait.nextStep,
+            outboxIds,
+            flagReason: null,
+          })
+          .where(and(eq(replyRuns.id, run.id), eq(replyRuns.status, "scheduled")));
+        continue;
+      }
+
       await db
         .update(replyRuns)
-        .set({ status: "sent", outboxIds, decidedAt: new Date(), flagReason: null })
+        .set({
+          status: "sent",
+          nextStep: chosen.steps.length,
+          outboxIds,
+          decidedAt: new Date(),
+          flagReason: null,
+        })
         .where(eq(replyRuns.id, run.id));
       result.sent++;
     } catch (err) {
@@ -222,7 +263,7 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
         })
         .where(eq(replyRuns.id, run.id));
       result.failed++;
-      console.error("autoReply dispatch failed", run.id, stepText(chosen.steps[0]), err);
+      console.error("autoReply dispatch failed", run.id, stepText(segment.steps[0] ?? chosen.steps[0]), err);
     }
   }
 

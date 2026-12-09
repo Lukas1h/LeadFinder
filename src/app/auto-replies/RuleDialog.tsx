@@ -387,7 +387,9 @@ function CandidateEditor({
     const step: ReplyStep =
       type === "set_status"
         ? { type, relationshipStatus: "interested" }
-        : { type, presetId: (type === "text" ? smsPresets : emailPresets)[0]?.id ?? "", variantId: null };
+        : type === "wait"
+          ? { type, minutes: 10 }
+          : { type, presetId: (type === "text" ? smsPresets : emailPresets)[0]?.id ?? "", variantId: null };
     onChange({ ...candidate, steps: [...candidate.steps, step] });
   };
 
@@ -405,14 +407,37 @@ function CandidateEditor({
         </Button>
       </div>
       {candidate.steps.map((step, i) => {
-        const options = step.type === "text" ? smsPresets : emailPresets;
-        const preset = step.type !== "set_status" ? options.find((p) => p.id === step.presetId) : undefined;
+        const options = step.type === "text" ? smsPresets : step.type === "email" ? emailPresets : [];
+        const preset = step.type === "text" || step.type === "email" ? options.find((p) => p.id === step.presetId) : undefined;
         return (
           <div key={i} className="flex flex-wrap items-center gap-2">
             <span className="w-12 shrink-0 text-xs text-muted-foreground">
-              {i + 1}. {step.type === "text" ? "Text" : step.type === "email" ? "Email" : "Status"}
+              {i + 1}.{" "}
+              {step.type === "text"
+                ? "Text"
+                : step.type === "email"
+                  ? "Email"
+                  : step.type === "wait"
+                    ? "Wait"
+                    : "Status"}
             </span>
-            {step.type === "set_status" ? (
+            {step.type === "wait" ? (
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Input
+                  type="number"
+                  min={1}
+                  max={10080}
+                  value={step.minutes}
+                  onChange={(e) => {
+                    const minutes = Math.max(1, Math.min(10080, Math.round(Number(e.target.value) || 1)));
+                    setStep(i, { type: "wait", minutes });
+                  }}
+                  className="h-8 w-24"
+                  aria-label="Wait minutes"
+                />
+                min
+              </div>
+            ) : step.type === "set_status" ? (
               <Select
                 value={step.relationshipStatus}
                 onValueChange={(v) => setStep(i, { type: "set_status", relationshipStatus: v })}
@@ -506,6 +531,9 @@ function CandidateEditor({
         </Button>
         <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => addStep("set_status")}>
           + Set status
+        </Button>
+        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => addStep("wait")}>
+          + Wait
         </Button>
       </div>
     </div>

@@ -46,7 +46,8 @@ export interface MatchedCandidate extends ReplyCandidate {
 export type RenderedReplyStep =
   | { type: "text"; presetId: string; variantId: string | null; text: string }
   | { type: "email"; presetId: string; variantId: string; subject: string; body: string; to: string }
-  | { type: "set_status"; relationshipStatus: string };
+  | { type: "set_status"; relationshipStatus: string }
+  | { type: "wait"; minutes: number };
 
 /** One fully rendered candidate, as stored on reply_runs.candidates. */
 export interface RenderedCandidate {
@@ -61,4 +62,4 @@ export type RenderStepResult =
   | { ok: false; error: string };
 
 /** The renderer injected into renderCandidates; the DB implementation lives in renderDb.ts. */
-export type RenderStep = (step: ReplyStep) => Promise<RenderStepResult>;
+export type RenderStep = (step: Exclude<ReplyStep, { type: "wait" }>) => Promise<RenderStepResult>;

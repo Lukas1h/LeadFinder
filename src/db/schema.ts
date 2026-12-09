@@ -2185,11 +2185,12 @@ export const imessageFiles = pgTable("imessage_files", {
 export const AUTO_REPLY_MODES = ["off", "shadow", "approve", "live"] as const;
 export type AutoReplyMode = (typeof AUTO_REPLY_MODES)[number];
 
-/** One step of a candidate response, run in order. */
+/** One step of a candidate response, run in order. A wait breaks the flow into segments. */
 export type ReplyStep =
   | { type: "text"; presetId: string; variantId?: string | null }
   | { type: "email"; presetId: string; variantId?: string | null }
-  | { type: "set_status"; relationshipStatus: string };
+  | { type: "set_status"; relationshipStatus: string }
+  | { type: "wait"; minutes: number };
 
 export type ReplyCandidate = { label: string; steps: ReplyStep[] };
 
@@ -2265,6 +2266,9 @@ export const replyRuns = pgTable("reply_runs", {
   aiReason: text("ai_reason"),
   flagReason: text("flag_reason"),
   scheduledFor: timestamp("scheduled_for", { withTimezone: true }),
+  // Cursor into `candidates[chosenIndex].steps`: the first step this run has
+  // not executed yet. A wait step parks the run and points this past itself.
+  nextStep: integer("next_step").notNull().default(0),
   outboxIds: uuid("outbox_ids").array().notNull().default(sql`'{}'::uuid[]`),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

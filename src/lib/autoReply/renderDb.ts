@@ -135,7 +135,7 @@ export async function renderMatchedCandidates(
     return pickNextVariant(group, rotation, (variant) => variant.id) ?? null;
   }
 
-  async function renderStep(step: ReplyStep): Promise<RenderStepResult> {
+  async function renderStep(step: Exclude<ReplyStep, { type: "wait" }>): Promise<RenderStepResult> {
     if (step.type === "set_status") {
       if (!(AGENT_RELATIONSHIP_STATUSES as readonly string[]).includes(step.relationshipStatus)) {
         return { ok: false, error: `Unknown relationship status "${step.relationshipStatus}".` };

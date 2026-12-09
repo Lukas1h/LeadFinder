@@ -34,7 +34,7 @@ export async function approveRun(runId: string): Promise<{ error?: string }> {
   });
   await db
     .update(replyRuns)
-    .set({ status: "scheduled", scheduledFor, decidedAt: new Date() })
+    .set({ status: "scheduled", scheduledFor, nextStep: 0, decidedAt: new Date() })
     .where(and(eq(replyRuns.id, run.id), eq(replyRuns.status, "awaiting_approval")));
 
   revalidatePath("/inbox");

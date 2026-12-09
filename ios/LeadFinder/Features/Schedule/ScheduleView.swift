@@ -33,7 +33,7 @@ struct ScheduleView: View {
                 }
             }
             .background(Theme.background)
-            .navigationTitle("Schedule")
+            .navigationTitle("Jobs")
             .sheet(item: $openBooking) { booking in
                 BookingDetailView(booking: booking)
                     .presentationDetents([.large])

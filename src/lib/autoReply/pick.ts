@@ -30,6 +30,8 @@ export function candidateText(candidate: RenderedCandidate): string {
           return `[email to ${step.to}]\nSubject: ${step.subject}\n\n${step.body}`;
         case "set_status":
           return `[sets the agent's relationship status to ${step.relationshipStatus}]`;
+        case "wait":
+          return `[waits ${step.minutes} ${step.minutes === 1 ? "minute" : "minutes"}]`;
       }
     })
     .join("\n\n");

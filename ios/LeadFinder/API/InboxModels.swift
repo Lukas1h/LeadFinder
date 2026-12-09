@@ -493,3 +493,62 @@ func formattedHandle(_ handle: String) -> String {
     let last = ten.suffix(4)
     return "(\(area)) \(middle)-\(last)"
 }
+
+// MARK: - GET inbox/auto-reply?line=&h=
+
+/// The auto-reply engine's run for one conversation (docs/AGENT-GUIDE.md
+/// "Auto replies"), only while it's awaiting approval, flagged or shadow.
+struct InboxAutoReply: Codable, Sendable {
+    var run: Run?
+
+    struct Run: Codable, Sendable, Identifiable {
+        enum Status: String, Sendable {
+            case awaitingApproval = "awaiting_approval"
+            case flagged
+            case shadow
+        }
+
+        var id: String
+        /// Raw; read `phase`.
+        var status: String
+        var mode: String
+        var intent: String?
+        var confidence: Double?
+        var aiReason: String?
+        var flagReason: String?
+        var createdAt: String?
+        var scheduledFor: String?
+        /// The picked candidate, rendered: exactly what approving sends.
+        var chosen: Candidate?
+
+        var phase: Status? { Status(rawValue: status) }
+    }
+
+    struct Candidate: Codable, Sendable {
+        var label: String
+        var steps: [Step]
+    }
+
+    /// One rendered step. `type` is "text", "email", "set_status" or "wait";
+    /// an unknown future type still decodes (all fields are optional).
+    struct Step: Codable, Sendable {
+        var type: String
+        var text: String?
+        var subject: String?
+        var body: String?
+        var to: String?
+        var relationshipStatus: String?
+        var minutes: Int?
+
+        /// One line, as the web card's shadow note writes it.
+        var summary: String {
+            switch type {
+            case "text": text ?? ""
+            case "email": "Email \"\(subject ?? "")\""
+            case "set_status": "status → \(relationshipStatus ?? "")"
+            case "wait": "waits \(minutes ?? 0) min"
+            default: type
+            }
+        }
+    }
+}

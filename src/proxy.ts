@@ -134,7 +134,7 @@ function adminGate(req: NextRequest): Response | null {
   if (pathname === "/login") {
     // Already signed in — the login page has nothing left to offer.
     if (isValidSession(req.cookies.get(SESSION_COOKIE)?.value)) {
-      return NextResponse.redirect(new URL(safeNextPath(req.nextUrl.searchParams.get("next")), req.url));
+      return NextResponse.redirect(new URL(safeNextPath(req.nextUrl.searchParams.get("next") || "/inbox"), req.url));
     }
     return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
   }
@@ -149,7 +149,10 @@ function adminGate(req: NextRequest): Response | null {
   if (pathname.startsWith("/api/") || (req.method !== "GET" && req.method !== "HEAD")) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  return NextResponse.redirect(new URL(`/login?next=${encodeURIComponent(`${pathname}${search}`)}`, req.url));
+  // The bare root lands on the Inbox after signing in (outreach-first
+  // navigation, 2026-12-09); "/" itself is still the Leads page.
+  const next = pathname === "/" && !search ? "/inbox" : `${pathname}${search}`;
+  return NextResponse.redirect(new URL(`/login?next=${encodeURIComponent(next)}`, req.url));
 }
 
 export async function proxy(req: NextRequest) {

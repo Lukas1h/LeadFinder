@@ -54,6 +54,7 @@ export function summarizeConditions(
 }
 
 export function stepLabel(step: ReplyCandidate["steps"][number], presets: PresetOption[]): string {
+  if (step.type === "wait") return `wait ${step.minutes} min`;
   if (step.type === "set_status") return `Status → ${step.relationshipStatus}`;
   const p = presets.find((x) => x.id === step.presetId);
   const v = step.variantId ? p?.variants.find((x) => x.id === step.variantId) : null;

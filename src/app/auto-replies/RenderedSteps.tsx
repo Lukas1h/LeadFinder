@@ -15,6 +15,10 @@ export function RenderedSteps({ steps }: { steps: RenderedReplyStep[] }) {
             <p className="font-medium">{s.subject}</p>
             <p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{s.body}</p>
           </div>
+        ) : s.type === "wait" ? (
+          <p key={i} className="text-xs text-muted-foreground">
+            Waits {s.minutes} min
+          </p>
         ) : (
           <p key={i} className="text-xs text-muted-foreground">
             Set status → {s.relationshipStatus}
