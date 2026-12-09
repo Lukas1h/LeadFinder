@@ -33,7 +33,9 @@ export default async function NewPortfolioLinkPage({ searchParams }: { searchPar
 async function BuilderContent({ searchParams }: { searchParams: Promise<NewLinkParams> }) {
   const { agent, before, after } = await searchParams;
   const prefill = agent && UUID_RE.test(agent) ? await getPortfolioPrefill(agent) : null;
-  // ?before=&after= are portfolio_images ids, from the photo editor's "Use on agent page".
+  // ?before=&after= are legacy portfolio_images ids from the deleted photo
+  // editor's "Use on agent page"; the builder ignores them now (kept so old
+  // links/bookmarks still render).
   const image = (id: string | undefined) => (id && UUID_RE.test(id) ? `/api/portfolio-image/${id}` : null);
   const afterSrc = image(after);
   return (

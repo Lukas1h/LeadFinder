@@ -15,8 +15,8 @@ import type { FeedGroup } from "./types";
 /**
  * "Virtual staging": a vacant listing is the easy case for it (an empty room
  * photographs cold, and staging it is the obvious fix), and it's something
- * their own photographer usually didn't offer. Staged here externally, not
- * in the photo editor — the offer is the free demo, not the tool.
+ * their own photographer usually didn't offer. Staged externally, not in an
+ * in-app editing tool — the offer is the free demo, not the software.
  *
  * Vacant comes from the photo scorer, asked in the same call that scores the
  * photos (listings.photosVacant, since 2026-10-22). Listings scored before

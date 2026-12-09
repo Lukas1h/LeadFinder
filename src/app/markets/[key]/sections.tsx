@@ -18,7 +18,7 @@ import type { MarketSubRegion } from "@/db/schema";
 import { cn } from "@/lib/utils";
 import { resetMarketPrice, updateLine, updateMarketDetail, type LinePatch, type MarketPatch } from "../actions";
 import type { EffectivePrice, LineRow, MarketRecord, PricingTemplateRow } from "../data";
-import { Field, PRICE_FIELDS, PRICE_HINT } from "../MarketDialog";
+import { Field, PRICE_FIELDS, PRICE_HINT } from "../fields";
 import { StatusBadge, dollars, num } from "../parts";
 
 type Result = Promise<{ error?: string }>;
@@ -674,8 +674,13 @@ export function PhonesSection({ market: m, lines, allLines }: { market: MarketRe
   );
 }
 
-function LineDialog({ line: l }: { line: LineRow }) {
+/**
+ * One line's edit dialog. On a market page it offers "Remove from this
+ * market"; given `markets` (the Settings card) it offers a market picker.
+ */
+export function LineDialog({ line: l, markets }: { line: LineRow; markets?: { key: string; label: string }[] }) {
   const init = () => ({
+    marketKey: l.marketKey ?? NONE,
     label: l.label ?? "",
     kind: l.kind,
     deviceLabel: l.deviceLabel ?? "",
@@ -713,7 +718,10 @@ function LineDialog({ line: l }: { line: LineRow }) {
           timeZone: f.timeZone,
         };
         if (f.clearPause) patch.pausedReason = null;
-        if (f.unassign) patch.marketKey = null;
+        if (markets) {
+          const next = f.marketKey === NONE ? null : f.marketKey;
+          if (next !== l.marketKey) patch.marketKey = next;
+        } else if (f.unassign) patch.marketKey = null;
         return updateLine(l.id, patch);
       }}
     >
@@ -779,9 +787,27 @@ function LineDialog({ line: l }: { line: LineRow }) {
             <Switch checked={f.clearPause} onCheckedChange={(v) => set("clearPause", v)} /> Clear pause ({l.pausedReason})
           </label>
         )}
-        <label className="flex items-center gap-2 text-sm sm:col-span-2">
-          <Switch checked={f.unassign} onCheckedChange={(v) => set("unassign", v)} /> Remove from this market
-        </label>
+        {markets ? (
+          <Field label="Market" className="sm:col-span-2">
+            <Select value={f.marketKey} onValueChange={(v) => set("marketKey", v)}>
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>No market</SelectItem>
+                {markets.map((mk) => (
+                  <SelectItem key={mk.key} value={mk.key}>
+                    {mk.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        ) : (
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <Switch checked={f.unassign} onCheckedChange={(v) => set("unassign", v)} /> Remove from this market
+          </label>
+        )}
         <p className="text-xs text-muted-foreground sm:col-span-2">Last seen {fmtDateTime(l.lastSeenAt) ?? "never"} (set by the bridge).</p>
       </div>
     </EditDialog>

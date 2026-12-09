@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { db } from "@/db";
 import { agents } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -53,8 +54,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
  * phone/email, formats, "another agent already has this number") and
  * revalidate the pages, so the app can't save what the web wouldn't.
  *
- * A blank string clears name, phone, email, brokerage or notes.
+ * A blank string clears name, phone, email, brokerage or notes. The three
+ * listing averages (avgListingsPerYear, avgListingPrice, avgDaysBetweenListings)
+ * take a non-negative whole number, or null to clear.
  */
+const stat = z.number().int().nonnegative().nullable().optional();
+const statsSchema = z.object({
+  avgListingsPerYear: stat,
+  avgListingPrice: stat,
+  avgDaysBetweenListings: stat,
+});
+
 export const PATCH = withErrors(async (req: Request, { params }: { params: Promise<{ id: string }> }) => {
   const denied = requireAppAuth(req);
   if (denied) return denied;
@@ -83,12 +93,25 @@ export const PATCH = withErrors(async (req: Request, { params }: { params: Promi
     if (result.error) return badRequest(result.error);
   }
 
-  if (body.brokerage !== undefined) {
+  // The web edit form's three averages; null clears one, absent keeps it.
+  const stats = statsSchema.safeParse({
+    avgListingsPerYear: body.avgListingsPerYear,
+    avgListingPrice: body.avgListingPrice,
+    avgDaysBetweenListings: body.avgDaysBetweenListings,
+  });
+  if (!stats.success) return badRequest(stats.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+  const statsChanged = Object.values(stats.data).some((v) => v !== undefined);
+
+  if (body.brokerage !== undefined || statsChanged) {
     await updateAgentStats(id, {
-      avgListingsPerYear: current.avgListingsPerYear,
-      avgListingPrice: current.avgListingPrice,
-      avgDaysBetweenListings: current.avgDaysBetweenListings,
-      brokerage: text("brokerage", current.brokerage),
+      avgListingsPerYear:
+        stats.data.avgListingsPerYear === undefined ? current.avgListingsPerYear : stats.data.avgListingsPerYear,
+      avgListingPrice: stats.data.avgListingPrice === undefined ? current.avgListingPrice : stats.data.avgListingPrice,
+      avgDaysBetweenListings:
+        stats.data.avgDaysBetweenListings === undefined
+          ? current.avgDaysBetweenListings
+          : stats.data.avgDaysBetweenListings,
+      ...(body.brokerage !== undefined ? { brokerage: text("brokerage", current.brokerage) } : {}),
     });
   }
 

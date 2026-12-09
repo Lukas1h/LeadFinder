@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The web's agent Edit form: name, phone, email, relationship, brokerage and
-/// notes, plus delete. The server does the validation and says what's wrong.
+/// The web's agent Edit form: name, phone, email, relationship, brokerage,
+/// the listing averages and notes, plus delete. The server does the validation and says what's wrong.
 struct EditAgentSheet: View {
     let agent: Agent
     /// Called after a save (`false`) or a delete (`true`).
@@ -15,6 +15,9 @@ struct EditAgentSheet: View {
     @State private var status: String
     @State private var brokerage: String
     @State private var notes: String
+    @State private var avgListingsPerYear: String
+    @State private var avgListingPrice: String
+    @State private var avgDaysBetween: String
     @State private var isSaving = false
     @State private var confirmDelete = false
     @State private var error: String?
@@ -34,6 +37,9 @@ struct EditAgentSheet: View {
         _status = State(initialValue: agent.relationshipStatus ?? "cold")
         _brokerage = State(initialValue: agent.brokerage ?? "")
         _notes = State(initialValue: agent.notes ?? "")
+        _avgListingsPerYear = State(initialValue: agent.avgListingsPerYear.map(String.init) ?? "")
+        _avgListingPrice = State(initialValue: agent.avgListingPrice.map(String.init) ?? "")
+        _avgDaysBetween = State(initialValue: agent.avgDaysBetweenListings.map(String.init) ?? "")
     }
 
     var body: some View {
@@ -58,6 +64,13 @@ struct EditAgentSheet: View {
                     Picker("Status", selection: $status) {
                         ForEach(Self.statuses, id: \.value) { Text($0.label).tag($0.value) }
                     }
+                }
+                .listRowBackground(Theme.card)
+
+                Section("Listing averages") {
+                    numberField("Listings per year", $avgListingsPerYear)
+                    numberField("Avg price $", $avgListingPrice)
+                    numberField("Days between listings", $avgDaysBetween)
                 }
                 .listRowBackground(Theme.card)
 
@@ -123,7 +136,10 @@ struct EditAgentSheet: View {
                     email: email,
                     relationshipStatus: status,
                     brokerage: brokerage,
-                    notes: notes
+                    notes: notes,
+                    avgListingsPerYear: Self.int(avgListingsPerYear),
+                    avgListingPrice: Self.int(avgListingPrice),
+                    avgDaysBetweenListings: Self.int(avgDaysBetween)
                 )
             )
             onDone(false)
@@ -131,6 +147,22 @@ struct EditAgentSheet: View {
         } catch {
             self.error = (error as? APIError)?.errorDescription ?? error.localizedDescription
         }
+    }
+
+    private func numberField(_ title: String, _ value: Binding<String>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            TextField("—", text: value)
+                .keyboard(.number)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 110)
+        }
+    }
+
+    /// Blank clears; digits only (commas and "$" are ignored).
+    private static func int(_ text: String) -> Int? {
+        Int(text.filter(\.isNumber))
     }
 
     private func delete() async {

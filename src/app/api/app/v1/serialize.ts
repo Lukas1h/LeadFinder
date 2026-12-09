@@ -160,6 +160,9 @@ export function agentJson(agent: Agent) {
     relistedAfterContactAt,
     relistedCount,
     portfolioEngagement,
+    avgListingsPerYear,
+    avgListingPrice,
+    avgDaysBetweenListings,
   } = agent;
   // `brokerage` is the hand-entered one (the edit form's field); the derived
   // one from their listings travels separately as `brokerage` beside `agent`.
@@ -177,6 +180,9 @@ export function agentJson(agent: Agent) {
     relistedAfterContactAt,
     relistedCount,
     portfolioEngagement,
+    avgListingsPerYear,
+    avgListingPrice,
+    avgDaysBetweenListings,
   };
 }
 
@@ -192,6 +198,10 @@ export function bookingJson(b: BookingWithDetails & { showcase?: boolean }, mk: 
     jobDate: b.jobDate,
     // Booked, but the day isn't settled: jobDate is a placeholder or null.
     dateTentative: b.dateTentative,
+    // Client gallery switches: the "Request virtual staging" button, and
+    // hiding "Pay online" on the gallery and invoice.
+    stagingRequestsEnabled: b.stagingRequestsEnabled,
+    hidePayOnline: b.hidePayOnline,
     // Where the booking is: tentative | scheduled | editing | invoice_sent | completed
     // (completed = paid). The stage the app should branch on — the timestamps
     // below are kept in step with it for older clients.

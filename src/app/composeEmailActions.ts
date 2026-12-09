@@ -546,7 +546,6 @@ export async function sendListingEmail(input: SendListingEmailInput): Promise<{ 
   });
 
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/messaging");
   revalidatePath("/agents");
 

@@ -12,7 +12,7 @@
 
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-export { shootersByBookingId, listShooters, type BookingShooter, type ShooterOption } from "./shooterReads";
+export { listShooters, type ShooterOption } from "./shooterReads";
 export { defaultShooterPay } from "./shooterPay";
 import { defaultShooterPay } from "./shooterPay";
 import { db } from "@/db";
@@ -255,11 +255,6 @@ export async function setBookingEditor(
   }
   revalidateShooterPaths();
   return {};
-}
-
-/** Just the cost (older callers): null = back to the default. */
-export async function setBookingEditorCost(bookingId: string, cost: number | null): Promise<{ error?: string }> {
-  return setBookingEditor(bookingId, { cost });
 }
 
 /** The editor's cost and the expense fields for one booking: the recorded cost, else the shooter style's default. */

@@ -64,7 +64,7 @@ export function toScheduleDateTime(instant: Date): { date: string; time: string 
   return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
 }
 
-/** An instant `hours` ago — a helper (like isDue in lib/format.ts) so server
+/** An instant `hours` ago — a helper (like daysSince in lib/format.ts) so server
  * components can use it without tripping the react-hooks purity lint. */
 export function hoursAgo(hours: number): Date {
   return new Date(Date.now() - hours * 60 * 60 * 1000);

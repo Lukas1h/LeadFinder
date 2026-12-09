@@ -86,7 +86,6 @@ export async function updateFollowUpAfterDays(days: number) {
     .onConflictDoUpdate({ target: appSettings.id, set: { followUpAfterDays: days } });
 
   revalidatePath("/settings");
-  revalidatePath("/pipeline");
   return { error: null };
 }
 

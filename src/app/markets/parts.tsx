@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { MARKET_STATUS_LABELS, type MarketStatus } from "@/lib/markets";
 import { cn } from "@/lib/utils";
+import type { ShooterRow } from "./data";
 
 const STATUS_CLASSES: Record<MarketStatus, string> = {
   testing: "bg-amber-500/10 text-amber-700 dark:text-amber-300",
@@ -26,4 +27,15 @@ export function num(value: string): number | undefined {
   if (value.trim() === "") return undefined;
   const n = Number(value);
   return Number.isFinite(n) ? n : undefined;
+}
+
+/** "photo $300 · +drone $100 · …", for a shooter's rate row. */
+export function rateLine(r: ShooterRow["rates"]): string {
+  const parts = [
+    r.photo != null && `photo ${dollars(r.photo)}`,
+    r.photoDrone != null && `+drone ${dollars(r.photoDrone)}`,
+    r.video != null && `video ${dollars(r.video)}`,
+    r.drone != null && `drone ${dollars(r.drone)}`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "no rates";
 }

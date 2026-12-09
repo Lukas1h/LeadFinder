@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createMarket } from "./actions";
 import type { LineRow, PricingTemplateRow } from "./data";
-import { Field } from "./MarketDialog";
+import { Field } from "./fields";
 import { num } from "./parts";
 
 const NONE = "__none";

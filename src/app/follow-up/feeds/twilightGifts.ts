@@ -17,9 +17,10 @@ import type { FeedGroup } from "./types";
  * "Twilight gift": the warm-to-interested converter (2026-10-21). For an
  * agent whose newest listing already has decent photos (so they have a
  * photographer, and a reshoot pitch goes nowhere), a twilight version of the
- * front photo, made with the photo editor's sunset preset: something their
- * photographer didn't deliver and they can't make themselves. One photo,
- * free; a yes is an easy reply, which is what moves warm to interested.
+ * front photo, made outside the app with an editing tool's sunset preset:
+ * something their photographer didn't deliver and they can't make themselves.
+ * One photo, free; a yes is an easy reply, which is what moves warm to
+ * interested.
  *
  * Who shows: warm and interested agents, not declined or snoozed, untouched
  * for MIN_GAP_DAYS, never offered a twilight, with an active listing from

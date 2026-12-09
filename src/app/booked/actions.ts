@@ -189,7 +189,6 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
   }
 
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/booked");
   revalidatePath("/messaging");
   revalidatePath("/agents");
@@ -253,7 +252,6 @@ export async function updateBooking(bookingId: string, input: UpdateBookingInput
   });
 
   revalidatePath("/booked");
-  revalidatePath("/pipeline");
   revalidatePath("/messaging");
   revalidatePath("/agents");
 
@@ -612,8 +610,8 @@ export async function reopenBooking(bookingId: string) {
  * Cancels a booking outright — deletes it (its line items cascade). If it
  * was the listing's current booking, clears that pointer so nothing
  * references a deleted row, and if the listing's status was still
- * "booked", reverts it to "saved" (same target PipelineActions' "Reopen"
- * uses) — not "new", which is reserved for brand-new leads Lukas hasn't
+ * "booked", reverts it to "saved" (same target reopening a booking uses) —
+ * not "new", which is reserved for brand-new leads Lukas hasn't
  * looked at yet, not ones he's already worked all the way to booked.
  * Leaves the status alone if it had already moved on (e.g. Lukas
  * reopened/requoted it himself since booking) — deleting the booking
@@ -645,7 +643,6 @@ export async function deleteBooking(bookingId: string) {
   await db.delete(bookings).where(eq(bookings.id, bookingId));
 
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/booked");
   revalidatePath("/messaging");
   revalidatePath("/agents");

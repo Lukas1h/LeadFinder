@@ -464,7 +464,6 @@ export async function resolvePendingInteraction(
   // without these the row stays gone from wherever it lands until a manual
   // refresh.
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/agents");
   revalidatePath("/messaging");
 }

@@ -294,7 +294,6 @@ export async function deleteAgent(id: string) {
   await db.delete(agents).where(eq(agents.id, id));
   revalidatePath("/agents");
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/booked");
   revalidatePath("/messaging");
 }
@@ -344,7 +343,6 @@ export async function linkAgentToListing(
   await db.update(listings).set({ agentName: resolvedName, agentPhone: phone, brokerName }).where(eq(listings.id, listingId));
 
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/agents");
   return { error: null };
 }

@@ -213,33 +213,3 @@ export function findAttachedAgent<A extends AgentKey = Agent>(
   return null;
 }
 
-export function isAgentDeclined(
-  lead: Pick<Listing, "agentPhone" | "agentName">,
-  agentByPhone: Map<string, Agent>,
-  agentByName?: Map<string, Agent>
-): boolean {
-  const agent = findAttachedAgent(lead, agentByPhone, agentByName);
-  return agent?.relationshipStatus === "declined" || agent?.relationshipStatus === "ignored";
-}
-
-/**
- * A listing nobody can be pitched to. Deliberately a pure test of the listing's
- * own fields rather than a findAttachedAgent miss: "we have no agent row for
- * this" is a gap in our data, while "this listing names no agent at all" is a
- * fact about the lead, and conflating them would let a cold cache demote real
- * leads on the way in.
- *
- * The listing's broker is not enough to count — plenty of listings name a
- * brokerage with no agent behind it, and the brokerage's phone is not the
- * agent's to text.
- */
-export function isAgentUnattached(
-  lead: Pick<Listing, "agentId" | "agentPhone" | "agentName">
-): boolean {
-  return (
-    lead.agentId == null &&
-    (lead.agentPhone == null || lead.agentPhone.trim() === "") &&
-    (lead.agentName == null || lead.agentName.trim() === "")
-  );
-}
-

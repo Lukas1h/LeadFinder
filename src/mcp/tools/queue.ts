@@ -19,10 +19,10 @@ import { presetSections } from "@/lib/presetSections";
 import { NEW_AGENT_SECTION } from "@/lib/newAgents";
 import { text, errorText } from "./shared";
 
-// The message queue (see the queuedMessages table and the Queue page). These
-// tools only ever write to the queue — there is deliberately no send tool:
-// every queued message goes out only when Lukas presses Send on the Queue
-// page, so nothing here can contact an agent.
+// The legacy message queue (see the queuedMessages table). These tools only
+// ever write queued rows — there is deliberately no send tool, so nothing
+// here can contact an agent. The web queue page is gone (2026-12-08); these
+// rows are read back through the MCP tools only.
 
 const iso = z.string().datetime({ offset: true });
 
@@ -92,8 +92,8 @@ export function registerQueueTools(server: McpServer): void {
     {
       title: "Queue messages",
       description:
-        "Queues one text or email per listing (or agent) for Lukas to send from the Queue page — it does NOT send anything. " +
-        "A listing with a queued message leaves the Leads page (it shows under Pipeline > Queued) and is marked contacted only when the message is actually sent; deleting or skipping the message puts it back. " +
+        "Queues one text or email per listing (or agent) in the legacy queued_messages table — it does NOT send anything, and the web queue page is gone (2026-12-08). " +
+        "A listing with a queued message leaves the Leads page and is marked contacted only when the message is actually sent; deleting or skipping the message puts it back. " +
         "Find the listings first with search_listings (any filters), then pass their ids here. " +
         "Pick the content with presetId (a template from list_message_templates; its variants are rotated across recipients), " +
         "an AI-draft preset or ai: true (each message drafted individually for its listing — queued right away as 'drafting' and filled in within a minute or two; can't be sent until then), " +

@@ -43,7 +43,6 @@ async function recordConfirmedText(input: {
 
 function revalidateOutreachSurfaces(): void {
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/agents");
   revalidatePath("/messaging");
 }

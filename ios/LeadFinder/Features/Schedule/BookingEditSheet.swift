@@ -28,6 +28,10 @@ struct BookingEditSheet: View {
     @State private var shootingHours: String
     @State private var logisticsHours: String
     @State private var showcase: Bool
+    @State private var dateTentative: Bool
+    @State private var dropboxFolderLink: String
+    @State private var stagingRequests: Bool
+    @State private var hidePayOnline: Bool
     @State private var isSaving = false
     @State private var confirmDelete = false
     @State private var error: String?
@@ -59,6 +63,10 @@ struct BookingEditSheet: View {
         _shootingHours = State(initialValue: Self.text(booking?.shootingHours))
         _logisticsHours = State(initialValue: Self.text(booking?.logisticsHours))
         _showcase = State(initialValue: booking?.isShowcase ?? false)
+        _dateTentative = State(initialValue: booking?.dateTentative ?? false)
+        _dropboxFolderLink = State(initialValue: booking?.dropboxFolderLink ?? "")
+        _stagingRequests = State(initialValue: booking?.stagingRequestsEnabled ?? false)
+        _hidePayOnline = State(initialValue: booking?.hidePayOnline ?? false)
     }
 
     private var hasListing: Bool { booking?.listingId != nil }
@@ -83,6 +91,7 @@ struct BookingEditSheet: View {
                     if hasDate {
                         DatePicker("Job", selection: $jobDate)
                     }
+                    Toggle("Date is tentative", isOn: $dateTentative)
                     TextField("Lockbox code", text: $lockbox)
                 }
                 .listRowBackground(Theme.card)
@@ -141,6 +150,21 @@ struct BookingEditSheet: View {
                             .tint(Theme.accent)
                     } footer: {
                         Text("Nice shoot you're happy to show other agents. Cold follow-ups near it offer to share pics from it.")
+                    }
+                    .listRowBackground(Theme.card)
+
+                    Section {
+                        TextField("Dropbox folder link", text: $dropboxFolderLink)
+                            .autocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Toggle("Staging requests", isOn: $stagingRequests)
+                            .tint(Theme.accent)
+                        Toggle("Hide pay online", isOn: $hidePayOnline)
+                            .tint(Theme.accent)
+                    } header: {
+                        Text("Client gallery")
+                    } footer: {
+                        Text("Staging requests shows the gallery's \"Request virtual staging\" button. Hide pay online drops \"Pay online\" from the gallery and invoice.")
                     }
                     .listRowBackground(Theme.card)
                 }
@@ -243,7 +267,12 @@ struct BookingEditSheet: View {
             editingHours: isCompleted ? Double(editingHours) : nil,
             shootingHours: isCompleted ? Double(shootingHours) : nil,
             logisticsHours: isCompleted ? Double(logisticsHours) : nil,
-            showcase: booking != nil ? showcase : nil
+            showcase: booking != nil ? showcase : nil,
+            // Only a change is sent: the server flips tentative ⇄ scheduled.
+            dateTentative: booking == nil || dateTentative != (booking?.dateTentative ?? false) ? dateTentative : nil,
+            dropboxFolderLink: booking != nil ? dropboxFolderLink : nil,
+            stagingRequestsEnabled: booking != nil ? stagingRequests : nil,
+            hidePayOnline: booking != nil ? hidePayOnline : nil
         )
         do {
             if let booking {

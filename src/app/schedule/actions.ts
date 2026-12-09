@@ -82,8 +82,8 @@ export async function searchBookings(query: string): Promise<BookingMatchSummary
 /**
  * Dismisses a listing follow-up from the Schedule page — clears the listing's
  * followUpAt/followUpNote, same as clearing the date in the listing modal
- * (updateListingFollowUp), so it also leaves Pipeline's "Follow-up due"
- * section. Returns what was cleared so the toast's Undo can put it back.
+ * (updateListingFollowUp), so it also leaves the follow-up lists. Returns
+ * what was cleared so the toast's Undo can put it back.
  */
 export async function dismissListingFollowUp(
   listingId: string
@@ -94,7 +94,6 @@ export async function dismissListingFollowUp(
     .where(eq(listings.id, listingId));
   await db.update(listings).set({ followUpAt: null, followUpNote: null }).where(eq(listings.id, listingId));
   revalidate();
-  revalidatePath("/pipeline");
   revalidatePath("/");
   return before ?? { followUpAt: null, followUpNote: null };
 }
@@ -106,6 +105,5 @@ export async function restoreListingFollowUp(
 ): Promise<void> {
   await db.update(listings).set({ followUpAt, followUpNote }).where(eq(listings.id, listingId));
   revalidate();
-  revalidatePath("/pipeline");
   revalidatePath("/");
 }

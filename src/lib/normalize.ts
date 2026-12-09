@@ -12,7 +12,7 @@
  * it keeps freshly-scraped listings.agentPhone and manually-entered/
  * researched agents.phone in the same shape without a conversion step
  * either way — the exact-string match between them (used throughout the
- * Agents/Leads/Pipeline pages) depends on this.
+ * Agents/Leads pages) depends on this.
  *
  * Falls back to the trimmed original for anything that isn't a clean
  * 10-digit US number (extensions, foreign numbers, garbage input) —

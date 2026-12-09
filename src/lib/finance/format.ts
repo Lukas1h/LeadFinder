@@ -24,6 +24,3 @@ export function dayLabel(date: string): string {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-export function formatHours(h: number): string {
-  return `${Math.round(h * 10) / 10} h`;
-}

@@ -83,10 +83,6 @@ export function unscoredBadge(): BadgeText {
   };
 }
 
-export function builderBadge(): BadgeText {
-  return { kind: "builder", label: "Builder" };
-}
-
 /** Null unless this agent is actually declined — the card only shows it then. */
 export function agentDeclinedBadge(
   agent: Pick<Agent, "name">,
@@ -113,14 +109,6 @@ export function agentIgnoredBadge(
       duplicateAddress ? ` · previously on ${duplicateAddress}` : ""
     }`,
   };
-}
-
-export function comingSoonBadge(): BadgeText {
-  return { kind: "comingSoon", label: "Coming soon" };
-}
-
-export function newBadge(): BadgeText {
-  return { kind: "new", label: "New" };
 }
 
 /** "Already contacted" — used by listing cards that aren't lead cards. */

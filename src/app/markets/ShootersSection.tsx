@@ -16,9 +16,8 @@ import { cn } from "@/lib/utils";
 import { HDR_EDITOR_COST } from "@/lib/markets";
 import { saveShooter, type ShooterInput } from "./actions";
 import type { ShooterRow } from "./data";
-import { Field } from "./MarketDialog";
-import { rateLine } from "./MarketCards";
-import { num } from "./parts";
+import { Field } from "./fields";
+import { num, rateLine } from "./parts";
 
 type MarketOption = { key: string; label: string };
 

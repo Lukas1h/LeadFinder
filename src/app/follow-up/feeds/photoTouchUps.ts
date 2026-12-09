@@ -15,10 +15,10 @@ import type { FeedGroup, FeedItem } from "./types";
 
 /**
  * The Relaunch feed's weak-photo half: warm and interested agents with a
- * listing that has sat with weak photos. The offer is one photo edited with
- * the photo editor, as a demo of what fresh photos would do, and the ask is
- * the reshoot (2026-10-21: giving away a whole edited set replaces the job
- * he's trying to win, and the photos are usually another photographer's).
+ * listing that has sat with weak photos. The offer is one retouched photo as
+ * a demo of what fresh photos would do, and the ask is the reshoot
+ * (2026-10-21: giving away a whole edited set replaces the job he's trying
+ * to win, and the photos are usually another photographer's).
  *
  * Who shows: warm or interested, not declined or snoozed, not in touch either
  * way for MIN_GAP_DAYS, never offered this before, with a listing that is

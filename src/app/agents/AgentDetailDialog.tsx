@@ -383,6 +383,7 @@ export function AgentDetailDialog({
             <RelationshipBadge status={agent.relationshipStatus} agentName={agent.name} className="shrink-0" />
           </DialogTitle>
           <DialogDescription className="flex flex-col font-mono">
+            {agent.brokerage && <span className="font-sans">{agent.brokerage}</span>}
             {agent.phone && <span>{agent.phone}</span>}
             {agent.email && <span>{agent.email}</span>}
           </DialogDescription>

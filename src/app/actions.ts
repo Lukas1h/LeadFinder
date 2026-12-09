@@ -146,7 +146,6 @@ export async function updateListingStatus(listingId: string, status: LeadStatus)
   await resolveSendOutcome(listingId, status);
 
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/messaging");
   revalidatePath("/agents");
 }
@@ -170,7 +169,6 @@ export async function markListingsPassed(listingIds: string[]) {
     .where(inArray(listings.id, listingIds));
 
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/messaging");
   revalidatePath("/agents");
 }
@@ -193,7 +191,6 @@ export async function updateListingNotes(listingId: string, notes: string) {
     .where(eq(listings.id, listingId));
 
   revalidatePath("/");
-  revalidatePath("/pipeline");
 }
 
 /**
@@ -214,7 +211,6 @@ export async function updateListingFollowUp(
     .where(eq(listings.id, listingId));
 
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/schedule");
 }
 
@@ -228,7 +224,6 @@ export async function updateListingFollowUp(
 export async function triggerManualSync(): Promise<SyncResult> {
   const result = await runSync();
   revalidatePath("/");
-  revalidatePath("/pipeline");
   return result;
 }
 

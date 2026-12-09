@@ -178,7 +178,7 @@ export function registerMessagingTools(server: McpServer): void {
     {
       title: "List listings needing follow-up",
       description:
-        "Listings that are 'contacted' and have gone quiet past the configured follow-up window, plus any with a manually-set follow-up date that has arrived — the same set the Pipeline page's 'Needs follow-up' sections show.",
+        "Listings that are 'contacted' and have gone quiet past the configured follow-up window, plus any with a manually-set follow-up date that has arrived.",
       inputSchema: {},
     },
     async () => {

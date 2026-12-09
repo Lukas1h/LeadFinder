@@ -57,7 +57,3 @@ export const MAIL_PROVIDERS = [
 ] as const;
 
 export type MailProviderId = (typeof MAIL_PROVIDERS)[number]["id"];
-
-export function providerById(id: string) {
-  return MAIL_PROVIDERS.find((p) => p.id === id);
-}

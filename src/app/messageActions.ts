@@ -539,8 +539,8 @@ export async function sendMessage(
   }
 
   // A text about the agent rather than the property (Backup Option) still
-  // takes the listing off Leads, but as "outreach", which stays out of the
-  // Pipeline — see messagePresets.pitchesListing.
+  // takes the listing off Leads, but as "outreach", which isn't a property
+  // pitch — see messagePresets.pitchesListing.
   const [preset] = await db
     .select({ pitchesListing: messagePresets.pitchesListing })
     .from(messagePresets)
@@ -592,7 +592,6 @@ export async function sendMessage(
   }
 
   revalidatePath("/");
-  revalidatePath("/pipeline");
   revalidatePath("/messaging");
 
   return { pendingInteractionId };

@@ -375,11 +375,11 @@ export async function generatePendingDrafts(ids?: string[]): Promise<number> {
 
 /**
  * Listings with an unsent queued message. Queueing a message for a listing
- * counts as handling it — it leaves the Leads page and sits in the Pipeline's
- * Queued section — but nothing on the listing itself changes until the
- * message is actually sent (which marks it contacted, the same as a manual
- * send). Derived rather than stored, so deleting or skipping the queued
- * message puts the listing straight back with nothing to restore.
+ * counts as handling it — it leaves the Leads page — but nothing on the
+ * listing itself changes until the message is actually sent (which marks it
+ * contacted, the same as a manual send). Derived rather than stored, so
+ * deleting or skipping the queued message puts the listing straight back with
+ * nothing to restore.
  */
 export async function getQueuedListingIds(): Promise<Set<string>> {
   const rows = await db

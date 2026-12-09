@@ -104,9 +104,9 @@ before calling it. The main ones:
 | Area | Routes |
 |---|---|
 | Leads & listings | `GET leads`, `GET listings/[id]`, `listings/status`, `listings/[id]/texts`, `listings/[id]/message-options`, `listings/[id]/ai-draft` |
-| Agents | `GET agents`, `GET agents/[id]`, `agents/[id]/interactions`, `agents/[id]/texts`, `agents/[id]/snooze`, `agents/by-phone?phone=` (the agent and market for a number, `lib/agentMarket.ts`; unknown number → market by area code, else null), `caller-id` |
+| Agents | `GET agents`, `GET agents/[id]`, `agents/[id]/interactions`, `agents/[id]/texts`, `agents/[id]/snooze`, `agents/by-phone?phone=` (the agent and market for a number, `lib/agentMarket.ts`; unknown number → market by area code, else null), `caller-id`; PATCH `agents/[id]` also takes `avgListingsPerYear`/`avgListingPrice`/`avgDaysBetweenListings` (non-negative ints, null clears; zod) |
 | Messages | `GET messages`, `messages/search?q=` (history by name or phone digits, all time), `messages/[id]`, `messages/[id]/reply`, `messages/[id]/samples`, `messages/[id]/quick-actions/[presetId]`, `presets`, `presets/[id]/variants` |
-| Bookings | `GET bookings` (buckets), `bookings/[id]`, `bookings/[id]/shot`, `bookings/[id]/complete`, `bookings/[id]/reopen`, `bookings/[id]/invoice`, `bookings/[id]/invoice-sent`, `bookings/[id]/airspace`, `bookings/gallery-visits` |
+| Bookings | `GET bookings` (buckets), `bookings/[id]`, `bookings/[id]/shot`, `bookings/[id]/complete`, `bookings/[id]/reopen`, `bookings/[id]/invoice`, `bookings/[id]/invoice-sent`, `bookings/[id]/airspace`, `bookings/gallery-visits`; PATCH `bookings/[id]` takes `dateTentative`, `dropboxFolderLink`, and the booleans `showcase`/`stagingRequestsEnabled`/`hidePayOnline` (a body of only those booleans skips the full rewrite) |
 | Schedule | `GET schedule`, `reminders`, `reminders/[id]`, `reminders/[id]/done`, `schedule/follow-ups/[listingId]/dismiss` and `/restore` |
 | Activity | `GET activity` (read-only; `?days=` default 14, `?agent=` name filter): one timeline across interactions, message sends/responds, gallery views, portfolio sessions/events and booking milestones, plus attention items — invoices waiting for payment with each job's last gallery view, jobs shot but not invoiced, and open reminders. No pipeline, follow-up feeds or reply triage. For the assistant's periodic check-ins. |
 | Follow Up | `GET follow-up` (feeds, stats, day/week counter) |
@@ -416,10 +416,12 @@ market (listings found and open, cold texts sent → replied → interested
 with reply rate from `computeFunnelSplit` over 30 days, bookings, revenue,
 shooter cost and margin over 28 days; `killFlag` at `KILL_MIN_SENDS` 50+
 sends under `KILL_REPLY_RATE` 5%, a placeholder for Lukas to tune), a card
-per market (edit, status, add a town by geocoding it), New market, and the
-shooters list with rate cards. Actions in `src/app/markets/actions.ts`
-(`saveMarket`, `setMarketStatus`, `addMarketTown`, `saveShooter`); nothing
-deletes a market or a shooter.
+per market (status, prices, placed shooters) that opens `/markets/<key>`
+(header, area, pricing, shooters, phones, outreach, leads and ingest, each
+with its own Edit dialog), New market, and the unplaced shooters list with
+rate cards. Actions in `src/app/markets/actions.ts` (`createMarket`,
+`updateMarketDetail`, `resetMarketPrice`, `updateLine`, `saveShooter`);
+nothing deletes a market or a shooter.
 
 **Adding a market** (no code change, no app update): follow the `new-market`
 skill (`.claude/skills/new-market/SKILL.md`). In short: New market on
@@ -913,7 +915,8 @@ call alone** (hard rule: never flip `auto_send`, queue manual texts to agents,
 or test-send to an agent without his explicit ask).
 
 - **Lines** (`imessage_lines`): one row per automated number, tied to a
-  market. Sacramento's is (916) 820-4640 on its own Apple ID
+  market. Edited per market on `/markets/[key]` (Phones & lines) and all together
+  in the **Texting lines** card on `/settings` (same dialog, plus a market picker). Sacramento's is (916) 820-4640 on its own Apple ID
   (hahn.media.cali@icloud.com, iPhone 12 Pro) signed into the macOS user
   `sender` on Lukas's Mac. 541 and 971 are never automated. Pacing columns:
   `send_days` (0 = Sunday), `send_start_minute`/`send_end_minute` in

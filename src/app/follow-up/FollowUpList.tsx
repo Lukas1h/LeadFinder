@@ -29,7 +29,7 @@ const isCold = (f: FollowUpFeed) => f.cold === true;
 /**
  * The Follow up page: one tab per feed (feeds/index.ts), each showing how
  * many are in it, plus "Coming up" for everyone not due yet. The tab is in
- * the URL (?feed=) so coming back from the photo editor lands on the same one.
+ * the URL (?feed=) so coming back to the page lands on the same one.
  */
 export function FollowUpList({
   feeds,

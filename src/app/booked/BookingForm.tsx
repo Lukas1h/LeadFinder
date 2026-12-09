@@ -58,8 +58,8 @@ function toLineItemRows(lineItems: { description: string; amount: number }[]): L
 
 /**
  * Create-or-edit booking dialog. Two ways in:
- *  - Create: pass `listingId` (+ optional trigger) from the Pipeline "Mark
- *    booked" action or a listing's "New booking" (reshoot) button; pass
+ *  - Create: pass `listingId` (+ optional trigger) from the listing modal's
+ *    "Mark booked" action or a listing's "New booking" (reshoot) button; pass
  *    neither listingId nor booking for the standalone /booked page's "New
  *    booking" (isManual — plain address/city/state inputs instead of a
  *    listing reference).

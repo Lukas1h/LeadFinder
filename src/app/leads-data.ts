@@ -170,8 +170,8 @@ export async function getLeadsBoard(options?: { cardPhotosOnly?: boolean; market
     shotAddresses(),
     countNewAgentsToday(mk),
   ]);
-  // A listing with a message waiting in the Queue has been handled — it lives
-  // in the Pipeline's Queued section until that message is sent (see
+  // A listing with a message waiting in the queue has been handled — it is
+  // hidden from the Leads board until that message is sent or removed (see
   // getQueuedListingIds).
   const queuedCount = leads.filter((l) => queuedIds.has(l.id)).length;
   const openLeads = leads.filter((l) => !queuedIds.has(l.id));

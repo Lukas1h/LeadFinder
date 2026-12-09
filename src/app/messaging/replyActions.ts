@@ -359,7 +359,6 @@ function revalidateAll() {
   revalidatePath("/messaging");
   revalidatePath("/agents");
   revalidatePath("/");
-  revalidatePath("/pipeline");
 }
 
 /** The market an agent works in (lib/agentMarket.ts), for a conversation with no listing. */

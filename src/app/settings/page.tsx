@@ -15,6 +15,9 @@ import { EmailAccountsCard } from "./EmailAccountsCard";
 import { NotificationsCard } from "./NotificationsCard";
 import { FollowUpSettingsCard } from "./FollowUpSettingsCard";
 import { ImportShortcutCard } from "./ImportShortcutCard";
+import { TextingLinesCard } from "./TextingLinesCard";
+import { loadLines } from "@/app/markets/data";
+import { getMarkets } from "@/lib/marketsData";
 import { Button } from "@/components/ui/button";
 import { SettingsSkeleton } from "./loading";
 
@@ -38,11 +41,13 @@ async function SettingsContent() {
   const envSenderEmail = process.env.ICLOUD_EMAIL ?? null;
   // Independent of each other, so run them concurrently instead of paying
   // for a DB round trip followed by a separate Zillapi round trip.
-  const [sources, usage, followUpAfterDays, mailboxes] = await Promise.all([
+  const [sources, usage, followUpAfterDays, mailboxes, lines, mk] = await Promise.all([
     db.select().from(searchSources).orderBy(desc(searchSources.createdAt)),
     fetchAccountUsage(),
     getFollowUpAfterDays(),
     listMailboxes(),
+    loadLines(),
+    getMarkets(),
   ]);
 
   const totalCount = sources.length + (inboxAddress ? 1 : 0);
@@ -72,6 +77,8 @@ async function SettingsContent() {
       <EmailAccountsCard accounts={mailboxes} envFallbackEmail={envSenderEmail} />
 
       <FollowUpSettingsCard followUpAfterDays={followUpAfterDays} />
+
+      <TextingLinesCard lines={lines} markets={mk.all.map((m) => ({ key: m.key, label: m.label }))} />
 
       <header className="mb-4 flex items-end justify-between gap-4 flex-wrap">
         <h2 className="text-xl font-semibold tracking-tight text-foreground -mb-2">Sources</h2>

@@ -28,6 +28,12 @@ struct Agent: Codable, Sendable, Identifiable, Hashable {
     var relistedAfterContactAt: String?
     var relistedCount: Int?
     var portfolioEngagement: String?
+    /// The web's listing averages (hand-entered or from listings): volume per
+    /// year, average price in dollars, days between listings. Nil when unknown
+    /// or from an older server.
+    var avgListingsPerYear: Int?
+    var avgListingPrice: Int?
+    var avgDaysBetweenListings: Int?
 
     var displayName: String { name?.nilIfBlank ?? "Unknown agent" }
     var signals: AgentSignals {
@@ -503,6 +509,10 @@ struct Booking: Codable, Sendable, Identifiable, Hashable {
     var showcase: Bool?
 
     var isShowcase: Bool { showcase ?? false }
+    /// Client gallery switches: the "Request virtual staging" button, and
+    /// hiding "Pay online" on the gallery and invoice. Nil from an older cache.
+    var stagingRequestsEnabled: Bool?
+    var hidePayOnline: Bool?
 
     var addressLine: String {
         [address, city, state].compactMap { $0?.nilIfBlank }.joined(separator: ", ")

@@ -480,6 +480,28 @@ actor APIClient {
         var relationshipStatus: String
         var brokerage: String
         var notes: String
+        /// The listing averages; nil clears one (sent as null).
+        var avgListingsPerYear: Int?
+        var avgListingPrice: Int?
+        var avgDaysBetweenListings: Int?
+
+        private enum CodingKeys: String, CodingKey {
+            case name, phone, email, relationshipStatus, brokerage, notes
+            case avgListingsPerYear, avgListingPrice, avgDaysBetweenListings
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(phone, forKey: .phone)
+            try c.encode(email, forKey: .email)
+            try c.encode(relationshipStatus, forKey: .relationshipStatus)
+            try c.encode(brokerage, forKey: .brokerage)
+            try c.encode(notes, forKey: .notes)
+            try c.encode(avgListingsPerYear, forKey: .avgListingsPerYear)
+            try c.encode(avgListingPrice, forKey: .avgListingPrice)
+            try c.encode(avgDaysBetweenListings, forKey: .avgDaysBetweenListings)
+        }
     }
 
     /// The web's Edit form. The server validates (a phone or an email is
@@ -524,10 +546,18 @@ actor APIClient {
         var logisticsHours: Double?
         /// Nil leaves it as is.
         var showcase: Bool? = nil
+        /// The date is a placeholder (tentative). Nil leaves it as is.
+        var dateTentative: Bool? = nil
+        /// Edit only; "" clears it, nil leaves it as is.
+        var dropboxFolderLink: String? = nil
+        /// Client gallery switches. Nil leaves them as they are.
+        var stagingRequestsEnabled: Bool? = nil
+        var hidePayOnline: Bool? = nil
 
         private enum CodingKeys: String, CodingKey {
             case address, city, state, contactName, contactPhone, jobDate, lockboxCode, notes, invoiceNote
             case lineItems, editingHours, shootingHours, logisticsHours, showcase
+            case dateTentative, dropboxFolderLink, stagingRequestsEnabled, hidePayOnline
         }
 
         func encode(to encoder: Encoder) throws {
@@ -550,6 +580,10 @@ actor APIClient {
             try c.encodeIfPresent(shootingHours, forKey: .shootingHours)
             try c.encodeIfPresent(logisticsHours, forKey: .logisticsHours)
             try c.encodeIfPresent(showcase, forKey: .showcase)
+            try c.encodeIfPresent(dateTentative, forKey: .dateTentative)
+            try c.encodeIfPresent(dropboxFolderLink, forKey: .dropboxFolderLink)
+            try c.encodeIfPresent(stagingRequestsEnabled, forKey: .stagingRequestsEnabled)
+            try c.encodeIfPresent(hidePayOnline, forKey: .hidePayOnline)
         }
     }
 

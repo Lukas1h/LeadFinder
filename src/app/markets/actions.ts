@@ -9,7 +9,7 @@ import { imessageLines, markets, pricingTemplates, shooters } from "@/db/schema"
 import type { PortfolioPrices } from "@/lib/portfolioPrices";
 import type { ShooterRates } from "@/db/schema";
 import { geocodeAddress } from "@/lib/geocode";
-import { DEFAULT_DRIVE, stateName, type MarketKind, type MarketStatus } from "@/lib/markets";
+import { DEFAULT_DRIVE } from "@/lib/markets";
 import { normalizePhone, EMAIL_RE } from "@/lib/normalize";
 import { cleanPortfolioPrices } from "@/lib/portfolioPrices";
 
@@ -52,12 +52,6 @@ const lngSchema = z
   .min(-180, "Longitude must be between -180 and 180")
   .max(180, "Longitude must be between -180 and 180");
 
-const keySchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(/^[a-z0-9_]+$/, "Key: lowercase letters, digits and underscores only");
-
 const stateSchema = z
   .string()
   .trim()
@@ -79,77 +73,11 @@ const timeZoneSchema = z
     }
   }, "Unknown time zone (e.g. America/Los_Angeles)");
 
-const priceField = z.number().nonnegative("Prices can't be negative").optional();
-const pricesSchema = z.object({
-  photo: priceField,
-  drone: priceField,
-  floorPlans: priceField,
-  staging: priceField,
-  twilight: priceField,
-  video: priceField,
-  bundle: priceField,
-  socialEdit: priceField,
-  fullPackage: priceField,
-});
-
-const marketInputSchema = z.object({
-  key: keySchema,
-  label: z.string().trim().min(1, "Give the market a label").optional(),
-  /** Only honoured on create: local and regional are built in, and a row's kind never changes. */
-  kind: z.enum(["local", "regional", "shooter"]).optional(),
-  status: statusSchema.optional(),
-  sortOrder: z.number().int().optional(),
-  state: stateSchema.optional(),
-  states: z.array(stateSchema).optional(),
-  timeZone: timeZoneSchema.optional(),
-  base: z
-    .object({
-      name: z.string().trim().min(1, "The base town needs a name"),
-      lat: latSchema.optional(),
-      lng: lngSchema.optional(),
-    })
-    .nullish(),
-  pointArea: z
-    .object({
-      radiusMiles: z.number().positive("The point area needs a radius in miles"),
-      minLat: latSchema.optional(),
-      maxLat: latSchema.optional(),
-      minLng: lngSchema.optional(),
-      maxLng: lngSchema.optional(),
-    })
-    .nullish(),
-  /** Town → [lat, lng]; keys are lowercased here, so the form can send any case. */
-  cities: z.record(z.string().min(1), z.tuple([latSchema, lngSchema])).optional(),
-  areaCodes: z
-    .array(z.string().trim().regex(/^\d{3}$/, "Area codes are three digits"))
-    .optional(),
-  drive: z
-    .object({
-      startMinutes: z.number().nonnegative(),
-      minutesPerMile: z.number().nonnegative(),
-    })
-    .optional(),
-  areaPhrase: z.string().trim().nullish(),
-  /** Town → its own {{area}} wording; keys lowercased, blank wordings dropped. */
-  townPhrases: z.record(z.string(), z.string()).optional(),
-  portfolioArea: z.string().trim().nullish(),
-  pageLocation: z.string().trim().nullish(),
-  vcardCity: z.string().trim().nullish(),
-  vcardNote: z.string().trim().nullish(),
-  jobsPerWeek: z.number().nonnegative("Jobs a week can't be negative").optional(),
-  prices: pricesSchema.optional(),
-  listingsStreetOnly: z.boolean().optional(),
-  testimonialNameOnly: z.boolean().optional(),
-  notes: z.string().trim().nullish(),
-});
-
-export type MarketInput = z.input<typeof marketInputSchema>;
-
 /**
- * A town name is all the geocoder (lib/geocode.ts) gets for a market's base or
- * a town added by name. There is no town-only helper there: geocodeAddress's
- * Nominatim fallback resolves "Portland, OR" fine, and a miss returns null so
- * the caller can ask for lat/lng instead of guessing.
+ * A town name is all the geocoder (lib/geocode.ts) gets for a market's base.
+ * There is no town-only helper there: geocodeAddress's Nominatim fallback
+ * resolves "Portland, OR" fine, and a miss returns null so the caller can ask
+ * for lat/lng instead of guessing.
  */
 async function geocodeTown(name: string, state: string): Promise<{ lat: number; lng: number } | null> {
   const point = await geocodeAddress({ street: name, state });
@@ -167,174 +95,6 @@ function cleanTownPhrases(phrases: Record<string, string>): Record<string, strin
       .map(([town, phrase]) => [town.trim().toLowerCase(), phrase.trim()])
       .filter(([town, phrase]) => town && phrase)
   );
-}
-
-/**
- * Creates a shooter market, or updates an existing row by its key (the key is
- * immutable). Local and regional are built in and can't be created; their rows
- * can still be edited, but their kind never changes.
- */
-export async function saveMarket(input: MarketInput): Promise<{ error?: string }> {
-  const parsed = marketInputSchema.safeParse(input);
-  if (!parsed.success) return { error: firstError(parsed.error) };
-  const m = parsed.data;
-
-  const [existing] = await db.select().from(markets).where(eq(markets.key, m.key));
-  if (!existing && (m.kind ?? "shooter") !== "shooter") {
-    return { error: "Local and regional markets are built in — only shooter markets can be added." };
-  }
-
-  const kind: MarketKind = existing ? (existing.kind as MarketKind) : "shooter";
-  const state = m.state ?? existing?.state ?? "OR";
-
-  // A base with a name but no coordinates is geocoded once, here, and stored.
-  const incomingBase = m.base === undefined ? (existing?.base ?? null) : m.base;
-  let base: { name: string; lat: number; lng: number } | null = null;
-  if (incomingBase) {
-    if (incomingBase.lat != null && incomingBase.lng != null) {
-      base = { name: incomingBase.name, lat: incomingBase.lat, lng: incomingBase.lng };
-    } else {
-      const point = await geocodeTown(incomingBase.name, state);
-      if (!point) {
-        return {
-          error: `Couldn't find ${incomingBase.name}, ${stateName(state)}. Enter the base town's latitude and longitude.`,
-        };
-      }
-      base = { name: incomingBase.name, ...point };
-    }
-  }
-  const pointArea = m.pointArea === undefined ? (existing?.pointArea ?? null) : m.pointArea;
-
-  if (kind === "shooter" && !base) return { error: "A shooter market needs a base town." };
-  if (kind === "shooter" && (!pointArea || !(pointArea.radiusMiles > 0))) {
-    return { error: "A shooter market needs a point-area radius (radiusMiles)." };
-  }
-
-  if (!existing) {
-    if (!m.label) return { error: "Give the market a label" };
-    const name = base!.name;
-    await db.insert(markets).values({
-      key: m.key,
-      label: m.label,
-      kind: "shooter",
-      status: m.status ?? "testing",
-      sortOrder: m.sortOrder ?? 100,
-      state,
-      states: m.states ?? [],
-      timeZone: m.timeZone ?? "America/Los_Angeles",
-      base,
-      cities: lowercaseCities(m.cities ?? {}),
-      pointArea,
-      areaCodes: m.areaCodes ?? [],
-      drive: m.drive ?? DEFAULT_DRIVE,
-      // A blank wording is filled from the base town, so a new market reads
-      // right before Lukas has typed any of it.
-      areaPhrase: text(m.areaPhrase) ?? `in the ${name} area`,
-      townPhrases: cleanTownPhrases(m.townPhrases ?? {}),
-      portfolioArea: text(m.portfolioArea) ?? `the ${name} area`,
-      pageLocation: text(m.pageLocation) ?? `${name}, ${stateName(state)}`,
-      vcardCity: text(m.vcardCity) ?? name,
-      vcardNote: text(m.vcardNote),
-      jobsPerWeek: m.jobsPerWeek ?? 0,
-      prices: cleanPortfolioPrices(m.prices),
-      listingsStreetOnly: m.listingsStreetOnly ?? false,
-      testimonialNameOnly: m.testimonialNameOnly ?? false,
-      launchedAt: new Date(),
-      notes: text(m.notes),
-    });
-    revalidateMarkets();
-    return {};
-  }
-
-  await db
-    .update(markets)
-    .set(
-      compact({
-        label: m.label,
-        status: m.status,
-        sortOrder: m.sortOrder,
-        state: m.state,
-        states: m.states,
-        timeZone: m.timeZone,
-        base: m.base === undefined ? undefined : base,
-        cities: m.cities === undefined ? undefined : lowercaseCities(m.cities),
-        pointArea: m.pointArea === undefined ? undefined : m.pointArea,
-        areaCodes: m.areaCodes,
-        drive: m.drive,
-        areaPhrase: m.areaPhrase === undefined ? undefined : text(m.areaPhrase),
-        townPhrases: m.townPhrases === undefined ? undefined : cleanTownPhrases(m.townPhrases),
-        portfolioArea: m.portfolioArea === undefined ? undefined : text(m.portfolioArea),
-        pageLocation: m.pageLocation === undefined ? undefined : text(m.pageLocation),
-        vcardCity: m.vcardCity === undefined ? undefined : text(m.vcardCity),
-        vcardNote: m.vcardNote === undefined ? undefined : text(m.vcardNote),
-        jobsPerWeek: m.jobsPerWeek,
-        prices: m.prices === undefined ? undefined : cleanPortfolioPrices(m.prices),
-        listingsStreetOnly: m.listingsStreetOnly,
-        testimonialNameOnly: m.testimonialNameOnly,
-        notes: m.notes === undefined ? undefined : text(m.notes),
-        updatedAt: new Date(),
-      })
-    )
-    .where(eq(markets.key, m.key));
-  revalidateMarkets();
-  return {};
-}
-
-/**
- * Moves a market through its lifecycle. Killing stamps killedAt (and reviving
- * clears it); a market that never launched gets launchedAt the first time it
- * goes live, so "days live" starts when outreach did, not when the row was made.
- */
-export async function setMarketStatus(key: string, status: MarketStatus): Promise<{ error?: string }> {
-  const parsed = z.object({ key: z.string().trim().min(1), status: statusSchema }).safeParse({ key, status });
-  if (!parsed.success) return { error: firstError(parsed.error) };
-
-  const [row] = await db.select().from(markets).where(eq(markets.key, parsed.data.key));
-  if (!row) return { error: "No market with that key" };
-
-  const now = new Date();
-  const live = status === "testing" || status === "active";
-  await db
-    .update(markets)
-    .set({
-      status,
-      killedAt: status === "killed" ? now : null,
-      launchedAt: row.launchedAt ?? (live ? now : null),
-      updatedAt: now,
-    })
-    .where(eq(markets.key, row.key));
-  revalidateMarkets();
-  return {};
-}
-
-/**
- * Adds one town to a shooter market by name. The town list is what places a
- * listing before its geocode is consulted, so a miss here must not save a
- * bogus town with a made-up centre: the geocode either answers or the town
- * isn't added.
- */
-export async function addMarketTown(key: string, town: string): Promise<{ error?: string }> {
-  const name = town.trim();
-  if (!name) return { error: "Enter a town name" };
-
-  const [row] = await db
-    .select({ key: markets.key, state: markets.state, cities: markets.cities })
-    .from(markets)
-    .where(eq(markets.key, key));
-  if (!row) return { error: "No market with that key" };
-
-  const point = await geocodeTown(name, row.state);
-  if (!point) return { error: `Couldn't find ${name}, ${stateName(row.state)}. Check the spelling.` };
-
-  await db
-    .update(markets)
-    .set({
-      cities: { ...(row.cities ?? {}), [name.toLowerCase()]: [point.lat, point.lng] },
-      updatedAt: new Date(),
-    })
-    .where(eq(markets.key, row.key));
-  revalidateMarkets();
-  return {};
 }
 
 const rateField = z.number().nonnegative("Rates can't be negative").optional();

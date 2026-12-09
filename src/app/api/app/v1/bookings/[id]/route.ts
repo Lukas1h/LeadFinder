@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAppAuth } from "@/lib/appApiAuth";
-import { deleteBooking, getBookingWithDetails, getGalleryActivity, setBookingShowcase, updateBooking } from "@/app/booked/actions";
+import { deleteBooking, getBookingWithDetails, getGalleryActivity, setBookingShowcase, setHidePayOnline, setStagingRequestsEnabled, updateBooking } from "@/app/booked/actions";
 import { applyDateTentative, setBookingStage } from "@/lib/bookingStage";
 import { BOOKING_STAGES, isBookingStage } from "@/lib/bookingStages";
 import { setBookingEditor, setBookingShooter } from "@/lib/shooters";
@@ -63,13 +63,20 @@ export const PATCH = withErrors(async (req: Request, { params }: { params: Promi
   if (body.stage !== undefined && !isBookingStage(body.stage)) {
     return badRequest(`stage must be one of: ${BOOKING_STAGES.join(", ")}`);
   }
-  if (body.showcase !== undefined && typeof body.showcase !== "boolean") {
-    throw new BadBody("showcase must be true or false");
+  const FLAGS = ["showcase", "stagingRequestsEnabled", "hidePayOnline"] as const;
+  for (const f of FLAGS) {
+    if (body[f] !== undefined && typeof body[f] !== "boolean") throw new BadBody(`${f} must be true or false`);
   }
-  // A bare showcase toggle (the app's "Show this shoot" switch) skips the full
-  // rewrite: it's one flag, not an edit of the booking.
-  if (typeof body.showcase === "boolean" && Object.keys(body).length === 1) {
-    await setBookingShowcase(id, body.showcase);
+  const applyFlags = async () => {
+    if (typeof body.showcase === "boolean") await setBookingShowcase(id, body.showcase);
+    if (typeof body.stagingRequestsEnabled === "boolean") await setStagingRequestsEnabled(id, body.stagingRequestsEnabled);
+    if (typeof body.hidePayOnline === "boolean") await setHidePayOnline(id, body.hidePayOnline);
+  };
+  // Bare switch toggles (showcase, staging requests, hide pay online) skip the
+  // full rewrite: they're flags, not an edit of the booking.
+  const keys = Object.keys(body);
+  if (keys.length > 0 && keys.every((k) => (FLAGS as readonly string[]).includes(k))) {
+    await applyFlags();
     const toggled = await getBookingWithDetails(id);
     return NextResponse.json({ ok: true, booking: toggled ? bookingJson(toggled, mk) : null });
   }
@@ -108,8 +115,9 @@ export const PATCH = withErrors(async (req: Request, { params }: { params: Promi
   });
   if (result.error) return badRequest(result.error);
 
-  // The showcase flag: a shoot worth showing other agents (portfolio pages).
-  if (typeof body.showcase === "boolean") await setBookingShowcase(id, body.showcase);
+  // The switches: showcase (a shoot worth showing other agents), the gallery's
+  // staging-request button, and hiding "Pay online".
+  await applyFlags();
 
   // The tentative checkbox flips tentative ⇄ scheduled on a job still to
   // shoot; an explicit stage then sets the state outright.

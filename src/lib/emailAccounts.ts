@@ -4,12 +4,6 @@ import { db } from "@/db";
 import { emailAccounts } from "@/db/schema";
 import { decryptSecret } from "@/lib/secretBox";
 
-// Re-exported so callers get the presets from one place; the definitions
-// live in the client-safe module (this one opens the DB and imports
-// nodemailer, which a client component must not pull into its bundle).
-export { MAIL_PROVIDERS, providerById } from "@/lib/mailProviders";
-export type { MailProviderId } from "@/lib/mailProviders";
-
 /**
  * The sending accounts in email_accounts, and which one outbound mail goes
  * from. Read by src/lib/mailer.ts on every send — this module is the only

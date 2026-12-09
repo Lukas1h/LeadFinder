@@ -57,13 +57,6 @@ export function daysSince(date: Date): number {
   return Math.floor((Date.now() - date.getTime()) / (1000 * 60 * 60 * 24));
 }
 
-/** Wraps the Date.now() comparison in a helper so callers can use it inside
- * useMemo/render without tripping the "impure function during render" lint
- * — same reason daysSince above works there today. */
-export function isDue(date: Date): boolean {
-  return date.getTime() <= Date.now();
-}
-
 /** "5415551234" / "+15415551234" -> "(541) 555-1234". Falls back to the raw string for anything else. */
 export function formatPhone(phone: string | null): string | null {
   if (!phone) return null;

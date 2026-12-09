@@ -11,9 +11,9 @@ import { FollowUpList } from "./FollowUpList";
 
 /**
  * Everyone Lukas knows who is due to hear from him, as feeds: one tab per
- * reason or offer (see feeds/index.ts and getFollowUpBoard). Its own page so it can take Pipeline's
- * place next to Leads on mobile — the work is keeping relationships warm now,
- * not moving properties through stages.
+ * reason or offer (see feeds/index.ts and getFollowUpBoard). Its own page so
+ * following up sits next to Leads on mobile — the work is keeping
+ * relationships warm now, not moving properties through stages.
  */
 export default function FollowUpPage() {
   return (
