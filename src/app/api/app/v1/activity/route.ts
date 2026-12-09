@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
-import { desc, eq, gte, inArray, isNull, max, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, max, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentInteractions,
   agents,
   bookings,
   galleryViews,
+  imessageMessages,
+  imessageOutbox,
   listings,
   messagePresets,
   messageSends,
@@ -13,10 +15,14 @@ import {
   portfolioLinks,
   portfolioSessions,
   reminders,
+  replyRuns,
 } from "@/db/schema";
 import { requireAppAuth } from "@/lib/appApiAuth";
 import { groupBookings, loadBookingsWithDetails } from "@/app/booked/data";
 import { parseUserAgent } from "@/lib/galleryViews";
+import type { RenderedCandidate, RenderedReplyStep } from "@/lib/autoReply/types";
+import { PORTFOLIO_LINK_PLACEHOLDER } from "@/lib/messageTemplate";
+import { portfolioUrl } from "@/lib/portfolioLink";
 
 /**
  * One glance at everything that has actually happened lately, for the
@@ -32,12 +38,15 @@ import { parseUserAgent } from "@/lib/galleryViews";
  * - portfolio-page history: portfolio_sessions (a visit, with time on page
  *   and scroll) and portfolio_events (save_contact, book_shoot, …)
  * - booking milestones: shot, invoice sent, paid, completed
+ * - auto-reply lifecycle: reply_runs joined to the outbox rows and messages
+ *   they produced (scheduled, sent, cancelled, needs attention, and a failed
+ *   outbox row whose run itself didn't fail)
  *
- * Plus an `attention` section for the two things that stall without a
- * nudge and that the activity alone doesn't surface: invoices out but not
- * paid (with each job's last gallery view, so "has she even looked?" is
- * answered in the same call) and jobs shot but not invoiced yet. Open
- * reminders are included for the same reason.
+ * Plus an `attention` section for the things that stall without a nudge and
+ * that the activity alone doesn't surface: invoices out but not paid (with
+ * each job's last gallery view, so "has she even looked?" is answered in the
+ * same call), jobs shot but not invoiced yet, and auto-reply runs currently
+ * flagged for Lukas. Open reminders are included for the same reason.
  *
  * Read-only. Nothing here sends, schedules or otherwise contacts anyone.
  *
@@ -69,6 +78,14 @@ type ActivityItem = {
   listingId: string | null;
   title: string;
   detail: string | null;
+  /** Auto-reply items only: the reply_runs row this event belongs to. */
+  runId?: string;
+  /** Auto-reply items only: the phone/handle the reply goes to. */
+  handle?: string;
+  /** A "scheduled" item's exact send instant (reply_runs.scheduled_for). */
+  sendAt?: Date | null;
+  /** Auto-reply items only: the messages exactly as they (will) send, one per text/email. */
+  parts?: string[];
 };
 
 function item(
@@ -84,6 +101,68 @@ function item(
   return { kind, at, agentId, agentName, bookingId, listingId, title, detail };
 }
 
+/** reply_runs.candidates as stored: rendered steps only (lib/autoReply/dispatch.ts reads it the same way). */
+function parseCandidates(value: unknown): RenderedCandidate[] {
+  if (Array.isArray(value)) return value as RenderedCandidate[];
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return Array.isArray(parsed) ? (parsed as RenderedCandidate[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/**
+ * The exact messages of a rendered text step, mirroring dispatch.ts: parts
+ * when the run has them, else the old joined-text split on blank lines.
+ */
+function stepParts(step: Extract<RenderedReplyStep, { type: "text" }>): string[] {
+  const parts = (step as { parts?: unknown }).parts;
+  if (Array.isArray(parts)) {
+    const clean = parts.filter((part): part is string => typeof part === "string" && !!part.trim());
+    if (clean.length > 0) return clean;
+  }
+  if (typeof step.text !== "string") return [];
+  return step.text
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/**
+ * What the chosen candidate sends, in order: every text step's parts, plus an
+ * "Email: {subject}" line per email step. The stored PORTFOLIO_LINK_PLACEHOLDER
+ * sentinel is shown as the agent's current page URL when they have one, else
+ * as the words the renderer itself uses for a preview ("your portfolio link");
+ * this feed is read-only and never creates the page a send would create.
+ */
+function autoReplyMessages(run: { chosenIndex: number | null; candidates: unknown }, agentUrl: string | null): string[] {
+  const candidates = parseCandidates(run.candidates);
+  const chosen = run.chosenIndex == null ? null : candidates[run.chosenIndex] ?? null;
+  if (!chosen) return [];
+  const link = agentUrl ?? "your portfolio link";
+  const messages: string[] = [];
+  for (const step of chosen.steps) {
+    if (step.type === "text") {
+      for (const part of stepParts(step)) messages.push(part.split(PORTFOLIO_LINK_PLACEHOLDER).join(link));
+    } else if (step.type === "email") {
+      messages.push(`Email: ${step.subject}`);
+    }
+  }
+  return messages;
+}
+
+/** Newest-first, inside the `days` window, capped like every other section. */
+function capItems(list: ActivityItem[], since: Date): ActivityItem[] {
+  return list
+    .filter((e) => e.at != null && e.at >= since)
+    .sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0))
+    .slice(0, SECTION_LIMIT);
+}
+
 function daysBetween(from: Date, to: Date): number {
   return Math.max(0, Math.floor((to.getTime() - from.getTime()) / DAY_MS));
 }
@@ -97,7 +176,8 @@ export async function GET(req: Request) {
   if (denied) return denied;
 
   const url = new URL(req.url);
-  const parsedDays = Number(url.searchParams.get("days"));
+  const rawDays = url.searchParams.get("days");
+  const parsedDays = rawDays == null ? NaN : Number(rawDays);
   const days = Number.isFinite(parsedDays) ? Math.min(MAX_DAYS, Math.max(1, Math.floor(parsedDays))) : DEFAULT_DAYS;
   const agentFilter = url.searchParams.get("agent")?.trim() || null;
   const since = new Date(Date.now() - days * DAY_MS);
@@ -119,6 +199,8 @@ export async function GET(req: Request) {
     bookingDetails,
     reminderRows,
     lastGalleryRows,
+    replyRunRows,
+    flaggedRunRows,
   ] = await Promise.all([
     db
       .select({
@@ -242,6 +324,54 @@ export async function GET(req: Request) {
       })
       .from(galleryViews)
       .groupBy(galleryViews.bookingId),
+    // Auto-reply lifecycle: every run touched inside the window, by any of its
+    // three timestamps (a run created before it can still be scheduled now).
+    // Do_NOT_CONTACT, shadow and awaiting-approval runs have nothing to show
+    // on the timeline and are filtered out below.
+    db
+      .select({
+        id: replyRuns.id,
+        status: replyRuns.status,
+        mode: replyRuns.mode,
+        handle: replyRuns.handle,
+        agentId: replyRuns.agentId,
+        agentName: agents.name,
+        candidates: replyRuns.candidates,
+        chosenIndex: replyRuns.chosenIndex,
+        flagReason: replyRuns.flagReason,
+        scheduledFor: replyRuns.scheduledFor,
+        decidedAt: replyRuns.decidedAt,
+        createdAt: replyRuns.createdAt,
+      })
+      .from(replyRuns)
+      .leftJoin(agents, eq(agents.id, replyRuns.agentId))
+      .where(
+        or(
+          gte(replyRuns.createdAt, since),
+          gte(replyRuns.decidedAt, since),
+          gte(replyRuns.scheduledFor, since),
+        ),
+      )
+      .orderBy(desc(replyRuns.createdAt))
+      .limit(SECTION_LIMIT * 4),
+    // Currently flagged runs, for the attention section. Not windowed: a reply
+    // that still needs Lukas does not stop needing him after a fortnight.
+    db
+      .select({
+        id: replyRuns.id,
+        agentId: replyRuns.agentId,
+        agentName: agents.name,
+        handle: replyRuns.handle,
+        mode: replyRuns.mode,
+        flagReason: replyRuns.flagReason,
+        decidedAt: replyRuns.decidedAt,
+        scheduledFor: replyRuns.scheduledFor,
+      })
+      .from(replyRuns)
+      .leftJoin(agents, eq(agents.id, replyRuns.agentId))
+      .where(eq(replyRuns.status, "flagged"))
+      .orderBy(desc(replyRuns.decidedAt), desc(replyRuns.createdAt))
+      .limit(SECTION_LIMIT),
   ]);
 
   const gallery = galleryRows
@@ -324,8 +454,207 @@ export async function GET(req: Request) {
     .filter((r) => agentNameMatches(r.agentName))
     .map((r) => ({ ...r, overdue: r.date < now.toISOString().slice(0, 10) }));
 
+  // Auto-reply lifecycle, all derived from reply_runs and the rows it wrote:
+  // no extra storage. Runs are read first so the outbox rows and portfolio
+  // links can be fetched for exactly those runs/agents.
+  const autoRuns = replyRunRows.filter((r) => agentNameMatches(r.agentName));
+  const autoRunIds = autoRuns.map((r) => r.id);
+  const outboxRows =
+    autoRunIds.length > 0
+      ? await db
+          .select({
+            id: imessageOutbox.id,
+            replyRunId: imessageOutbox.replyRunId,
+            status: imessageOutbox.status,
+            error: imessageOutbox.error,
+            createdAt: imessageOutbox.createdAt,
+            sentAt: imessageOutbox.sentAt,
+          })
+          .from(imessageOutbox)
+          .where(inArray(imessageOutbox.replyRunId, autoRunIds))
+      : [];
+  const autoOutboxIds = outboxRows.map((r) => r.id);
+  // When each outbox row's outbound messages actually landed, from the Mac's
+  // own Messages database (the bridge's ingest) — the truest send time there is.
+  const messageTimes =
+    autoOutboxIds.length > 0
+      ? await db
+          .select({ outboxId: imessageMessages.outboxId, lastSentAt: max(imessageMessages.sentAt) })
+          .from(imessageMessages)
+          .where(and(inArray(imessageMessages.outboxId, autoOutboxIds), eq(imessageMessages.direction, "out")))
+          .groupBy(imessageMessages.outboxId)
+      : [];
+  const autoAgentIds = [...new Set(autoRuns.map((r) => r.agentId).filter((id): id is string => !!id))];
+  const portfolioRows =
+    autoAgentIds.length > 0
+      ? await db
+          .select({ agentId: portfolioLinks.agentId, slug: portfolioLinks.slug, createdAt: portfolioLinks.createdAt })
+          .from(portfolioLinks)
+          .where(inArray(portfolioLinks.agentId, autoAgentIds))
+          .orderBy(desc(portfolioLinks.createdAt), desc(portfolioLinks.id))
+      : [];
+  // Newest page per agent, the same one a send would put in the text
+  // (lib/portfolioLink.ts newestPortfolioLinkForAgent).
+  const portfolioUrlByAgent = new Map<string, string>();
+  for (const row of portfolioRows) {
+    if (row.agentId && !portfolioUrlByAgent.has(row.agentId)) portfolioUrlByAgent.set(row.agentId, portfolioUrl(row.slug));
+  }
+  const lastMessageAtByOutbox = new Map<string, Date>();
+  for (const row of messageTimes) {
+    if (row.outboxId && row.lastSentAt) lastMessageAtByOutbox.set(row.outboxId, row.lastSentAt);
+  }
+  const outboxByRun = new Map<string, typeof outboxRows>();
+  for (const row of outboxRows) {
+    if (!row.replyRunId) continue;
+    const list = outboxByRun.get(row.replyRunId);
+    if (list) list.push(row);
+    else outboxByRun.set(row.replyRunId, [row]);
+  }
+
+  const autoReplyScheduled: ActivityItem[] = [];
+  const autoReplySent: ActivityItem[] = [];
+  const autoReplyAttention: ActivityItem[] = [];
+  const autoReplyCancelled: ActivityItem[] = [];
+  const autoReplySendFailed: ActivityItem[] = [];
+  const autoRunById = new Map(autoRuns.map((r) => [r.id, r]));
+
+  for (const run of autoRuns) {
+    const rows = outboxByRun.get(run.id) ?? [];
+    const name = run.agentName ?? run.handle;
+    const messages = autoReplyMessages(run, run.agentId ? portfolioUrlByAgent.get(run.agentId) ?? null : null);
+    const parts = messages.length > 0 ? messages : undefined;
+    const detail = messages.length > 0 ? messages.join("\n\n") : null;
+    const shared = { runId: run.id, handle: run.handle, parts };
+
+    // A run that was committed to sending and then sent, failed or was
+    // cancelled still shows the moment it was scheduled. For a still-queued
+    // run decided_at IS that moment (approveRun / trigger's live decision);
+    // dispatch overwrites decided_at with the terminal transition later, so a
+    // finished run uses its first outbox row (the first dispatch attempt,
+    // seconds after the decision) and only then decided_at/created_at.
+    if (run.scheduledFor) {
+      const firstOutboxAt = rows.reduce<Date | null>(
+        (earliest, row) => (!earliest || row.createdAt < earliest ? row.createdAt : earliest),
+        null,
+      );
+      const scheduledAt =
+        run.status === "scheduled" ? run.decidedAt ?? run.createdAt : firstOutboxAt ?? run.decidedAt ?? run.createdAt;
+      autoReplyScheduled.push({
+        ...item("auto_reply_scheduled", scheduledAt, run.agentId, run.agentName, null, null, `Auto reply scheduled · ${name}`, detail),
+        ...shared,
+        // The exact instant it goes out — only while it is still queued.
+        // Dispatch's claim overwrites scheduled_for with its 2-minute lease on
+        // the runs it has touched, so a finished run's original instant is
+        // gone: it gets no sendAt rather than a wrong one (its sent item's
+        // `at` is when it actually went).
+        sendAt: run.status === "scheduled" ? run.scheduledFor : null,
+      });
+    }
+
+    if (run.status === "sent") {
+      // Latest outbound message this run's own outbox rows produced, else the
+      // bridge's own row sent_at, else dispatch's decided_at (written in the
+      // same update that marked the run sent).
+      let sentAt = rows.reduce<Date | null>(
+        (latest, row) => {
+          const at = lastMessageAtByOutbox.get(row.id) ?? row.sentAt ?? null;
+          return at && (!latest || at > latest) ? at : latest;
+        },
+        null,
+      );
+      sentAt ??= run.decidedAt ?? run.createdAt;
+      autoReplySent.push({
+        ...item("auto_reply_sent", sentAt, run.agentId, run.agentName, null, null, `Auto reply sent · ${name}`, detail),
+        ...shared,
+      });
+    }
+
+    if (run.status === "flagged" || run.status === "failed") {
+      autoReplyAttention.push({
+        ...item(
+          "auto_reply_attention",
+          run.decidedAt ?? run.createdAt,
+          run.agentId,
+          run.agentName,
+          null,
+          null,
+          `Auto reply needs you · ${name}`,
+          run.flagReason ?? (run.status === "failed" ? "The send failed." : "Flagged for Lukas."),
+        ),
+        ...shared,
+      });
+    }
+
+    if (run.status === "cancelled") {
+      autoReplyCancelled.push({
+        ...item(
+          "auto_reply_cancelled",
+          run.decidedAt ?? run.createdAt,
+          run.agentId,
+          run.agentName,
+          null,
+          null,
+          `Auto reply cancelled · ${name}`,
+          run.flagReason ?? "Cancelled before sending.",
+        ),
+        ...shared,
+      });
+    }
+  }
+
+  // A failed outbox row is only its own event when the run it belongs to did
+  // not itself fail: a failed run's attention item already says what broke,
+  // and repeating the row error would be the same news twice. Repeats of the
+  // same error within one run collapse to the newest row.
+  const seenFailures = new Set<string>();
+  for (const row of outboxRows) {
+    if (row.status !== "failed" || !row.replyRunId) continue;
+    const run = autoRunById.get(row.replyRunId);
+    if (!run || run.status === "failed") continue;
+    const error = row.error ?? "The send failed.";
+    const key = `${run.id}:${error}`;
+    if (seenFailures.has(key)) continue;
+    seenFailures.add(key);
+    const name = run.agentName ?? run.handle;
+    autoReplySendFailed.push({
+      ...item(
+        "auto_reply_send_failed",
+        row.sentAt ?? row.createdAt,
+        run.agentId,
+        run.agentName,
+        null,
+        null,
+        `Auto reply step failed · ${name}`,
+        error,
+      ),
+      runId: run.id,
+      handle: run.handle,
+      parts: autoReplyMessages(run, run.agentId ? portfolioUrlByAgent.get(run.agentId) ?? null : null),
+    });
+  }
+
+  const flaggedReplies = flaggedRunRows
+    .filter((r) => agentNameMatches(r.agentName))
+    .slice(0, SECTION_LIMIT)
+    .map((r) => ({
+      runId: r.id,
+      agentId: r.agentId,
+      agentName: r.agentName,
+      handle: r.handle,
+      mode: r.mode,
+      reason: r.flagReason,
+      flaggedAt: r.decidedAt,
+      daysSinceFlagged: r.decidedAt ? daysBetween(r.decidedAt, now) : null,
+      scheduledFor: r.scheduledFor,
+    }));
+
   // One timeline, newest first, across every history source.
   const timeline: ActivityItem[] = [
+    ...capItems(autoReplyScheduled, since),
+    ...capItems(autoReplySent, since),
+    ...capItems(autoReplyAttention, since),
+    ...capItems(autoReplyCancelled, since),
+    ...capItems(autoReplySendFailed, since),
     ...interactions.map((r) =>
       item(
         "interaction",
@@ -475,6 +804,7 @@ export async function GET(req: Request) {
       waitingForPayment,
       editing: editingList,
       openReminders,
+      flaggedReplies,
     },
   });
 }
