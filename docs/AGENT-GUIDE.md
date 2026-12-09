@@ -729,9 +729,15 @@ unknown name is rejected when the template is saved)
 | Follow up feeds | `comingSoon`, `priceCut`, `isClient`, `newsKind` (`under_contract` / `pending` / `sold`), `newsShot`, `distance`, `town`, `visitWhen` |
 | Links/content | `portfolioLink`, `recentWork`, `photos` |
 
-`{{portfolioLink}}` is always the agent's newest existing portfolio page
-(`src/lib/portfolioLinkEmail.ts`), never a newly made one; an agent with none
-fails the send with "No portfolio link for …, make one first". `{{recentWork}}`
+`{{portfolioLink}}` renders from the agent's newest existing portfolio page
+(`src/lib/portfolioLinkEmail.ts`); previews/renders never make one. The send
+paths that render at send time — inbox thread quick actions, quick-action
+emails, auto-reply dispatch — create the page on send when the agent has
+none (`ensurePortfolioLinkForAgent`, `src/app/portfolio-links/actions.ts`):
+stored auto-reply parts carry the `PORTFOLIO_LINK_PLACEHOLDER` sentinel until
+then. Composer paths (web `sms:` link, iPhone Messages composer) send the
+previewed text as-is, so they still need an existing page and refuse a
+placeholder. `{{recentWork}}`
 is the nearby-shoot line from `src/lib/recentWork.ts`. `{{market}}` is the
 send's market key, `{{variant}}` the variant label (A–E…), and prices come from
 the market's `prices`.
@@ -855,10 +861,10 @@ npx tsx --env-file=.env.local scripts/check-templates.mts
   `{{bundlePrice}}` (the send's market's prices), `{{recentWork}}`, `{{portfolioLink}}` (`src/lib/messageTemplate.ts`;
   in the "Portfolio link" template's second text, and in emails: since
   2026-12-07 an email's `{{portfolioLink}}` is filled as it sends with the
-  agent's newest existing portfolio link and never makes one (since
-  2026-12-08 one link per agent) — `src/lib/portfolioLinkEmail.ts`, on every
-  email send path: reply quick actions, both compose dialogs, the MCP email
-  tools. With no agent, or an agent with no link, the send fails with
+  agent's newest existing portfolio link (since
+  2026-12-08 one link per agent) — `src/lib/portfolioLinkEmail.ts`. A
+  quick-action email send with no page creates it on send (see above);
+  previews, both compose dialogs and the MCP email tools still fail with
   "No portfolio link for <agent name>, make one first" and nothing goes out;
   the quick-action preview shows that sentence instead of a URL). The
   "Samples + portfolio link" email (a quick
@@ -1201,8 +1207,9 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   walk.
 - **Render** (`lib/autoReply/renderDb.ts`): every candidate step goes through
   the strict template engine and the quick actions' variant rotation; text
-  steps may use `{{portfolioLink}}` (the agent's newest existing page, never
-  made here), and an email step needs an address (from the reply, else the
+  steps may use `{{portfolioLink}}` (the agent's newest existing page, or the
+  `PORTFOLIO_LINK_PLACEHOLDER` sentinel when they have none — dispatch
+  creates the page on send and swaps the URL in), and an email step needs an address (from the reply, else the
   agent's) or it is dropped. Any render error drops that whole candidate. A
   `wait` step (`{ type: "wait", minutes }`) has no text and is carried through
   as-is; it never counts as the candidate's message step.

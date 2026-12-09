@@ -1,3 +1,4 @@
+import { PORTFOLIO_LINK_PLACEHOLDER } from "@/lib/messageTemplate";
 import type { ExchangeMessage, RenderedCandidate } from "./types";
 import { AUTO_REPLY_MODEL, formatExchange, parseJsonObject, type GeminiJsonCall, type ReadContext } from "./read";
 
@@ -37,7 +38,14 @@ function textStepLines(step: { text: string } & { parts?: unknown }): string {
     : [];
   const messages = raw.length > 0 ? raw : [step.text];
   return messages
-    .map((message) => message.split("\n").map((line) => `> ${line}`).join("\n"))
+    .map((message) =>
+      message
+        .split(PORTFOLIO_LINK_PLACEHOLDER)
+        .join("[portfolio link]")
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n")
+    )
     .join("\n");
 }
 
@@ -48,7 +56,7 @@ export function candidateText(candidate: RenderedCandidate): string {
         case "text":
           return textStepLines(step);
         case "email":
-          return `[email to ${step.to}]\nSubject: ${step.subject}\n\n${step.body}`;
+          return `[email to ${step.to}]\nSubject: ${step.subject.split(PORTFOLIO_LINK_PLACEHOLDER).join("[portfolio link]")}\n\n${step.body.split(PORTFOLIO_LINK_PLACEHOLDER).join("[portfolio link]")}`;
         case "set_status":
           return `[sets the agent's relationship status to ${step.relationshipStatus}]`;
         case "wait":

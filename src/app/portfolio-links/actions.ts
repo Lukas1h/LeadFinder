@@ -23,7 +23,7 @@ import {
   type PortfolioListing,
 } from "@/db/schema";
 import { parseUserAgent } from "@/lib/galleryViews";
-import { agentPageRegion } from "@/lib/agentPage";
+import { agentPageRegion, AGENT_PAGE_PHOTOS } from "@/lib/agentPage";
 import { finishedJobs } from "@/lib/portfolioJobs";
 import { getSiteListingIds, getSiteListings } from "@/lib/siteListings";
 import { createPortfolioLink, newestPortfolioLinkForAgent, portfolioUrl } from "@/lib/portfolioLink";
@@ -225,6 +225,41 @@ export async function createPortfolioLinkAction(
   }
   const { id, slug } = await createPortfolioLink(agentId, content);
   return { id, slug, url: portfolioUrl(slug) };
+}
+
+/**
+ * The agent's portfolio page, creating it when they don't have one yet: the
+ * page a send makes with the builder's own defaults over the agent's prefill
+ * (nearest jobs, area template settings), so an automatic or quick-action
+ * send that needs {{portfolioLink}} creates it on send instead of failing.
+ * Lukas can still edit the page afterwards on the Portfolio links page.
+ */
+export async function ensurePortfolioLinkForAgent(
+  agentId: string
+): Promise<{ url: string; created: boolean } | { error: string }> {
+  const existing = await newestPortfolioLinkForAgent(agentId);
+  if (existing) return { url: existing.url, created: false };
+  const prefill = await getPortfolioPrefill(agentId);
+  if (!prefill) return { error: "That agent is gone" };
+  const t = prefill.template?.content;
+  const content: PortfolioContent = {
+    area: prefill.area.trim() || null,
+    agentFirstName: prefill.firstName.trim() || null,
+    brokerage: prefill.brokerage.trim() || null,
+    video: t?.video ?? "summit",
+    leadPhoto: t?.leadPhoto ?? AGENT_PAGE_PHOTOS[0].key,
+    showTourOfHomes: t?.showTourOfHomes ?? true,
+    showOffer: t?.showOffer ?? true,
+    streetOnly: t?.streetOnly ?? false,
+    testimonialNameOnly: t?.testimonialNameOnly ?? false,
+    newStyle: true,
+    listings: prefill.listings,
+    ogImage: t?.ogImage ?? null,
+    featuredBookingId: prefill.featured?.bookingId ?? null,
+    myPhone: null,
+  };
+  const saved = await createPortfolioLinkAction(agentId, content);
+  return { url: saved.url, created: true };
 }
 
 export interface PortfolioLinkSummary {

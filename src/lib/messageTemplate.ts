@@ -18,13 +18,20 @@ export { PHOTOS_SLOT } from "@/lib/template/context";
 /** A job he just finished near the agent's town (lib/recentWork.ts), or a nudge to the site with nothing nearby. */
 export const RECENT_WORK_MARKER = "{{recentWork}}";
 /**
- * The agent's portfolio page link: in the "Portfolio link" template's second
- * text (replyActions.ts: portfolioLinkTexts), and in emails, where it's filled
- * with their newest existing link as the email sends (lib/portfolioLinkEmail.ts).
- * Never makes a link: an agent with none fails the send with "No portfolio link
- * for …, make one first".
+ * The agent's portfolio page link: in the "Portfolio link" template's texts
+ * (replyActions.ts: portfolioLinkTexts), and in emails. Renders fill it with
+ * the agent's newest existing page (lib/portfolioLinkEmail.ts); a send that
+ * needs it and finds none creates the page on send instead of failing.
  */
 export const PORTFOLIO_LINK_MARKER = "{{portfolioLink}}";
+
+/**
+ * What a render puts where the link goes when the agent has no page yet:
+ * previews and stored auto-reply candidates carry this sentinel (the engine
+ * refuses the literal marker as a value), and the send path swaps it for the
+ * created page's URL. It must never reach an agent.
+ */
+export const PORTFOLIO_LINK_PLACEHOLDER = "PORTFOLIO_LINK_PLACEHOLDER";
 
 /** Extra values one path can provide beyond the legacy (name, address, city, officeClient, market) arguments. */
 export interface MessageRenderExtras {

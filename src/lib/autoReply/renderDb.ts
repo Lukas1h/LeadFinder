@@ -12,6 +12,7 @@ import { variantsForMarket } from "@/lib/markets";
 import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
 import {
   PORTFOLIO_LINK_MARKER,
+  PORTFOLIO_LINK_PLACEHOLDER,
   tryRenderMessageBody,
   tryRenderSubject,
   checkRenderedText,
@@ -70,14 +71,21 @@ export async function renderMatchedCandidates(
   const rotation = await rotationSendCounts();
   const presets = new Map<string, PresetRow | null>();
   let portfolioLink: string | null | undefined;
-  const linkForAgent = async (): Promise<{ ok: true; url: string } | { ok: false; error: string }> => {
+  // No page yet is not a failed render: the placeholder sentinel stands in,
+  // dispatch creates the page on send and swaps it for the real URL.
+  // `placeholder` marks that case so stored display text can say so in words.
+  let linkPlaceholder = false;
+  const linkForAgent = async (): Promise<{ ok: true; url: string }> => {
     if (portfolioLink === undefined) {
       const link = await portfolioLinkForAgent(context.agentId);
-      portfolioLink = "url" in link ? link.url : null;
-      if ("error" in link) return { ok: false, error: link.error };
+      if ("url" in link) {
+        portfolioLink = link.url;
+      } else {
+        portfolioLink = PORTFOLIO_LINK_PLACEHOLDER;
+        linkPlaceholder = true;
+      }
     }
-    if (portfolioLink == null) return { ok: false, error: "No portfolio link for this agent." };
-    return { ok: true, url: portfolioLink };
+    return { ok: true, url: portfolioLink ?? PORTFOLIO_LINK_PLACEHOLDER };
   };
 
   async function loadPreset(presetId: string): Promise<PresetRow | null> {
@@ -168,7 +176,6 @@ export async function renderMatchedCandidates(
     if (messages.length === 0) return { ok: false, error: `"${preset.name}" has no text.` };
     if (messages.some((message) => message.includes(PORTFOLIO_LINK_MARKER))) {
       const link = await linkForAgent();
-      if (!link.ok) return { ok: false, error: link.error };
       extras.portfolioLink = link.url;
     }
 
@@ -190,14 +197,18 @@ export async function renderMatchedCandidates(
       if (!subject.text.trim()) return { ok: false, error: `"${preset.name}" has no subject line.` };
       const emailLeak = checkRenderedText(rendered.text, "Email body");
       if (emailLeak) return { ok: false, error: emailLeak };
+      // Display only: a placeholder marker reads as words in the card/pick
+      // prompt; the actual send re-renders with the created page's URL.
+      const display = (value: string) =>
+        linkPlaceholder ? value.split(PORTFOLIO_LINK_PLACEHOLDER).join("your portfolio link") : value;
       return {
         ok: true,
         step: {
           type: "email",
           presetId: preset.id,
           variantId: variant.id,
-          subject: subject.text,
-          body: rendered.text,
+          subject: display(subject.text),
+          body: display(rendered.text),
           to,
         },
       };
@@ -223,14 +234,18 @@ export async function renderMatchedCandidates(
     }
 
     // Every link goes out as its own text; `text` stays the joined display
-    // form older stored runs carry, and `parts` is what dispatch sends.
+    // form older stored runs carry, and `parts` is what dispatch sends. The
+    // placeholder sentinel stays in `parts` for dispatch to swap for the
+    // created page's URL; display text says "your portfolio link" instead.
     const parts = splitLinkMessages(rendered);
     if (parts.length === 0) return { ok: false, error: `"${preset.name}" has no text.` };
     const stepResult: RenderedReplyStep = {
       type: "text",
       presetId: preset.id,
       variantId: variant.id,
-      text: parts.join("\n\n"),
+      text: linkPlaceholder
+        ? parts.join("\n\n").split(PORTFOLIO_LINK_PLACEHOLDER).join("your portfolio link")
+        : parts.join("\n\n"),
       parts,
     };
     return { ok: true, step: stepResult };

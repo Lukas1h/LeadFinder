@@ -10,6 +10,7 @@ import {
   type AgentRelationshipStatus,
 } from "@/db/schema";
 import { setAgentRelationshipStatus } from "@/lib/agentIdentity";
+import { PORTFOLIO_LINK_PLACEHOLDER } from "@/lib/messageTemplate";
 import { INTERRUPTED_REPLY_FLAG, markThreadSeenThrough } from "@/lib/imessageInbox";
 import type { ReplyRead } from "./intents";
 import { scheduleWait, type SendWindow } from "./modes";
@@ -253,14 +254,31 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
         }
 
         const { sendThreadQuickAction } = await import("@/lib/inboxActions");
+        // Created on send: a text step rendered before the agent had a
+        // portfolio page carries the placeholder sentinel in its parts.
+        // Make (or fetch) the page now and swap the real URL in.
+        // Email steps re-render inside the send path, which creates there.
+        let textParts: string[] | undefined;
+        let textDisplay: string | undefined;
+        if (step.type === "text") {
+          textParts = stepParts(step);
+          textDisplay = step.text;
+          if (textParts.some((part) => part.includes(PORTFOLIO_LINK_PLACEHOLDER))) {
+            const { ensurePortfolioLinkForAgent } = await import("@/app/portfolio-links/actions");
+            const ensured = await ensurePortfolioLinkForAgent(run.agentId);
+            if ("error" in ensured) throw new Error(ensured.error);
+            textParts = textParts.map((part) => part.split(PORTFOLIO_LINK_PLACEHOLDER).join(ensured.url));
+            textDisplay = textDisplay.split(PORTFOLIO_LINK_PLACEHOLDER).join(ensured.url);
+          }
+        }
         const sent = await sendThreadQuickAction(run.lineId, run.handle, step.presetId, {
           email: step.type === "email" ? emailFromRead(run.read) ?? agent.email ?? undefined : undefined,
           variantId: step.variantId,
-          text: step.type === "text" ? step.text : undefined,
+          text: textDisplay,
           // A text step's exact rendered, link-split messages go out as one
           // outbox row's parts; replyRunId lets ingest cancel the rest if the
           // agent texts while they're going out.
-          parts: step.type === "text" ? stepParts(step) : undefined,
+          parts: textParts,
           replyRunId: run.id,
         });
         if (sent.outboxId) outboxIds.push(sent.outboxId);

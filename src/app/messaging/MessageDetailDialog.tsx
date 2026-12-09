@@ -119,6 +119,14 @@ export function MessageDetailDialog({
     // A text: recorded as it's handed to Messages, like every text from the
     // web, and confirmed by the usual "did it go?" prompt.
     if (!phone) return;
+    if (action.error) {
+      toast.error(action.error);
+      return;
+    }
+    if (action.text.includes("PORTFOLIO_LINK_PLACEHOLDER") || (action.messages ?? []).some((m) => m.includes("PORTFOLIO_LINK_PLACEHOLDER"))) {
+      toast.error("This one needs a portfolio link first — make one from the Portfolio link button.");
+      return;
+    }
     setBusy(action.presetId);
     const result = await recordQuickActionText(shown.id, action.presetId, action.variantId, false);
     setBusy(null);

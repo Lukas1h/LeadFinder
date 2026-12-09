@@ -166,7 +166,9 @@ struct QuickActionConfirmView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     sectionLabel(action.isEmail ? "Body" : "Text")
-                    Text(action.text)
+                    // A preview before the agent has a page carries the
+                    // PORTFOLIO_LINK_PLACEHOLDER sentinel; the send creates it.
+                    Text(action.text.replacingOccurrences(of: "PORTFOLIO_LINK_PLACEHOLDER", with: "your portfolio link"))
                         .font(.body)
                         .foregroundStyle(Theme.primaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -192,6 +194,12 @@ struct QuickActionConfirmView: View {
 
                 notice
 
+                if let actionError = action.error {
+                    Text(actionError)
+                        .font(.caption)
+                        .foregroundStyle(Theme.danger)
+                }
+
                 if let error = store.threadError {
                     Text(error)
                         .font(.caption)
@@ -213,7 +221,7 @@ struct QuickActionConfirmView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(store.isSendingQuickAction)
+                .disabled(store.isSendingQuickAction || action.error != nil)
             }
             .padding(16)
         }

@@ -981,6 +981,8 @@ struct QuickAction: Codable, Sendable, Identifiable, Hashable {
     /// True for an email whose template has {{portfolioLink}}: the email
     /// sheet makes the link first. Missing on older servers.
     var usesPortfolioLink: Bool?
+    /// Set when the template couldn't render for this agent; sending is refused.
+    var error: String?
 
     var id: String { presetId }
     var isEmail: Bool { channel == "email" }

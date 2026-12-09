@@ -37,6 +37,7 @@ import {
   PHOTOS_MARKER,
   PHOTOS_SLOT,
   PORTFOLIO_LINK_MARKER,
+  PORTFOLIO_LINK_PLACEHOLDER,
   tryRenderMessageBody,
   tryRenderSubject,
   checkRenderedText,
@@ -183,13 +184,25 @@ async function loadQuickActions(
         const opensBuilder = preset.name === PORTFOLIO_PRESET_NAME;
         if (opensBuilder && !who.agentId) return [];
         const files = splitEmailFiles(attachmentsForMarket(withContentTypes(preset.attachments), variant.market), variant.inlinePhotos);
+        // A preview never creates the page. An sms preview with no page yet
+        // renders the placeholder sentinel itself: the thread send
+        // path creates the page on send and swaps the URL in, and the
+        // composer paths refuse a placeholder instead of sending it.
+        const smsPortfolioLink =
+          preset.channel === "sms"
+            ? "url" in portfolio
+              ? portfolio.url
+              : variantMessages(variant).some((template) => template.includes(PORTFOLIO_LINK_MARKER))
+                ? PORTFOLIO_LINK_PLACEHOLDER
+                : null
+            : null;
         const extras = {
           markets: mk,
           marketKey: market,
           listingState: who.state,
           variant: variant.label,
           channel: preset.channel,
-          portfolioLink: preset.channel === "email" ? portfolioPreview : null,
+          portfolioLink: preset.channel === "email" ? portfolioPreview : smsPortfolioLink,
           recentWork,
           // A preview: show how many photos go in the body, not the send marker.
           photos: files.inlinePhotos.length > 0 ? `[${files.inlinePhotos.length} photos shown here]` : "",
@@ -471,9 +484,15 @@ export interface QuickEmailOptions {
   email?: string | null;
   portfolioLinkId?: string | null;
   variantId?: string | null;
+  /**
+   * Send-time only: create the agent's portfolio page when the template
+   * needs {{portfolioLink}} and none exists yet. Previews leave this unset
+   * and keep failing with the "make one first" sentence.
+   */
+  createPortfolioLink?: boolean;
 }
 
-/** An email quick action rendered for sending or previewing. Makes nothing. */
+/** An email quick action rendered for sending or previewing. Creates the portfolio page only on a send that asks for it. */
 async function prepareQuickActionEmail(sendId: string, presetId: string, opts: QuickEmailOptions) {
   const row = await loadSend(sendId);
   if (!row?.agent) return { error: "This message has no agent attached" } as const;
@@ -520,12 +539,20 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
 
   const name = greetingName(row.send, agent.name, row.listingAgentName);
   // {{portfolioLink}} is the agent's newest existing link. None = this exact
-  // sentence as the preview/send error; nothing is made and nothing is sent.
+  // sentence as the preview error; on an actual send (createPortfolioLink)
+  // the page is created now, on send.
   let portfolioLink: string | null = null;
   if (variant.body.includes(PORTFOLIO_LINK_MARKER)) {
     const link = await portfolioLinkForAgent(agent.id);
-    if ("error" in link) return { error: link.error } as const;
-    portfolioLink = link.url;
+    if ("error" in link) {
+      if (!opts.createPortfolioLink) return { error: link.error } as const;
+      const { ensurePortfolioLinkForAgent } = await import("@/app/portfolio-links/actions");
+      const ensured = await ensurePortfolioLinkForAgent(agent.id);
+      if ("error" in ensured) return { error: ensured.error } as const;
+      portfolioLink = ensured.url;
+    } else {
+      portfolioLink = link.url;
+    }
   }
   const extras = {
     markets: mk,
@@ -594,7 +621,7 @@ export async function sendQuickActionEmail(
   emailInput?: string,
   opts: Omit<QuickEmailOptions, "email"> = {}
 ): Promise<{ error?: string; note?: string }> {
-  const p = await prepareQuickActionEmail(sendId, presetId, { ...opts, email: emailInput });
+  const p = await prepareQuickActionEmail(sendId, presetId, { ...opts, email: emailInput, createPortfolioLink: true });
   if ("error" in p) return { error: p.error };
   const { row, agent, preset, variant, email, name, subject, files } = p;
 
@@ -685,12 +712,16 @@ export async function recordQuickActionText(
   const name = greetingName(row.send, agent.name, row.listingAgentName);
   const mk = await getMarkets();
   const market = await sendMarket(mk, row);
+  // The composer path sends the previewed text as-is, so it can only record
+  // a template whose {{portfolioLink}} already resolves to a real page.
+  const existingLink = await portfolioLinkForAgent(agent.id);
   const renderExtras = {
     markets: mk,
     marketKey: market,
     listingState: row.listingState,
     variant: variant.label,
     channel: "sms" as const,
+    portfolioLink: "url" in existingLink ? existingLink.url : null,
   };
   const renderedParts: string[] = [];
   for (const template of variantMessages(variant)) {

@@ -16,9 +16,9 @@ import {
   type SendDetail,
 } from "@/app/messaging/replyActions";
 import { agentMarkets } from "@/lib/agentMarket";
-import { portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
+import { ensurePortfolioLinkForAgent } from "@/app/portfolio-links/actions";
 import { getMarkets } from "@/lib/marketsData";
-import { PORTFOLIO_LINK_MARKER, checkRenderedText, tryRenderMessageBody } from "@/lib/messageTemplate";
+import { PORTFOLIO_LINK_MARKER, PORTFOLIO_LINK_PLACEHOLDER, checkRenderedText, tryRenderMessageBody } from "@/lib/messageTemplate";
 import { recentWorkLine } from "@/lib/recentWork";
 import { partDelaysMs, splitLinkMessages } from "@/lib/template/messages";
 import { findAgentForHandle, InboxError, normalizeHandle } from "@/lib/imessageInbox";
@@ -69,15 +69,28 @@ export interface ThreadReplyTools {
  */
 async function actionMessages(detail: SendDetail, action: QuickAction): Promise<string[]> {
   const carrier = action as QuickAction & { messages?: unknown; secondMessage?: unknown };
-  const messages = Array.isArray(carrier.messages)
+  const previewed = Array.isArray(carrier.messages)
     ? carrier.messages.filter((message): message is string => typeof message === "string")
     : [];
-  if (messages.length > 0) return splitLinkMessages(messages);
-  const second =
-    typeof carrier.secondMessage === "string" && carrier.secondMessage.trim()
-      ? carrier.secondMessage.split("\n\n")
-      : await quickActionMoreMessages(detail, action);
-  return splitLinkMessages([action.text, ...second]);
+  let list: string[];
+  if (previewed.length > 0) {
+    list = splitLinkMessages(previewed);
+  } else {
+    const second =
+      typeof carrier.secondMessage === "string" && carrier.secondMessage.trim()
+        ? carrier.secondMessage.split("\n\n")
+        : await quickActionMoreMessages(detail, action);
+    list = splitLinkMessages([action.text, ...second]);
+  }
+  // A preview rendered before the agent had a page carries the placeholder
+  // sentinel: create the page on this send and swap the real URL in, so the
+  // sentinel never goes out.
+  if (detail.agent && list.some((message) => message.includes(PORTFOLIO_LINK_PLACEHOLDER))) {
+    const link = await ensurePortfolioLinkForAgent(detail.agent.id);
+    if ("error" in link) throw new InboxError(link.error, 400);
+    list = list.map((message) => message.split(PORTFOLIO_LINK_PLACEHOLDER).join(link.url));
+  }
+  return list;
 }
 
 function toThreadQuickAction(action: QuickAction): ThreadQuickAction {
@@ -214,10 +227,10 @@ async function quickActionMoreMessages(detail: SendDetail, action: QuickAction):
     recentWork: await recentWorkLine(city, mk),
     portfolioLink: null as string | null,
   };
-  // A link in an extra message needs the agent's existing page, exactly as
-  // the quick action's body does. Never made here.
+  // A link in an extra message: the agent's page, created on this send when
+  // they don't have one yet.
   if (variant.moreMessages.some((template) => template.includes(PORTFOLIO_LINK_MARKER))) {
-    const link = await portfolioLinkForAgent(agent.id);
+    const link = await ensurePortfolioLinkForAgent(agent.id);
     if ("error" in link) throw new InboxError(link.error, 400);
     extras.portfolioLink = link.url;
   }
@@ -313,9 +326,9 @@ export async function sendThreadQuickAction(
   // A pre-rendered list from the auto-reply dispatcher goes out exactly as
   // picked; only a manual action falls through to the Portfolio builder path.
   if (opts.parts == null && action.name === PORTFOLIO_PRESET_NAME) {
-    // Their newest existing page (never made here), then every message the
-    // builder's "Text it" sends.
-    const link = await portfolioLinkForAgent(detail.agent.id);
+    // Their page, created on this send when they don't have one yet, then
+    // every message the builder's "Text it" sends.
+    const link = await ensurePortfolioLinkForAgent(detail.agent.id);
     if ("error" in link) throw new InboxError(link.error, 400);
     const texts = (await portfolioLinkTexts(detail.agent.id, link.url)) as {
       error?: string;

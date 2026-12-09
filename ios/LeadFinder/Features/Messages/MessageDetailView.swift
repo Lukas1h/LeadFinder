@@ -338,6 +338,7 @@ struct MessageDetailView: View {
     }
 
     private static func caption(for action: QuickAction) -> String {
+        if let error = action.error?.nilIfBlank { return error }
         if action.opensPortfolio { return "Fills in their page for a look, then texts the link" }
         let files = action.attachments.count
         let with = files == 0 ? "" : files == 1 ? " with \(action.attachments[0].filename)" : " with \(files) files"
@@ -346,6 +347,10 @@ struct MessageDetailView: View {
 
     private func begin(_ action: QuickAction) {
         guard !isWorking else { return }
+        if let renderError = action.error?.nilIfBlank {
+            error = renderError
+            return
+        }
         if action.opensPortfolio {
             guard let agent = detail?.agent else { return }
             portfolioFor = PortfolioAgentMatch(id: agent.id, name: agent.name, phone: agent.phone ?? send.agentPhone, email: agent.email)
@@ -390,9 +395,17 @@ struct MessageDetailView: View {
         }
         preparing = nil
 
+        // The composer sends the previewed text as-is, so a placeholder for a
+        // page that doesn't exist yet must never reach it.
+        let outgoing = textMessages(body: action.text, second: nil, messages: action.messages)
+        if outgoing.contains(where: { $0.contains("PORTFOLIO_LINK_PLACEHOLDER") }) {
+            self.error = "This one needs a portfolio link first — use Create portfolio, then send."
+            return
+        }
+
         switch await MessageComposer.present(
             recipients: [digits],
-            messages: textMessages(body: action.text, second: nil, messages: action.messages),
+            messages: outgoing,
             attachments: files
         ) {
         case .cancelled:

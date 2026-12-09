@@ -363,6 +363,8 @@ struct ThreadQuickAction: Codable, Sendable, Identifiable {
     var usesPortfolioLink: Bool
     /// The "Portfolio link" text: send it through the portfolio builder path.
     var isPortfolioLink: Bool
+    /// Set when the template couldn't render for this agent; sending is refused.
+    var error: String?
 
     var id: String { presetId }
 
