@@ -1048,8 +1048,10 @@ or test-send to an agent without his explicit ask).
   the line's iPhone. An inbound one from an agent logs one inbound
   interaction per 10-minute burst, marks the latest send responded, moves its
   listing to replied, warms a cold agent (not in an approve/live auto-reply
-  market — the flow owns the status there, see "Auto replies"), and pushes "{name} replied"
-  (`notifyImessageReply`). Messages older than 2 hours (a backfill) are
+  market — the flow owns the status there, see "Auto replies"). The generic
+  "{name} replied" push (`notifyImessageReply`) is now dropped at the
+  `lib/push.ts` choke point, which only lets the auto-reply scheduled/sending
+  notices through. Messages older than 2 hours (a backfill) are
   stored but never logged or pushed. `/inbox` on the web: "Cold & declined
   agents" (threads with no reply, plus every thread whose agent is
   `declined`, since 2026-12-08) behind a row on top, then conversations; every
@@ -1195,8 +1197,8 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
 - **Stop / hostile / not-interested-with-stop** (`lib/autoReply/stop.ts`):
   never answered. The agent and latest send are marked exactly like the
   inbox's existing auto-decline (`autoDeclineInboundReply` in
-  `lib/imessageInbox.ts`), the run is `do_not_contact`, and Lukas gets a push
-  only when the reply is hostile.
+  `lib/imessageInbox.ts`) and the run is `do_not_contact` — no push (only the
+  auto-reply scheduled/sending notices reach devices now).
 - **Rules** (`lib/autoReply/rules.ts`): enabled `reply_rules` with
   `flow_step = 'first_reply'`, walked by `position`. Conditions cover intent,
   market, line, the cold preset/variant, big brokerage
@@ -1218,12 +1220,15 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   `[waits 10 minutes]` so it can judge the flow, and returns
   `{ choice, natural, reason }` — an index or null, never text. No matching
   rule, no surviving candidate, a handoff, a read under 0.7 confidence, or no
-  natural choice flags the run and pushes Lukas.
+  natural choice flags the run (inbox dot only, no push).
 - **Modes** (`lib/autoReply/modes.ts`): `shadow` records what would have gone
-  out; `approve` waits as `awaiting_approval` with "Reply ready to approve";
-  `live`/`approve` schedule 1-4 minutes out (random), moved into the line's
+  out; `approve` waits as `awaiting_approval`; `live`/`approve` schedule 1-4
+  minutes out (random), moved into the line's
   `send_days`/`send_start_minute`/`send_end_minute`/`time_zone` window when
-  outside it. `approveRun`/`dismissRun` in `lib/autoReply/actions.ts` are the
+  outside it. Queueing a run pushes "Auto-reply scheduled" with the first line
+  and how soon it sends, so Lukas can open the inbox and cancel inside that
+  delay; the first segment going out pushes "Auto-reply sending".
+  `approveRun`/`dismissRun` in `lib/autoReply/actions.ts` are the
   server actions; approving starts the flow at step 0. A wait step uses
   `scheduleWait`: its minutes ±20% jitter, then the same window clamp.
 - **Dispatcher** (`lib/autoReply/dispatch.ts`): hooked into the bridge's
@@ -1271,12 +1276,14 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
 - **Needs attention.** The inbox dot / unread count is still `seen_at IS NULL`
   on inbound, but automation now marks a burst it fully handled as seen
   (a live run scheduled/sent, approved and sent, or do-not-contact in
-  approve/live), so those never show a dot or push. Everything else stays
-  unseen and pushes once: flagged ("Reply needs you"), awaiting approval
-  ("Reply ready to approve"), shadow, no run (automation off, not the first
-  reply, any reply after the flow), interrupted. The bridge messages route
-  decides the generic "{name} replied" push after evaluation
-  (`pushReplyIfUnseen`).
+  approve/live), so those never show a dot. Everything else stays unseen:
+  flagged, awaiting approval, shadow, no run (automation off, not the first
+  reply, any reply after the flow), interrupted. **Pushes (2026-12-09):** only
+  the auto-reply lifecycle reaches a device — "Auto-reply scheduled" the
+  instant a live/approved run is queued and "Auto-reply sending" when its first
+  segment goes out. Every other push, including "Reply needs you", "Reply ready
+  to approve" and the generic "{name} replied" (`pushReplyIfUnseen`), is
+  dropped at the `broadcast()` choke point in `lib/push.ts`.
 - **Interrupted flows.** Text steps go out as one outbox row per step with
   `reply_run_id`. Any inbound from the agent cancels the run's still-pending
   rows and the run ("Interrupted: the agent texted while the reply was going

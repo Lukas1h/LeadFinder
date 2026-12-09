@@ -11,6 +11,7 @@ import {
 } from "@/db/schema";
 import { setAgentRelationshipStatus } from "@/lib/agentIdentity";
 import { PORTFOLIO_LINK_PLACEHOLDER } from "@/lib/messageTemplate";
+import { notifyAutoReplyGoingOut } from "@/lib/push";
 import { INTERRUPTED_REPLY_FLAG, markThreadSeenThrough } from "@/lib/imessageInbox";
 import type { ReplyRead } from "./intents";
 import { scheduleWait, type SendWindow } from "./modes";
@@ -33,7 +34,8 @@ import type { RenderedCandidate, RenderedReplyStep } from "./types";
  * A candidate's `wait` steps split it into segments: the run
  * sends up to the wait, parks itself (cursor past the wait, scheduledFor now +
  * the wait, clamped to the line's window), and the next pass repeats every
- * check before resuming at the cursor.
+ * check before resuming at the cursor. The first segment going out pushes one
+ * "Auto-reply sending" notice; later segments and cancelled/failed runs do not.
  */
 
 export interface DispatchResult {
@@ -80,6 +82,20 @@ function stepText(step: RenderedReplyStep): string {
     case "wait":
       return `Wait: ${step.minutes} min`;
   }
+}
+
+/** The first message a segment sends, for the "Auto-reply sending" push. */
+function firstMessagePreview(steps: RenderedReplyStep[]): string {
+  for (const step of steps) {
+    if (step.type === "text" && step.text) return step.text.replace(/\s+/g, " ").slice(0, 120);
+    if (step.type === "email") return `Email: ${step.subject}`.trim();
+  }
+  return "A reply is going out.";
+}
+
+/** The inbox deep link for a thread — same URL the trigger uses. */
+function inboxUrl(lineId: string, handle: string): string {
+  return `/inbox?line=${encodeURIComponent(lineId)}&h=${encodeURIComponent(handle)}`;
 }
 
 /**
@@ -187,7 +203,7 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
     }
 
     const [agent] = await db
-      .select({ relationshipStatus: agents.relationshipStatus, email: agents.email })
+      .select({ name: agents.name, relationshipStatus: agents.relationshipStatus, email: agents.email })
       .from(agents)
       .where(eq(agents.id, run.agentId));
     if (!agent) {
@@ -255,6 +271,7 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
     const outboxIds: string[] = [...run.outboxIds];
     let stopped = false;
     let failure: string | null = null;
+    let sentMessages = 0;
 
     try {
       for (const step of segment.steps) {
@@ -324,6 +341,7 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
           frozen,
         });
         if (sent.outboxId) outboxIds.push(sent.outboxId);
+        sentMessages++;
       }
 
       if (!stopped) {
@@ -344,6 +362,23 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
           console.error("autoReply dispatch: cancelling queued parts failed", run.id, cleanupError);
         }
         continue;
+      }
+
+      // First segment only (the cursor was 0 at the top of this pass), and
+      // only when it actually sent a message: one "Auto-reply sending" push.
+      // It fires whether the segment parks at a wait or finishes the flow;
+      // later segments, failures and cancellations stay silent. A push
+      // failure must never fail a send that already happened.
+      if (run.nextStep === 0 && sentMessages > 0) {
+        try {
+          await notifyAutoReplyGoingOut({
+            agentName: agent.name || run.handle,
+            preview: firstMessagePreview(segment.steps),
+            url: inboxUrl(run.lineId, run.handle),
+          });
+        } catch (pushError) {
+          console.error("autoReply dispatch: going-out push failed", run.id, pushError);
+        }
       }
 
       if (segment.wait) {

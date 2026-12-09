@@ -17,7 +17,7 @@ import {
 import { brokerageForAgent } from "@/lib/agentBrokerage";
 import { isBigBrokerage } from "@/lib/bigBrokerages";
 import { markThreadSeenThrough } from "@/lib/imessageInbox";
-import { broadcastPush } from "@/lib/push";
+import { notifyAutoReplyScheduled } from "@/lib/push";
 import { localTime } from "./modes";
 import { isLowConfidence, shouldDoNotContact } from "./intents";
 import { decideRun, type SendWindow } from "./modes";
@@ -53,10 +53,10 @@ export interface EvaluateInboundResult {
   runId: string | null;
   /**
    * True when the burst still needs Lukas: no run, a shadow run, or a run that
-   * ended cancelled/failed. The caller pushes "{name} replied" (once) if the
-   * thread is still unseen. Flagged and awaiting_approval bursts are unseen
-   * too, but the trigger already pushed "Reply needs you" / "Reply ready to
-   * approve" for those, so the caller must not push a second notification.
+   * ended cancelled/failed. The caller decides whether to push "{name}
+   * replied" (once) if the thread is still unseen. Flagged and
+   * awaiting_approval bursts are unseen too, so they stay false here; the
+   * generic reply push is itself silenced at lib/push.ts now (2026-12-09).
    */
   notifyReply: boolean;
 }
@@ -78,15 +78,6 @@ function chosenPreview(candidate: { steps: { type: string; text?: string; body?:
     if (step.type === "email" && step.body) return `Email: ${step.subject ?? ""}`.trim();
   }
   return "A reply is ready.";
-}
-
-async function notify(title: string, body: string, url: string): Promise<void> {
-  try {
-    await broadcastPush({ title, body, url });
-  } catch (err) {
-    // A missing VAPID key or a dead subscription must never fail the run.
-    console.error("autoReply push failed", err);
-  }
 }
 
 export async function evaluateInboundReply(input: EvaluateInboundInput): Promise<EvaluateInboundResult> {
@@ -473,13 +464,22 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
 
     const name = agent.name || input.handle;
     const url = inboxUrl(line.id, input.handle);
-    if (decision.status === "flagged") {
-      await notify("Reply needs you", `${name}: ${decision.flagReason ?? "Auto reply flagged"}`, url);
-    } else if (decision.status === "awaiting_approval" && chosen) {
-      await notify("Reply ready to approve", `${name}: ${chosenPreview(chosen)}`, url);
-    }
-    if (read?.hostile) {
-      await notify(`Hostile reply from ${name}`, "The agent was marked do-not-contact. Nothing was sent.", url);
+    // The only auto-reply push left: the instant a live run is queued, so
+    // Lukas can open the inbox and cancel it inside the 1-4 minute delay.
+    // Flagged/awaiting-approval/hostile endings are dot-only now
+    // (docs/AGENT-GUIDE.md "Needs attention").
+    if (decision.status === "scheduled" && decision.scheduledFor) {
+      try {
+        await notifyAutoReplyScheduled({
+          agentName: name,
+          preview: chosen ? chosenPreview(chosen) : "A reply is ready.",
+          url,
+          scheduledFor: decision.scheduledFor,
+        });
+      } catch (pushError) {
+        // A missing VAPID key or a dead subscription must never fail the run.
+        console.error("autoReply scheduled push failed", pushError);
+      }
     }
 
     // Needs attention (docs/AGENT-GUIDE.md): a burst the automation fully
@@ -499,8 +499,9 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
     } catch (bookkeepingError) {
       console.error("autoReply trigger: post-decision bookkeeping failed", run.id, bookkeepingError);
     }
-    // Flagged / awaiting_approval are unseen too, but the pushes above already
-    // tell Lukas; pushing "{name} replied" as well would double-notify.
+    // Flagged / awaiting_approval are unseen too. Their old pushes are gone
+    // (dot-only now), and the caller's generic "{name} replied" push is itself
+    // silenced at lib/push.ts, so keeping this false just preserves the shape.
     const notifyReply = !(
       decision.status === "flagged" ||
       decision.status === "awaiting_approval" ||
@@ -533,11 +534,10 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       } catch (updateError) {
         console.error("autoReply trigger: couldn't flag the run", updateError);
       }
-      await notify("Reply needs you", "The auto-reply evaluation failed. Check the inbox.", inboxUrl(input.line.id, input.handle));
     }
-    // Before a run existed nothing was pushed ("Reply needs you" above needs a
-    // run). The burst stays unseen, so the caller must still send the generic
-    // "{name} replied" — otherwise a failed evaluation would go silent.
+    // Nothing is pushed for a failed evaluation any more; the burst stays
+    // unseen, and notifyReply keeps this ending shaped like the other no-run
+    // ones for the caller.
     return { runId, notifyReply: !runId };
   }
 }

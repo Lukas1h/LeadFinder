@@ -3,15 +3,33 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { imessageLines, imessageMessages, imessageOutbox, markets, replyRuns } from "@/db/schema";
+import { agents, imessageLines, imessageMessages, imessageOutbox, markets, replyRuns } from "@/db/schema";
 import { markThreadSeenThrough } from "@/lib/imessageInbox";
+import { notifyAutoReplyScheduled } from "@/lib/push";
 import { scheduleLive } from "./modes";
 import { warmIfStillCold } from "./stop";
+import type { RenderedCandidate } from "./types";
 
 /**
  * The one-tap actions for an `approve`-mode run. Kept as server functions so
  * the web inbox (and any future iPhone screen) can call them directly.
  */
+
+/** The approved reply's first line, for the "Auto-reply scheduled" push. */
+function chosenPreview(candidates: unknown[], chosenIndex: number | null): string {
+  if (chosenIndex == null) return "A reply is ready.";
+  const chosen = (candidates as RenderedCandidate[])[chosenIndex];
+  for (const step of chosen?.steps ?? []) {
+    if (step.type === "text" && step.text) return step.text.replace(/\s+/g, " ").slice(0, 120);
+    if (step.type === "email") return `Email: ${step.subject}`.trim();
+  }
+  return "A reply is ready.";
+}
+
+/** The inbox deep link for a thread — same URL the trigger uses. */
+function inboxUrl(lineId: string, handle: string): string {
+  return `/inbox?line=${encodeURIComponent(lineId)}&h=${encodeURIComponent(handle)}`;
+}
 
 export async function approveRun(runId: string): Promise<{ error?: string }> {
   const [run] = await db.select().from(replyRuns).where(eq(replyRuns.id, runId));
@@ -41,6 +59,23 @@ export async function approveRun(runId: string): Promise<{ error?: string }> {
     .returning({ id: replyRuns.id });
 
   if (approved.length > 0) {
+    // Same notice as a live run: approving queues it 1-4 minutes out, and the
+    // push lands now so the thread is easy to open (and cancel) from the lock
+    // screen. A push failure must never fail the approval.
+    try {
+      const [agent] = run.agentId
+        ? await db.select({ name: agents.name }).from(agents).where(eq(agents.id, run.agentId))
+        : [];
+      await notifyAutoReplyScheduled({
+        agentName: agent?.name || run.handle,
+        preview: chosenPreview(run.candidates, run.chosenIndex),
+        url: inboxUrl(run.lineId, run.handle),
+        scheduledFor,
+      });
+    } catch (pushError) {
+      console.error("approveRun: scheduled push failed", run.id, pushError);
+    }
+
     // Needs attention: Lukas made the call, so the burst no longer needs a
     // dot. (Dispatch marks it seen again when the reply actually goes out,
     // in case the agent texts in between.) The run is already approved:

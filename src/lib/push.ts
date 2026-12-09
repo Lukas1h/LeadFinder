@@ -16,11 +16,25 @@ function ensureConfigured() {
   configured = true;
 }
 
-interface PushPayload {
+/**
+ * The only two notification kinds that still reach a device (2026-12-09).
+ * Everything else LeadFinder used to push is deliberately silent now — the
+ * inbox dot and the in-app activity feed carry it instead.
+ */
+export type PushKind = "auto-reply-scheduled" | "auto-reply-going-out";
+
+export interface PushPayload {
   title: string;
   body: string;
   url?: string;
+  /**
+   * Unset means "don't send": broadcast() drops any payload without one of the
+   * two live kinds. The notify* wrappers below all leave it unset on purpose.
+   */
+  kind?: PushKind;
 }
+
+const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set(["auto-reply-scheduled", "auto-reply-going-out"]);
 
 /**
  * Notifies every subscribed device (the iOS PWA install, any desktop
@@ -147,12 +161,22 @@ export async function notifyStagingRequest(address: string | null, count: number
   });
 }
 
-/** Any one-off notification (the upload page's started/finished pushes). */
+/**
+ * Any one-off notification (the upload page's started/finished pushes). Kept
+ * for its existing call sites; a payload without a live `kind` is dropped by
+ * broadcast(), so these no longer reach devices.
+ */
 export function broadcastPush(payload: PushPayload): Promise<void> {
   return broadcast(payload);
 }
 
 async function broadcast(payload: PushPayload): Promise<void> {
+  // The single funnel (every notify* wrapper and broadcastPush ends here).
+  // Only the auto-reply lifecycle may push; drop everything else before any
+  // DB or network work. Kind-less payloads are the old notifications, silenced
+  // on purpose (2026-12-09).
+  if (!payload.kind || !LIVE_PUSH_KINDS.has(payload.kind)) return;
+
   if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return;
 
   ensureConfigured();
@@ -187,6 +211,47 @@ async function broadcast(payload: PushPayload): Promise<void> {
  */
 export async function notifyImessageReply(name: string, body: string, url: string): Promise<void> {
   await broadcast({ title: `${name} replied`, body: body.slice(0, 120), url });
+}
+
+export interface AutoReplyScheduledNotice {
+  agentName: string;
+  /** The reply's first line — a text, or "Email: subject". */
+  preview: string;
+  /** Inbox deep link for the thread, so tapping opens the reply he can cancel. */
+  url: string;
+  scheduledFor: Date;
+}
+
+/**
+ * The instant an auto reply is queued (live mode, or an approved run): it is
+ * not sent yet, so this is Lukas's window to open the inbox and cancel it.
+ */
+export async function notifyAutoReplyScheduled(args: AutoReplyScheduledNotice): Promise<void> {
+  const minutes = Math.max(1, Math.round((args.scheduledFor.getTime() - Date.now()) / 60_000));
+  await broadcast({
+    kind: "auto-reply-scheduled",
+    title: "Auto-reply scheduled",
+    body: `${args.agentName}: ${args.preview} — sends in about ${minutes} min. Tap to open and cancel if needed.`,
+    url: args.url,
+  });
+}
+
+export interface AutoReplyGoingOutNotice {
+  agentName: string;
+  /** The first step's text, or "Email: subject". */
+  preview: string;
+  /** Inbox deep link for the thread the reply went out on. */
+  url: string;
+}
+
+/** The first segment of an auto reply just went out (texts queued, email sent). */
+export async function notifyAutoReplyGoingOut(args: AutoReplyGoingOutNotice): Promise<void> {
+  await broadcast({
+    kind: "auto-reply-going-out",
+    title: "Auto-reply sending",
+    body: `${args.agentName}: ${args.preview}`,
+    url: args.url,
+  });
 }
 
 /** An automated line's Mac stopped checking in during sending hours (cron/imessage-lines). */
