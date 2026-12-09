@@ -192,7 +192,8 @@ export async function POST(req: Request) {
             row.afterSend.sendId,
             row.afterSend.presetId,
             row.afterSend.variantId,
-            true
+            true,
+            { allowNonQuickAction: row.replyRunId != null }
           );
           if (result.error) console.error("bridge result: quick action text not recorded", row.id, result.error);
         } else if (row.afterSend.type === "portfolio_link") {

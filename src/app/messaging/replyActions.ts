@@ -490,13 +490,19 @@ export interface QuickEmailOptions {
    * and keep failing with the "make one first" sentence.
    */
   createPortfolioLink?: boolean;
+  /**
+   * The auto-reply dispatcher: the preset is a reply template, not one of
+   * the original send's quick actions, so the membership check is skipped
+   * (the dispatcher only sends candidates it rendered for this agent).
+   */
+  fromAutoReply?: boolean;
 }
 
 /** An email quick action rendered for sending or previewing. Creates the portfolio page only on a send that asks for it. */
 async function prepareQuickActionEmail(sendId: string, presetId: string, opts: QuickEmailOptions) {
   const row = await loadSend(sendId);
   if (!row?.agent) return { error: "This message has no agent attached" } as const;
-  if (!row.quickActionPresetIds.includes(presetId)) return { error: "That isn't one of this template's quick actions" } as const;
+  if (!opts.fromAutoReply && !row.quickActionPresetIds.includes(presetId)) return { error: "That isn't one of this template's quick actions" } as const;
   const agent = row.agent;
 
   const typed = (opts.email ?? "").match(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[a-z]{2,}/i)?.[0] ?? "";
@@ -682,11 +688,14 @@ export async function recordQuickActionText(
   sendId: string,
   presetId: string,
   variantId: string,
-  confirmed: boolean
+  confirmed: boolean,
+  // Auto-reply steps record reply templates that aren't quick actions of the
+  // original send; the bridge result route opts in only for run rows.
+  opts: { allowNonQuickAction?: boolean } = {}
 ): Promise<{ error?: string }> {
   const row = await loadSend(sendId);
   if (!row?.agent) return { error: "This message has no agent attached" };
-  if (!row.quickActionPresetIds.includes(presetId)) return { error: "That isn't one of this template's quick actions" };
+  if (!opts.allowNonQuickAction && !row.quickActionPresetIds.includes(presetId)) return { error: "That isn't one of this template's quick actions" };
   const agent = row.agent;
 
   const [preset] = await db

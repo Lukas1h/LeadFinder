@@ -1,13 +1,15 @@
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   imessageLines,
   imessageMessages,
   imessageOutbox,
+  messagePresets,
   messagePresetVariants,
   messageSends,
   type MessageChannel,
 } from "@/db/schema";
+import { attachmentsForMarket, attachmentMetaSql, withContentTypes } from "@/lib/attachments";
 import {
   getSendDetail,
   portfolioLinkTexts,
@@ -306,13 +308,40 @@ export async function sendThreadQuickAction(
   if (!detail) throw new InboxError("That message is gone", 404);
   if (!detail.agent) throw new InboxError("This message has no agent attached", 400);
 
-  const action = detail.quickActions.find((candidate) => candidate.presetId === presetId);
+  let action = detail.quickActions.find((candidate) => candidate.presetId === presetId);
+  if (!action && (opts.parts != null || opts.replyRunId != null)) {
+    // The auto-reply dispatcher sends reply templates that were never
+    // configured as quick actions of the original send, with the exact
+    // rendered candidate in hand. Build the action from the preset itself
+    // (the dispatcher always pins the variant it rendered).
+    const [preset] = await db
+      .select({ id: messagePresets.id, name: messagePresets.name, channel: messagePresets.channel, attachments: attachmentMetaSql })
+      .from(messagePresets)
+      .where(and(eq(messagePresets.id, presetId), eq(messagePresets.enabled, true), isNull(messagePresets.archivedAt)));
+    if (!preset || !opts.variantId) throw new InboxError("That isn't one of this message's quick actions", 400);
+    const [variant] = await db
+      .select({ market: messagePresetVariants.market, inlinePhotos: messagePresetVariants.inlinePhotos })
+      .from(messagePresetVariants)
+      .where(eq(messagePresetVariants.id, opts.variantId));
+    action = {
+      presetId: preset.id,
+      name: preset.name,
+      channel: preset.channel,
+      variantId: opts.variantId,
+      text: "",
+      subject: null,
+      attachments: attachmentsForMarket(withContentTypes(preset.attachments), variant?.market),
+      builderHref: null,
+      usesPortfolioLink: false,
+    };
+  }
   if (!action) throw new InboxError("That isn't one of this message's quick actions", 400);
   if (action.error) throw new InboxError(action.error, 400);
 
   if (action.channel === "email") {
     const result = await sendQuickActionEmail(sendId, presetId, opts.email ?? undefined, {
       variantId: opts.variantId ?? undefined,
+      fromAutoReply: opts.replyRunId != null,
     });
     if (result.error) throw new InboxError(result.error, 400);
     return { kind: "email", outboxId: null, note: result.note ?? null };
