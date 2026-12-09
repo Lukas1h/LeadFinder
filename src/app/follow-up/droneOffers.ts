@@ -1,7 +1,15 @@
 import { db } from "@/db";
 import { agents, agentInteractions, bookings, listings, messagePresets, messageSends, type Agent, type Listing } from "@/db/schema";
 import { and, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
-import { firstName, naturalStreetName } from "@/lib/sms";
+import { agentMarkets } from "@/lib/agentMarket";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
+import { getMarkets } from "@/lib/marketsData";
+import { naturalStreetName } from "@/lib/sms";
 import { shotAddresses, shotByHim, stillActive, volumeLine } from "./feeds/shared";
 
 /**
@@ -106,7 +114,7 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
   const now = Date.now();
   const todayKey = dayKey(new Date(now));
 
-  const [trips, cities, sends, interactions, booked, noDrone, shot] = await Promise.all([
+  const [trips, cities, sends, interactions, booked, noDrone, shot, presets, mk, markets] = await Promise.all([
     // Jobs still to shoot in the coming week: where he'll be.
     db
       .select({ jobDate: bookings.jobDate, city: sql<string | null>`coalesce(${bookings.city}, ${listings.city})` })
@@ -139,6 +147,9 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
       .from(listings)
       .where(and(inArray(listings.agentId, ids), eq(listings.photosHaveDrone, false), ne(listings.status, "booked"))),
     shotAddresses(),
+    loadAllFeedPresets(),
+    getMarkets(),
+    agentMarkets(ids),
   ]);
   // Each agent's for-sale listings with no aerials, newest first.
   const needsDrone = new Map<string, Listing[]>();
@@ -230,11 +241,17 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
       groups[at].heldBack++;
       continue;
     }
-    const name = firstName(agent.name);
-    const hey = name ? `Hey ${name}!` : "Hey there!";
     const when = stops[at].when;
     const target = (needsDrone.get(agent.id) ?? []).find((l) => stops[at].cities.has(norm(l.city))) ?? null;
     const street = target ? naturalStreetName(target.address) : null;
+    const rendered = renderFeedPresetByName(presets, FEED_TEMPLATE_NAMES.droneOffers, {
+      agent,
+      listing: target,
+      market: markets.get(agent.id) ?? null,
+      markets: mk,
+      town,
+      visitWhen: when,
+    });
     groups[at].items.push({
       agent,
       listing: target,
@@ -247,13 +264,7 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
       ]
         .filter(Boolean)
         .join(" · "),
-      suggestion: target
-        ? when
-          ? `${hey} I'm going to be in ${town} ${when} and noticed ${street ? `${street}` : "your listing"} doesn't have any drone shots yet. Want me to grab some while I'm over there? Complimentary, I'd love to help you out!`
-          : `${hey} Noticed ${street ? `${street}` : "your listing"} doesn't have any drone shots yet. I'm doing some complimentary drone shots around ${town} this week, want me to grab some for you?`
-        : when
-        ? `${hey} I'm going to be in ${town} ${when}, thought I'd check in and say hi. While I'm over there, do you have any properties that need some complimentary drone shots done? I'd love to help you out if so!`
-        : `${hey} Thought I'd check in and say hi. I'm doing some complimentary drone shots around ${town} this week, do you have any properties that could use some? I'd love to help you out if so!`,
+      suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
     });
   }
 

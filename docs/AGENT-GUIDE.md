@@ -625,8 +625,9 @@ work"; its title and preview image are the property. Each card has two texts: `s
 area"), `secondText` = the pitch, picked by `pickPitch`
 (`src/lib/coldFollowUp/messages.ts`): first texted before Oct 5 → "Cold pitch:
 samples"; has a photographer and high end → "Cold pitch: video (high end)";
-has a photographer → "Cold pitch: turnaround"; else "Cold pitch: soft". Templates are type `follow_up`, read by name (first enabled variant by
-label), with code fallbacks; created by
+has a photographer → "Cold pitch: turnaround"; else "Cold pitch: soft". Templates are type `follow_up`, read by name with market variants and the A/B rotation
+(`lib/feedTemplates.ts`); there is no code fallback, so a missing or disabled
+preset shows "Template error: …" on the card. Created by
 `scripts/create-cold-followup-presets.mts`. **Numbers stay apart:** cold feed
 texts are interactions (`follow_up_feed` `cold_*`) plus a `follow_up` send,
 never `initial_outreach`, so they're in no texting quota (`goal.ts` also drops them
@@ -706,7 +707,8 @@ There are no ad-hoc `replaceAll` passes left.
 - `{{#unless street}}no listing{{else}}{{street}}{{/unless}}`
 - Conditions: `name`, `!name`, `name == "x"`, `name != "x"`,
   `name in ["x", "y"]`. A condition may test any variable below (`market`,
-  `variant`, `channel`, `leadSection`, `hasListing`, `featuredShoot`…).
+  `variant`, `channel`, `leadSection`, `hasListing`, `featuredShoot`,
+  `comingSoon`, `priceCut`, `isClient`, `newsKind`, `newsShot`, `visitWhen`…).
 - No loops, expressions or HTML. `{{photos}}` is a variable whose rendered form
   is a photo slot for email (`lib/mailer.ts` puts the inline images there).
 - `{{area}} as well as most of the state` is kept as a compatibility phrase:
@@ -722,6 +724,7 @@ unknown name is rejected when the template is saved)
 | Listing | `street`, `streetLower`, `address`, `city` |
 | Market | `market`, `marketName`, `area`, `areaWholeState`, `state`, `photoPrice`, `videoPrice`, `dronePrice`, `bundlePrice`, `lukasPhone` |
 | Send | `variant`, `channel`, `leadSection`, `hasListing`, `featuredShoot` |
+| Follow up feeds | `comingSoon`, `priceCut`, `isClient`, `newsKind` (`under_contract` / `pending` / `sold`), `newsShot`, `distance`, `town`, `visitWhen` |
 | Links/content | `portfolioLink`, `recentWork`, `photos` |
 
 `{{portfolioLink}}` is always the agent's newest existing portfolio page
@@ -730,6 +733,30 @@ fails the send with "No portfolio link for …, make one first". `{{recentWork}}
 is the nearby-shoot line from `src/lib/recentWork.ts`. `{{market}}` is the
 send's market key, `{{variant}}` the variant label (A–E…), and prices come from
 the market's `prices`.
+
+**Follow up feed templates.** Every text the Follow up page suggests is an SMS
+preset (`type follow_up`, `channel sms`), read by name in
+`src/lib/feedTemplates.ts` — nothing is hard-coded in the feed modules and
+there is no code fallback. A feed selects its variant the same way every send
+does: the agent's market's own enabled variants when the preset has any, else
+the regular (null-market) ones, then the weighted A/B rotation
+(`variantsForMarket` + `pickNextVariant`). The render goes through
+`buildTemplateContext`; if the preset is missing/disabled, has no variant for
+the market, or the render fails closed, the card shows `Template error: …`
+instead of text.
+
+The presets are "Feed: Back on the market", "Feed: Opened, bounced", "Feed:
+Shot one near you", "Feed: Opened, no reply", "Feed: Photo offer replies",
+"Feed: Photo touch-ups", "Feed: Virtual staging", "Feed: Twilight gift", "Feed:
+Link not opened", "Feed: Drone shots", "Feed: Saved contact check-in", and one
+per board reason: "Feed: Weak photos", "Feed: Samples follow-up", "Feed: Just
+listed", "Feed: Congrats", "Feed: Price cut", "Feed: Check-in". The offers that
+already had presets keep them: "Free drone with booking", "Free flyers with
+booking", and the cold "Cold follow-up: …" / "Cold pitch: …" set. Seed the new
+ones with `scripts/seed-feed-templates.mts` (dry run by default prints every
+template; `--write` creates the missing presets with variant A and never
+touches an existing one). `scripts/feed-copy-equivalence.test.mts` checks every
+template against the copy the feeds used to build in code.
 
 **Fail closed.** The renderer returns `{ok:true,text}` or `{ok:false,errors}`.
 A missing variable with no default, an unknown variable, unbalanced
@@ -1131,6 +1158,18 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   Declined pills and auto-decline stay. `imessage_messages.intent`/
   `intent_email` remain in the schema but are no longer written (nothing
   reads them).
+- **Auto replies page** (`/auto-replies`, nav link after Messaging): per-market
+  mode switch (approve/live ask for confirmation; `setMarketAutoReplyMode`),
+  the ordered rules list (up/down reorder saves positions 10, 20, …; enable
+  toggle; create/edit dialog with every condition, candidates of ordered
+  text/email/status steps from non-archived templates, handoff, stop after,
+  notes), and the last 50 `reply_runs` with a detail sheet (exchange, every
+  candidate's rendered text, the chosen one). Writes: `src/app/auto-replies/actions.ts`
+  (zod-validated); reads: `src/app/auto-replies/data.ts`.
+- **Inbox card**: above the composer, the open thread's newest run shows as
+  Approve/Dismiss (`awaiting_approval`, calling `approveRun`/`dismissRun`),
+  "Needs you: <reason>" (`flagged`, with Dismiss), or a muted "Would have
+  sent" note (`shadow`).
 
 ### Bookings (jobs)
 

@@ -1,7 +1,15 @@
 import { db } from "@/db";
 import { agents, listings, messagePresets, messageSends } from "@/db/schema";
 import { and, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
-import { firstName, naturalStreetName } from "@/lib/sms";
+import { agentMarkets } from "@/lib/agentMarket";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
+import { getMarkets } from "@/lib/marketsData";
+import { naturalStreetName } from "@/lib/sms";
 import { byPriority, loadContactHistory, shortDate, shotAddresses, shotByHim, stillActive, volumeLine } from "./shared";
 import type { FeedGroup, FeedItem } from "./types";
 
@@ -59,10 +67,13 @@ export async function getPhotoOfferRepliesGroup(): Promise<FeedGroup> {
   if (offer.size === 0) return group;
   const ids = [...offer.keys()];
 
-  const [people, homes, shot] = await Promise.all([
+  const [people, homes, shot, presets, mk, markets] = await Promise.all([
     db.select().from(agents).where(inArray(agents.id, ids)),
     db.select().from(listings).where(inArray(listings.id, [...new Set([...offer.values()].map((o) => o.listingId))])),
     shotAddresses(),
+    loadAllFeedPresets(),
+    getMarkets(),
+    agentMarkets(ids),
   ]);
   const listingById = new Map(homes.map((l) => [l.id, l]));
   const history = await loadContactHistory(people);
@@ -91,6 +102,12 @@ export async function getPhotoOfferRepliesGroup(): Promise<FeedGroup> {
 
     const street = naturalStreetName(listing.address);
     const quietDays = Math.floor((now - last) / DAY);
+    const rendered = renderFeedPresetByName(presets, FEED_TEMPLATE_NAMES.photoOfferReplies, {
+      agent,
+      listing,
+      market: markets.get(agent.id) ?? null,
+      markets: mk,
+    });
     items.push({
       agent,
       lastReplyAt: new Date(history.lastIn.get(agent.id) ?? o.repliedAt.getTime()),
@@ -100,7 +117,7 @@ export async function getPhotoOfferRepliesGroup(): Promise<FeedGroup> {
       ]
         .filter(Boolean)
         .join(" · "),
-      suggestion: `Hey ${firstName(agent.name) ?? "there"}, just checking back on ${street ?? "your listing"}. Still want some photos for it? I've got some openings this week if so!`,
+      suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
       listing,
       editorHref: null,
     });

@@ -1,7 +1,14 @@
 import { db } from "@/db";
 import { agents, listings, type Agent, type Listing } from "@/db/schema";
 import { and, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
-import { firstName, naturalStreetName } from "@/lib/sms";
+import { agentMarkets } from "@/lib/agentMarket";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
+import { getMarkets } from "@/lib/marketsData";
 import { byPriority, loadContactHistory, shortDate, shotAddresses, shotByHim, stillActive, volumeLine } from "./shared";
 import type { FeedGroup } from "./types";
 
@@ -37,7 +44,7 @@ export async function getStagingGroup(): Promise<FeedGroup> {
   if (known.length === 0) return group;
   const now = Date.now();
 
-  const [rows, history, shot] = await Promise.all([
+  const [rows, history, shot, presets, mk, markets] = await Promise.all([
     db
       .select()
       .from(listings)
@@ -50,6 +57,9 @@ export async function getStagingGroup(): Promise<FeedGroup> {
       ),
     loadContactHistory(known),
     shotAddresses(),
+    loadAllFeedPresets(),
+    getMarkets(),
+    agentMarkets(known.map((a) => a.id)),
   ]);
   const offered = history.offered(OFFERED_RE);
 
@@ -71,16 +81,26 @@ export async function getStagingGroup(): Promise<FeedGroup> {
       group.heldBack++;
       continue;
     }
-    group.items.push(item(agent, listing, touched, history.lastIn.get(agentId) ?? 0));
+    group.items.push(
+      item(
+        agent,
+        listing,
+        touched,
+        history.lastIn.get(agentId) ?? 0,
+        renderFeedPresetByName(presets, FEED_TEMPLATE_NAMES.staging, {
+          agent,
+          listing,
+          market: markets.get(agentId) ?? null,
+          markets: mk,
+        })
+      )
+    );
   }
   group.items = byPriority(group.items);
   return group;
 }
 
-function item(agent: Agent, listing: Listing, touched: number, lastIn: number) {
-  const name = firstName(agent.name);
-  const hey = name ? `Hey ${name}!` : "Hey there!";
-  const street = naturalStreetName(listing.address);
+function item(agent: Agent, listing: Listing, touched: number, lastIn: number, rendered: ReturnType<typeof renderFeedPresetByName>) {
   return {
     agent,
     lastReplyAt: lastIn ? new Date(lastIn) : null,
@@ -92,7 +112,7 @@ function item(agent: Agent, listing: Listing, touched: number, lastIn: number) {
     ]
       .filter(Boolean)
       .join(" · "),
-    suggestion: `${hey} Saw ${street ?? "your listing"} is vacant — I can virtually stage a photo of it for free, just to show how the space could look furnished. Want me to send one over?`,
+    suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
     listing,
     editorHref: null,
   };

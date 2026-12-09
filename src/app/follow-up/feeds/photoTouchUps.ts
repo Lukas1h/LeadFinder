@@ -1,8 +1,15 @@
 import { db } from "@/db";
 import { agents, listings, type Agent, type Listing } from "@/db/schema";
 import { and, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { agentMarkets } from "@/lib/agentMarket";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
 import { LEAD_GOOD_PHOTO_SCORE } from "@/lib/leadSections";
-import { firstName, naturalStreetName } from "@/lib/sms";
+import { getMarkets } from "@/lib/marketsData";
 import { byPriority, loadContactHistory, shortDate, shotAddresses, shotByHim, stillActive, volumeLine } from "./shared";
 import type { FeedGroup, FeedItem } from "./types";
 
@@ -39,13 +46,16 @@ export async function getPhotoTouchUpGroups(): Promise<FeedGroup[]> {
   // After the first query: the clock can't be read ahead of request-time data while prerendering.
   const now = Date.now();
 
-  const [candidates, history, shot] = await Promise.all([
+  const [candidates, history, shot, presets, mk, markets] = await Promise.all([
     db
       .select()
       .from(listings)
       .where(and(inArray(listings.agentId, ids), ne(listings.status, "booked"), isNotNull(listings.photos))),
     loadContactHistory(known),
     shotAddresses(),
+    loadAllFeedPresets(),
+    getMarkets(),
+    agentMarkets(ids),
   ]);
   const offered = history.offered(OFFERED_RE);
 
@@ -77,18 +87,38 @@ export async function getPhotoTouchUpGroups(): Promise<FeedGroup[]> {
       group.heldBack++;
       continue;
     }
-    group.items.push(item(agent, listing, touched, history.lastIn.get(agent.id) ?? 0, daysOn(listing), freshCut(listing)));
+    group.items.push(
+      item(
+        agent,
+        listing,
+        touched,
+        history.lastIn.get(agent.id) ?? 0,
+        daysOn(listing),
+        freshCut(listing),
+        renderFeedPresetByName(presets, FEED_TEMPLATE_NAMES.photoTouchUps, {
+          agent,
+          listing,
+          market: markets.get(agent.id) ?? null,
+          markets: mk,
+          priceCut: freshCut(listing),
+        })
+      )
+    );
   }
   cuts.items = byPriority(cuts.items);
   sitting.items = byPriority(sitting.items);
   return [cuts, sitting];
 }
 
-function item(agent: Agent, listing: Listing, touched: number, lastIn: number, days: number, cut: boolean): FeedItem {
-  const name = firstName(agent.name);
-  const hey = name ? `Hey ${name}!` : "Hey there!";
-  const street = naturalStreetName(listing.address);
-  const on = street ? ` on ${street}` : "";
+function item(
+  agent: Agent,
+  listing: Listing,
+  touched: number,
+  lastIn: number,
+  days: number,
+  cut: boolean,
+  rendered: ReturnType<typeof renderFeedPresetByName>
+): FeedItem {
   return {
     agent,
     lastReplyAt: lastIn ? new Date(lastIn) : null,
@@ -101,9 +131,7 @@ function item(agent: Agent, listing: Listing, touched: number, lastIn: number, d
     ]
       .filter(Boolean)
       .join(" · "),
-    suggestion: cut
-      ? `${hey} Saw the price change${on}. I edited one of the photos to show what fresh ones could do for the relaunch, want me to send it over? Happy to reshoot it this week if you'd like!`
-      : `${hey} Hope things are going well! I edited one of the photos${on} just to show what some fresh ones could do, want me to send it over? Happy to reshoot it if you'd like!`,
+    suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
     listing,
     editorHref: null,
   };

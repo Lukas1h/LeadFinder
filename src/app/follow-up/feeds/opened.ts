@@ -1,6 +1,14 @@
 import { db } from "@/db";
 import { agents, messagePresets, messageSends, portfolioLinks, portfolioSessions } from "@/db/schema";
 import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { agentMarkets } from "@/lib/agentMarket";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
+import { getMarkets } from "@/lib/marketsData";
 import { byPriority, loadContactHistory, shortDate, volumeLine } from "./shared";
 import type { FeedGroup, FeedItem } from "./types";
 
@@ -56,6 +64,7 @@ export async function getOpenedNoReplyGroup(): Promise<FeedGroup> {
   const newestLink = new Map<string, string>();
   for (const l of links) if (l.agentId && !newestLink.has(l.agentId)) newestLink.set(l.agentId, l.slug);
   const history = await loadContactHistory(people);
+  const [presets, mk, markets] = await Promise.all([loadAllFeedPresets(), getMarkets(), agentMarkets(ids)]);
 
   const items: FeedItem[] = [];
   for (const agent of people) {
@@ -76,11 +85,16 @@ export async function getOpenedNoReplyGroup(): Promise<FeedGroup> {
     if ((history.lastTouch.get(agent.id) ?? 0) > at + 60_000) continue;
 
     const lastIn = history.lastIn.get(agent.id) ?? 0;
+    const rendered = renderFeedPresetByName(presets, FEED_TEMPLATE_NAMES.openedNoReply, {
+      agent,
+      market: markets.get(agent.id) ?? null,
+      markets: mk,
+    });
     items.push({
       agent,
       lastReplyAt: lastIn ? new Date(lastIn) : null,
       label: [`Link sent ${shortDate(new Date(at))}, opened, no reply`, volumeLine(agent)].filter(Boolean).join(" · "),
-      suggestion: "Anything in the pipeline for the rest of the year? I'd love to include complimentary drone shots on a property if so!",
+      suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
       listing: null,
       editorHref: null,
     });

@@ -1,8 +1,15 @@
 import { db } from "@/db";
 import { agentInteractions, agents, listings, type Agent, type Listing } from "@/db/schema";
 import { and, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
+import { agentMarkets } from "@/lib/agentMarket";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
+import { getMarkets } from "@/lib/marketsData";
 import { distancePhrase, getRecentShoots, milesLabel, nearestShoot, type NearShoot } from "@/lib/nearShoots";
-import { firstName, naturalStreetName } from "@/lib/sms";
 import { byPriority, loadContactHistory, shortDate, shotAddresses, stillActive, volumeLine } from "./shared";
 import type { FeedGroup } from "./types";
 
@@ -46,7 +53,7 @@ export async function getNearShootGroup(): Promise<FeedGroup> {
   const ids = known.map((a) => a.id);
   const now = Date.now();
 
-  const [rows, history, offeredRows] = await Promise.all([
+  const [rows, history, offeredRows, presets, mk, markets] = await Promise.all([
     db
       .select()
       .from(listings)
@@ -63,6 +70,9 @@ export async function getNearShootGroup(): Promise<FeedGroup> {
           gt(agentInteractions.occurredAt, new Date(now - OFFERED_DAYS * DAY))
         )
       ),
+    loadAllFeedPresets(),
+    getMarkets(),
+    agentMarkets(ids),
   ]);
   const offered = history.offered(OFFERED_RE);
   for (const o of offeredRows) offered.add(o.agentId);
@@ -87,16 +97,35 @@ export async function getNearShootGroup(): Promise<FeedGroup> {
       group.heldBack++;
       continue;
     }
-    group.items.push(item(agent, listing, near, touched, history.lastIn.get(agentId) ?? 0));
+    group.items.push(
+      item(
+        agent,
+        listing,
+        near,
+        touched,
+        history.lastIn.get(agentId) ?? 0,
+        renderFeedPresetByName(presets, FEED_TEMPLATE_NAMES.nearShoot, {
+          agent,
+          listing,
+          market: markets.get(agentId) ?? null,
+          markets: mk,
+          distance: distancePhrase(near.miles),
+        })
+      )
+    );
   }
   group.items = byPriority(group.items);
   return group;
 }
 
-function item(agent: Agent, listing: Listing, near: NearShoot, touched: number, lastIn: number) {
-  const name = firstName(agent.name);
-  const hi = name ? `Hi ${name}!` : "Hi there!";
-  const street = naturalStreetName(listing.address);
+function item(
+  agent: Agent,
+  listing: Listing,
+  near: NearShoot,
+  touched: number,
+  lastIn: number,
+  rendered: ReturnType<typeof renderFeedPresetByName>
+) {
   const shoot = near.shoot;
   return {
     agent,
@@ -109,9 +138,7 @@ function item(agent: Agent, listing: Listing, near: NearShoot, touched: number, 
     ]
       .filter(Boolean)
       .join(" · "),
-    suggestion: `${hi} I just shot a home ${distancePhrase(near.miles)} ${
-      street ? `your listing on ${street}` : "your listing"
-    }, thought you'd like to see!`,
+    suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
     listing,
     editorHref: null,
   };

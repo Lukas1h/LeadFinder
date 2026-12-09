@@ -6,6 +6,7 @@ import {
   type ColdTrigger,
 } from "@/lib/coldFollowUp/pool";
 import { getMarkets } from "@/lib/marketsData";
+import { agentMarkets } from "@/lib/agentMarket";
 import { loadAgentSegments, type AgentSegment } from "@/lib/coldFollowUp/segment";
 import { getColdFollowUpCandidates, type ColdCandidate } from "@/lib/coldFollowUp/triggers";
 import { loadColdTemplates, pitchFeedKey, renderColdTexts } from "@/lib/coldFollowUp/messages";
@@ -114,16 +115,23 @@ export async function getColdFollowUpGroups(): Promise<Record<ColdFeedKey, FeedG
 
   const candidates = await getColdFollowUpCandidates(Date.now(), ENABLED_COLD_TRIGGERS);
   if (candidates.length > 0) {
-    const [segments, templates, mk] = await Promise.all([
+    const [segments, templates, mk, markets] = await Promise.all([
       loadAgentSegments(candidates.map((c) => c.agent.id)),
       loadColdTemplates(),
       getMarkets(),
+      agentMarkets(candidates.map((c) => c.agent.id)),
     ]);
 
     // The candidates arrive strongest trigger first, then longest silence: kept as-is.
     for (const c of candidates) {
       const seg = segments.get(c.agent.id);
-      const { text1, text2, pitch, error } = renderColdTexts(c, seg, templates, mk);
+      const { text1, text2, pitch, error } = renderColdTexts(
+        c,
+        seg,
+        templates,
+        mk,
+        markets.get(c.agent.id) ?? null
+      );
       items[pitchFeedKey(pitch)][c.trigger].push({
         agent: c.agent,
         lastReplyAt: null,

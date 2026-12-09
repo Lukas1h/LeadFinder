@@ -1,8 +1,14 @@
 import { db } from "@/db";
-import { agentInteractions, agents, messagePresets, messagePresetVariants, messageSends } from "@/db/schema";
+import { agentInteractions, agents, messagePresets, messageSends } from "@/db/schema";
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import { agentMarkets } from "@/lib/agentMarket";
 import { scoreAgent } from "@/lib/agentBadge";
-import { tryRenderMessageBody } from "@/lib/messageTemplate";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
 import { getMarkets } from "@/lib/marketsData";
 import { brokerageByAgent } from "@/lib/agentBrokerage";
 import { isBigBrokerage } from "@/lib/bigBrokerages";
@@ -26,17 +32,15 @@ import type { FeedGroup, FeedItem } from "./types";
  * listing's broker name.
  *
  * The text is the "Free flyers with booking" template's (Messages settings),
- * second text included, so both can be edited there; FALLBACK only if that
- * template is gone.
+ * second text included, so both can be edited there. A missing template or a
+ * refused render shows as the card's error; there is no code fallback.
  */
 
 export const FEED_KEY = "flyers_booking";
 const DAY = 24 * 60 * 60 * 1000;
 const MIN_GAP_DAYS = 21;
-export const FLYERS_PRESET_NAME = "Free flyers with booking";
+export const FLYERS_PRESET_NAME = FEED_TEMPLATE_NAMES.flyersBooking;
 const PRESET_NAME = FLYERS_PRESET_NAME;
-export const FLYERS_FALLBACK =
-  "Hi {{firstName}}! I'm including 100 custom printed flyers free with any property booked until February, double-sided and glossy, ready for your open houses. Thought I’d let you know.";
 // Every wording so far: "flyers free with any shoot/property", "free custom/printed flyers with any shoot/property".
 export const FLYERS_OFFERED_RE = /flyers (free )?with any (shoot|property)|free (custom |printed )*flyers with any/i;
 
@@ -50,7 +54,7 @@ export async function getFlyersBookingGroup(): Promise<FeedGroup> {
   const ids = known.map((a) => a.id);
   const now = Date.now();
 
-  const [mk, texts, smsSends, [template], history, brokerages] = await Promise.all([
+  const [mk, texts, smsSends, presets, markets, history, brokerages] = await Promise.all([
     getMarkets(),
     db
       .select({ agentId: agentInteractions.agentId, outcome: agentInteractions.outcome, feed: agentInteractions.followUpFeed })
@@ -67,20 +71,8 @@ export async function getFlyersBookingGroup(): Promise<FeedGroup> {
       .from(messageSends)
       .innerJoin(messagePresets, eq(messageSends.presetId, messagePresets.id))
       .where(and(inArray(messageSends.agentId, ids), eq(messagePresets.channel, "sms"))),
-    db
-      .select({ body: messagePresetVariants.body, label: messagePresetVariants.label, secondMessage: messagePresets.secondMessage })
-      .from(messagePresetVariants)
-      .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
-      .where(
-        and(
-          eq(messagePresets.name, PRESET_NAME),
-          isNull(messagePresets.archivedAt),
-          eq(messagePresetVariants.enabled, true),
-          isNull(messagePresetVariants.archivedAt)
-        )
-      )
-      .orderBy(messagePresetVariants.label)
-      .limit(1),
+    loadAllFeedPresets(),
+    agentMarkets(ids),
     loadContactHistory(known),
     brokerageByAgent(),
   ]);
@@ -88,7 +80,6 @@ export async function getFlyersBookingGroup(): Promise<FeedGroup> {
   for (const s of smsSends) if (s.agentId) texted.add(s.agentId);
   const offered = history.offered(FLYERS_OFFERED_RE);
   for (const t of texts) if (t.feed === FEED_KEY) offered.add(t.agentId);
-  const body = template?.body ?? FLYERS_FALLBACK;
 
   const items: FeedItem[] = [];
   for (const agent of known) {
@@ -105,24 +96,19 @@ export async function getFlyersBookingGroup(): Promise<FeedGroup> {
       continue;
     }
     const lastIn = history.lastIn.get(agent.id) ?? 0;
-    // No listing on this feed, so the agent's own town places the text: its
-    // market's {{area}} wording and prices (lib/areaPhrase.ts).
-    const place = { city: agent.homeCity ?? null };
-    const marketKey = mk.marketFor(place);
-    const extras = { markets: mk, marketKey, variant: template?.label ?? null, channel: "sms" as const };
-    const rendered = tryRenderMessageBody(body, agent.name, null, place.city, null, null, extras);
-    const renderedSecond = template?.secondMessage
-      ? tryRenderMessageBody(template.secondMessage, agent.name, null, place.city, null, null, extras)
-      : null;
-    const error =
-      ("error" in rendered ? rendered.error : undefined) ??
-      (renderedSecond && "error" in renderedSecond ? renderedSecond.error : undefined);
+    // No listing on this feed, so the agent's own market places the text: its
+    // {{area}} wording and prices (lib/areaPhrase.ts).
+    const rendered = renderFeedPresetByName(presets, PRESET_NAME, {
+      agent,
+      market: markets.get(agent.id) ?? null,
+      markets: mk,
+    });
     items.push({
       agent,
       lastReplyAt: lastIn ? new Date(lastIn) : null,
       label: [last ? `Last in touch ${shortDate(new Date(last))}` : null, volumeLine(agent)].filter(Boolean).join(" · "),
-      suggestion: error ? `Template error: ${error}` : "text" in rendered ? rendered.text : "",
-      secondText: error ? null : renderedSecond && "text" in renderedSecond ? renderedSecond.text : null,
+      suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
+      secondText: "error" in rendered ? null : rendered.secondText,
       listing: null,
       editorHref: null,
     });

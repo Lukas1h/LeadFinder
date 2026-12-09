@@ -24,6 +24,8 @@ import {
 } from "@/components/ui/dialog";
 import { RelationshipBadge } from "../badges";
 import { timeAgo, useNow } from "../useNow";
+import type { RunRow } from "../auto-replies/data";
+import { AutoReplyCard } from "./AutoReplyCard";
 import { markInboxThreadSeen, sendInboxQuickAction, sendInboxText } from "./actions";
 
 const threadHref = (lineId: string, handle: string) =>
@@ -51,6 +53,7 @@ export function InboxView({
   showCold,
   draft = "",
   feed = null,
+  replyRun = null,
 }: {
   lists: InboxConversations;
   thread: InboxThread | null;
@@ -59,6 +62,8 @@ export function InboxView({
   draft?: string;
   /** ?feed= from that button: the Follow Up feed credited when the draft is sent. */
   feed?: string | null;
+  /** The auto-reply run to show above the composer (awaiting approval, flagged, or shadow). */
+  replyRun?: RunRow | null;
 }) {
   usePoll(!!thread?.messages.some((m) => m.pending));
   const now = useNow(30_000);
@@ -140,7 +145,7 @@ export function InboxView({
       {/* Thread: pushed view on mobile. */}
       <div className={cn("min-w-0 flex-1 flex-col", thread ? "flex" : "hidden md:flex")}>
         {thread ? (
-          <ThreadPane key={`${thread.lineId}-${thread.handle}`} thread={thread} draft={draft} feed={feed} backHref={showCold ? "/inbox?cold=1" : "/inbox"} />
+          <ThreadPane key={`${thread.lineId}-${thread.handle}`} thread={thread} draft={draft} feed={feed} replyRun={replyRun} backHref={showCold ? "/inbox?cold=1" : "/inbox"} />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
             <MessageCircle className="size-8" />
@@ -231,11 +236,13 @@ function ThreadPane({
   backHref,
   draft,
   feed,
+  replyRun,
 }: {
   thread: InboxThread;
   backHref: string;
   draft: string;
   feed: string | null;
+  replyRun: RunRow | null;
 }) {
   const router = useRouter();
   const [text, setText] = useState(draft);
@@ -449,6 +456,8 @@ function ThreadPane({
           router.refresh();
         }}
       />
+
+      {replyRun && <AutoReplyCard run={replyRun} />}
 
       <form
         className="flex items-end gap-2 border-t p-3"

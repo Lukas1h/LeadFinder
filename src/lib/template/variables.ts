@@ -43,6 +43,15 @@ export const VARIABLES = {
   leadSection: { type: "string", description: "Lead section of the target", example: "near" },
   hasListing: { type: "boolean", description: "The send is about a listing", example: true },
   featuredShoot: { type: "boolean", description: "The portfolio link has a featured shoot", example: false },
+  // Follow-up feeds: facts about why this card is on the page.
+  comingSoon: { type: "boolean", description: "The listing is coming soon, not live yet", example: true },
+  priceCut: { type: "boolean", description: "The listing had a price cut in the feed's window", example: true },
+  isClient: { type: "boolean", description: "The agent is a client of his", example: true },
+  newsKind: { type: "enum", description: "A listing's sale status", example: "pending", values: ["under_contract", "pending", "sold"] },
+  newsShot: { type: "boolean", description: "He shot the home the news is about", example: false },
+  distance: { type: "string", description: "How far a recent shoot is, in words", example: "a few blocks from" },
+  town: { type: "string", description: "Town a drone-shoot offer is for", example: "Eugene" },
+  visitWhen: { type: "string", description: "When he'll be in that town, in words", example: "on Thursday" },
   // Links / content
   portfolioLink: { type: "string", description: "Agent's portfolio page URL", example: "https://lukashahn.media/p/sarah" },
   recentWork: { type: "string", description: "Line about a recent nearby shoot", example: "I just shot one on Oak St." },

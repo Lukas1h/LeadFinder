@@ -10,6 +10,7 @@ import {
   Link2,
   Map as MapIcon,
   MessageCircle,
+  Bot,
 } from "lucide-react";
 
 // The desktop sidebar shows every link. Mobile shows MOBILE_TABS instead.
@@ -20,6 +21,7 @@ export const NAV_LINKS = [
   { href: "/agents", label: "Agents", icon: Users },
   { href: "/inbox", label: "Inbox", icon: MessageCircle },
   { href: "/messaging", label: "Messaging", icon: Send },
+  { href: "/auto-replies", label: "Auto replies", icon: Bot },
   { href: "/markets", label: "Markets", icon: MapIcon },
   { href: "/booked", label: "Booked", icon: CalendarCheck },
   { href: "/schedule", label: "Schedule", icon: CalendarDays },

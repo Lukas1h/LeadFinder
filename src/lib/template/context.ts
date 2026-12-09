@@ -53,6 +53,15 @@ export interface BuildTemplateContextInput {
   channel?: "sms" | "email" | null;
   leadSection?: string | null;
   featuredShoot?: boolean | null;
+  /** Follow-up feed facts (see variables.ts). */
+  comingSoon?: boolean | null;
+  priceCut?: boolean | null;
+  isClient?: boolean | null;
+  newsKind?: string | null;
+  newsShot?: boolean | null;
+  distance?: string | null;
+  town?: string | null;
+  visitWhen?: string | null;
   portfolioLink?: string | null;
   recentWork?: string | null;
   /** Override the rendered photos line (previews); emails default to PHOTOS_SLOT. */
@@ -139,6 +148,14 @@ export function buildTemplateContext(input: BuildTemplateContextInput): Template
   if (input.channel) ctx.channel = input.channel;
   if (input.leadSection?.trim()) ctx.leadSection = input.leadSection.trim();
   if (input.featuredShoot != null) ctx.featuredShoot = input.featuredShoot;
+  if (input.comingSoon != null) ctx.comingSoon = input.comingSoon;
+  if (input.priceCut != null) ctx.priceCut = input.priceCut;
+  if (input.isClient != null) ctx.isClient = input.isClient;
+  if (input.newsKind?.trim()) ctx.newsKind = input.newsKind.trim();
+  if (input.newsShot != null) ctx.newsShot = input.newsShot;
+  if (input.distance?.trim()) ctx.distance = input.distance.trim();
+  if (input.town?.trim()) ctx.town = input.town.trim();
+  if (input.visitWhen?.trim()) ctx.visitWhen = input.visitWhen.trim();
   if (input.portfolioLink?.trim()) ctx.portfolioLink = input.portfolioLink.trim();
   if (input.recentWork?.trim()) ctx.recentWork = input.recentWork.trim();
   const photos =

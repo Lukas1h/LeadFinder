@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getThread, listConversations, type InboxThread } from "@/lib/imessageInbox";
+import { getInboxReplyRun } from "../auto-replies/data";
 import { InboxView } from "./InboxView";
 
 type InboxSearchParams = Promise<{ line?: string | string[]; h?: string | string[]; cold?: string | string[]; draft?: string | string[]; feed?: string | string[] }>;
@@ -32,10 +33,11 @@ async function InboxContent({ searchParams }: { searchParams: InboxSearchParams 
   const handle = first(params.h);
   const showCold = first(params.cold) === "1";
 
-  const [lists, thread] = await Promise.all([
+  const [lists, thread, replyRun] = await Promise.all([
     listConversations(),
     lineId && handle ? getThread(lineId, handle).catch((): InboxThread | null => null) : Promise.resolve(null),
+    lineId && handle ? getInboxReplyRun(lineId, handle).catch(() => null) : Promise.resolve(null),
   ]);
 
-  return <InboxView lists={lists} thread={thread} showCold={showCold} draft={first(params.draft) ?? ""} feed={first(params.feed) ?? null} />;
+  return <InboxView lists={lists} thread={thread} showCold={showCold} draft={first(params.draft) ?? ""} feed={first(params.feed) ?? null} replyRun={replyRun} />;
 }

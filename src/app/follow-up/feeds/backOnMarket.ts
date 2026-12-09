@@ -1,7 +1,14 @@
 import { db } from "@/db";
 import { agents, listings, type Agent, type Listing } from "@/db/schema";
 import { and, gt, inArray, isNull } from "drizzle-orm";
-import { firstName, naturalStreetName } from "@/lib/sms";
+import { agentMarkets } from "@/lib/agentMarket";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
+import { getMarkets } from "@/lib/marketsData";
 import { byPriority, loadContactHistory, shortDate, shotAddresses, shotByHim, stillActive, volumeLine } from "./shared";
 import type { FeedGroup } from "./types";
 
@@ -40,6 +47,11 @@ export async function getBackOnMarketGroup(): Promise<FeedGroup> {
   ]);
 
   const byId = new Map(known.map((a) => [a.id, a]));
+  const [presets, mk, markets] = await Promise.all([
+    loadAllFeedPresets(),
+    getMarkets(),
+    agentMarkets(known.map((a) => a.id)),
+  ]);
   const newest = new Map<string, Listing>();
   for (const l of rows) {
     if (!l.agentId || !stillActive(l) || shotByHim(l, shot)) continue;
@@ -57,21 +69,30 @@ export async function getBackOnMarketGroup(): Promise<FeedGroup> {
       group.heldBack++;
       continue;
     }
-    group.items.push(item(agent, listing, history.lastIn.get(agentId) ?? 0));
+    group.items.push(
+      item(
+        agent,
+        listing,
+        history.lastIn.get(agentId) ?? 0,
+        renderFeedPresetByName(presets, FEED_TEMPLATE_NAMES.backOnMarket, {
+          agent,
+          listing,
+          market: markets.get(agentId) ?? null,
+          markets: mk,
+        })
+      )
+    );
   }
   group.items = byPriority(group.items);
   return group;
 }
 
-function item(agent: Agent, listing: Listing, lastIn: number) {
-  const name = firstName(agent.name);
-  const hey = name ? `Hey ${name}!` : "Hey there!";
-  const street = naturalStreetName(listing.address);
+function item(agent: Agent, listing: Listing, lastIn: number, rendered: ReturnType<typeof renderFeedPresetByName>) {
   return {
     agent,
     lastReplyAt: lastIn ? new Date(lastIn) : null,
     label: [`Back on the market ${shortDate(listing.backOnMarketAt!)}`, listing.city, volumeLine(agent)].filter(Boolean).join(" · "),
-    suggestion: `${hey} Saw ${street ?? "your listing"} is back on the market, sorry the deal fell through! If you want some fresh photos for the relaunch I'd love to help, I can get out there this week.`,
+    suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
     listing,
     editorHref: null,
   };

@@ -1,11 +1,17 @@
 import { db } from "@/db";
-import { agents, messagePresets, messagePresetVariants } from "@/db/schema";
-import { and, eq, isNotNull, isNull, lte } from "drizzle-orm";
-import { tryRenderMessageBody } from "@/lib/messageTemplate";
+import { agents } from "@/db/schema";
+import { and, isNotNull, lte } from "drizzle-orm";
+import { agentMarkets } from "@/lib/agentMarket";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
 import { getMarkets } from "@/lib/marketsData";
 import { brokerageByAgent } from "@/lib/agentBrokerage";
 import { isBigBrokerage } from "@/lib/bigBrokerages";
-import { FLYERS_FALLBACK, FLYERS_OFFERED_RE, FLYERS_PRESET_NAME } from "./flyersBooking";
+import { FLYERS_OFFERED_RE, FLYERS_PRESET_NAME } from "./flyersBooking";
 import { byPriority, loadContactHistory, shortDate, volumeLine } from "./shared";
 import type { FeedGroup, FeedItem } from "./types";
 
@@ -38,24 +44,12 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
     .where(and(isNotNull(agents.savedContactAt), lte(agents.savedContactAt, new Date(now - MIN_DAYS * DAY))));
   if (people.length === 0) return group;
 
-  const [history, mk, brokerages, [template]] = await Promise.all([
+  const [history, mk, brokerages, presets, markets] = await Promise.all([
     loadContactHistory(people),
     getMarkets(),
     brokerageByAgent(),
-    db
-      .select({ body: messagePresetVariants.body, label: messagePresetVariants.label, secondMessage: messagePresets.secondMessage })
-      .from(messagePresetVariants)
-      .innerJoin(messagePresets, eq(messagePresetVariants.presetId, messagePresets.id))
-      .where(
-        and(
-          eq(messagePresets.name, FLYERS_PRESET_NAME),
-          isNull(messagePresets.archivedAt),
-          eq(messagePresetVariants.enabled, true),
-          isNull(messagePresetVariants.archivedAt)
-        )
-      )
-      .orderBy(messagePresetVariants.label)
-      .limit(1),
+    loadAllFeedPresets(),
+    agentMarkets(people.map((a) => a.id)),
   ]);
   const offeredFlyers = history.offered(FLYERS_OFFERED_RE);
 
@@ -75,23 +69,18 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
     if (now - quietSince < MIN_DAYS * DAY) continue;
     const quietDays = Math.floor((now - quietSince) / DAY);
 
-    const firstName = agent.name?.trim().split(/\s+/)[0];
     const brokerage = brokerages.get(agent.id);
     const flyers = !offeredFlyers.has(agent.id) && !isBigBrokerage(brokerage);
-    // No listing here, so the agent's own town places the text, as in the flyers feed.
-    const place = { city: agent.homeCity ?? null };
-    const marketKey = mk.marketFor(place);
-    const extras = { markets: mk, marketKey, variant: template?.label ?? null, channel: "sms" as const };
-    const rendered = flyers
-      ? tryRenderMessageBody(template?.body ?? FLYERS_FALLBACK, agent.name, null, place.city, null, null, extras)
-      : null;
-    const renderedSecond =
-      flyers && template?.secondMessage
-        ? tryRenderMessageBody(template.secondMessage, agent.name, null, place.city, null, null, extras)
-        : null;
-    const error =
-      (rendered && "error" in rendered ? rendered.error : undefined) ??
-      (renderedSecond && "error" in renderedSecond ? renderedSecond.error : undefined);
+    // No listing here, so the agent's own market places the text, as in the flyers feed.
+    const rendered = renderFeedPresetByName(
+      presets,
+      flyers ? FLYERS_PRESET_NAME : FEED_TEMPLATE_NAMES.savedContactCheckIn,
+      {
+        agent,
+        market: markets.get(agent.id) ?? null,
+        markets: mk,
+      }
+    );
     const lastIn = history.lastIn.get(agent.id) ?? 0;
     items.push({
       agent,
@@ -99,14 +88,8 @@ export async function getSavedContactGroup(): Promise<FeedGroup> {
       label: [`Saved your contact ${shortDate(new Date(at))} · quiet ${quietDays} days`, volumeLine(agent)]
         .filter(Boolean)
         .join(" · "),
-      suggestion: flyers
-        ? error
-          ? `Template error: ${error}`
-          : rendered && "text" in rendered
-            ? rendered.text
-            : ""
-        : `Hey${firstName ? ` ${firstName}` : ""}, it's Lukas, the photographer. Hope your fall's going well! Anything coming up I can help with?`,
-      secondText: flyers && !error && renderedSecond && "text" in renderedSecond ? renderedSecond.text : null,
+      suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
+      secondText: flyers && !("error" in rendered) ? rendered.secondText : null,
       listing: null,
       editorHref: null,
     });

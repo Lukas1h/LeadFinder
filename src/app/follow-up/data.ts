@@ -10,8 +10,11 @@ import {
   type Listing,
 } from "@/db/schema";
 import { and, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
+import { agentMarkets } from "@/lib/agentMarket";
 import { estimateDriveMinutes } from "@/lib/driveTime";
+import { loadAllFeedPresets } from "@/lib/feedTemplates";
 import { LEAD_GOOD_PHOTO_SCORE } from "@/lib/leadSections";
+import { getMarkets } from "@/lib/marketsData";
 import { marketNews, marketNewsLabel, type MarketNews } from "@/lib/marketStatus";
 import { suggestFollowUpText } from "./suggest";
 import { scoreAgent } from "@/lib/agentBadge";
@@ -237,7 +240,7 @@ export async function getFollowUpBoard(): Promise<FollowUpBoard> {
   const newsSince = new Date(now - NEWS_DAYS * DAY);
   const cutSince = new Date(now - PRICE_CUT_DAYS * DAY);
 
-  const [sends, interactions, eventful, allListings, bookedAddresses, movedJobs, presets] = await Promise.all([
+  const [sends, interactions, eventful, allListings, bookedAddresses, movedJobs, presets, feedTemplates, mk, agentMarket] = await Promise.all([
     db
       .select({
         agentId: messageSends.agentId,
@@ -284,6 +287,9 @@ export async function getFollowUpBoard(): Promise<FollowUpBoard> {
     db
       .select({ id: messagePresets.id, channel: messagePresets.channel, quickActions: messagePresets.quickActionPresetIds })
       .from(messagePresets),
+    loadAllFeedPresets(),
+    getMarkets(),
+    agentMarkets(ids),
   ]);
 
   // "Samples" are the emails offered as a quick action on a text (see
@@ -464,14 +470,19 @@ export async function getFollowUpBoard(): Promise<FollowUpBoard> {
         shot: false,
         ...rest,
         band: driveBand(cityOf(item.city)),
-        suggestion: suggestFollowUpText({
-          agent,
-          reason: item.reason,
-          listing: item.listing,
-          address: item.address,
-          news: kind ? { kind, shot: item.shot ?? false } : undefined,
-          isClient: isClient(agent),
-        }),
+        suggestion: suggestFollowUpText(
+          {
+            agent,
+            reason: item.reason,
+            listing: item.listing,
+            address: item.address,
+            news: kind ? { kind, shot: item.shot ?? false } : undefined,
+            isClient: isClient(agent),
+          },
+          feedTemplates,
+          agentMarket,
+          mk
+        ),
       });
     };
 

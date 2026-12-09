@@ -1,12 +1,11 @@
 import { db } from "@/db";
 import { getMarkets } from "@/lib/marketsData";
+import { agentMarkets } from "@/lib/agentMarket";
 import { messageSends } from "@/db/schema";
 import { ENABLED_COLD_TRIGGERS } from "./pool";
 import { getColdFollowUpCandidates } from "./triggers";
 import { loadAgentSegments } from "./segment";
 import {
-  COLD_PITCH_PRESETS,
-  loadColdPresetIds,
   loadColdTemplates,
   pitchFeedKey,
   renderColdTexts,
@@ -30,26 +29,32 @@ import {
  * landed), records nothing — the interaction still says he texted.
  *
  * Returns null when there is nothing to attribute the send to: no card, a
- * mismatched tab, or a pitch preset Lukas hasn't created yet (the fallback
- * wording has no variant to credit).
+ * mismatched tab, or a pitch preset that is missing/disabled (there is no
+ * variant to credit).
  */
 export async function recordColdFollowUpSend(agentId: string, feedKey: string): Promise<string | null> {
   const candidates = await getColdFollowUpCandidates(Date.now(), ENABLED_COLD_TRIGGERS);
   const candidate = candidates.find((c) => c.agent.id === agentId);
   if (!candidate) return null;
 
-  const [segments, templates, presets, mk] = await Promise.all([
+  const [segments, templates, mk, markets] = await Promise.all([
     loadAgentSegments([agentId]),
     loadColdTemplates(),
-    loadColdPresetIds(),
     getMarkets(),
+    agentMarkets([agentId]),
   ]);
-  const { text1, text2, pitch, error } = renderColdTexts(candidate, segments.get(agentId), templates, mk);
+  const { text1, text2, pitch, error, text2Ref } = renderColdTexts(
+    candidate,
+    segments.get(agentId),
+    templates,
+    mk,
+    markets.get(agentId) ?? null
+  );
   if (error) return null;
   // The tab it was tapped on is the pitch it claims to send: no card, no send.
   if (pitchFeedKey(pitch) !== feedKey) return null;
 
-  const preset = presets.get(COLD_PITCH_PRESETS[pitch]);
+  const preset = text2Ref;
   if (!preset) return null;
 
   const [send] = await db

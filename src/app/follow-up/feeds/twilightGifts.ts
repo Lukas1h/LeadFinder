@@ -1,8 +1,15 @@
 import { db } from "@/db";
 import { agents, listings, type Agent, type Listing } from "@/db/schema";
 import { and, gt, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { agentMarkets } from "@/lib/agentMarket";
+import {
+  FEED_TEMPLATE_NAMES,
+  feedTemplateError,
+  loadAllFeedPresets,
+  renderFeedPresetByName,
+} from "@/lib/feedTemplates";
 import { LEAD_GOOD_PHOTO_SCORE } from "@/lib/leadSections";
-import { firstName, naturalStreetName } from "@/lib/sms";
+import { getMarkets } from "@/lib/marketsData";
 import { byPriority, loadContactHistory, shortDate, shotAddresses, shotByHim, stillActive, volumeLine } from "./shared";
 import type { FeedGroup } from "./types";
 
@@ -35,7 +42,7 @@ export async function getTwilightGiftGroup(skipAgentIds: Set<string>): Promise<F
   if (known.length === 0) return group;
   const now = Date.now();
 
-  const [rows, history, shot] = await Promise.all([
+  const [rows, history, shot, presets, mk, markets] = await Promise.all([
     db
       .select()
       .from(listings)
@@ -49,6 +56,9 @@ export async function getTwilightGiftGroup(skipAgentIds: Set<string>): Promise<F
       ),
     loadContactHistory(known),
     shotAddresses(),
+    loadAllFeedPresets(),
+    getMarkets(),
+    agentMarkets(known.map((a) => a.id)),
   ]);
   const offered = history.offered(OFFERED_RE);
 
@@ -72,16 +82,26 @@ export async function getTwilightGiftGroup(skipAgentIds: Set<string>): Promise<F
       group.heldBack++;
       continue;
     }
-    group.items.push(item(agent, listing, touched, history.lastIn.get(agentId) ?? 0));
+    group.items.push(
+      item(
+        agent,
+        listing,
+        touched,
+        history.lastIn.get(agentId) ?? 0,
+        renderFeedPresetByName(presets, FEED_TEMPLATE_NAMES.twilightGift, {
+          agent,
+          listing,
+          market: markets.get(agentId) ?? null,
+          markets: mk,
+        })
+      )
+    );
   }
   group.items = byPriority(group.items);
   return group;
 }
 
-function item(agent: Agent, listing: Listing, touched: number, lastIn: number) {
-  const name = firstName(agent.name);
-  const hey = name ? `Hey ${name}!` : "Hey there!";
-  const street = naturalStreetName(listing.address);
+function item(agent: Agent, listing: Listing, touched: number, lastIn: number, rendered: ReturnType<typeof renderFeedPresetByName>) {
   return {
     agent,
     lastReplyAt: lastIn ? new Date(lastIn) : null,
@@ -93,8 +113,7 @@ function item(agent: Agent, listing: Listing, touched: number, lastIn: number) {
     ]
       .filter(Boolean)
       .join(" · "),
-    // Make it before sending this: the text says it's done.
-    suggestion: `${hey} I made a twilight version of the front photo of your ${street ? `${street} listing` : "new listing"} just for fun, it came out really nice. Want me to send it over? No strings attached!`,
+    suggestion: "error" in rendered ? feedTemplateError(rendered.error) : rendered.text,
     listing,
     editorHref: null,
   };
