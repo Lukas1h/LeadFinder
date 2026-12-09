@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
 import type { MessagePresetVariant, MessageChannel } from "@/db/schema";
 import { createVariant, updateVariant } from "./actions";
-import { tryRenderMessageBody, tryRenderSubject } from "@/lib/messageTemplate";
+import { PORTFOLIO_LINK_PLACEHOLDER, tryRenderMessageBody, tryRenderSubject } from "@/lib/messageTemplate";
+import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,6 +21,9 @@ import {
   DialogFooter,
   DialogTrigger,
 } from "@/components/ui/dialog";
+
+/** Stand-in for the portfolio page a send will create, so the marker previews as the link bubble it sends. */
+const PORTFOLIO_LINK_SAMPLE = "https://lukashahn.media/portfolio/abc123";
 
 export function VariantForm({
   presetId,
@@ -76,6 +80,19 @@ export function VariantForm({
   const bodyPreview = tryRenderMessageBody(body, "Sarah Nantucket", "827 Nantucket Ave", "Eugene", null, null, {
     channel: previewChannel,
   });
+
+  // Texts go out one bubble per message, with links split out the way sending does.
+  const previewBubbles = isEmail
+    ? []
+    : variantMessages({ body, moreMessages }).flatMap((message) => {
+        const rendered = tryRenderMessageBody(message, "Sarah Nantucket", "827 Nantucket Ave", "Eugene", null, null, {
+          channel: previewChannel,
+          portfolioLink: PORTFOLIO_LINK_SAMPLE,
+        });
+        if ("error" in rendered) return [`Template error: ${rendered.error}`];
+        return splitLinkMessages([rendered.text.replaceAll(PORTFOLIO_LINK_PLACEHOLDER, PORTFOLIO_LINK_SAMPLE)]);
+      });
+  const showPreview = isEmail ? body.trim().length > 0 || subject.trim().length > 0 : previewBubbles.length > 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -281,21 +298,34 @@ export function VariantForm({
               </div>
             )}
 
-            {(body.trim() || subject.trim()) && (
+            {showPreview && (
               <div className="flex flex-col gap-1.5">
                 <Label className="text-xs text-muted-foreground">Preview</Label>
-                {isEmail && subject.trim() && (
-                  <p className="text-sm font-medium rounded-t-lg border border-input border-b-0 bg-muted/40 px-2.5 py-2">
-                    {"text" in subjectPreview ? subjectPreview.text : `Template error: ${subjectPreview.error}`}
-                  </p>
+                {isEmail ? (
+                  <>
+                    {subject.trim() && (
+                      <p className="text-sm font-medium rounded-t-lg border border-input border-b-0 bg-muted/40 px-2.5 py-2">
+                        {"text" in subjectPreview ? subjectPreview.text : `Template error: ${subjectPreview.error}`}
+                      </p>
+                    )}
+                    <p
+                      className={`text-sm border border-input bg-muted/40 px-2.5 py-2 whitespace-pre-wrap ${
+                        subject.trim() ? "rounded-b-lg" : "rounded-lg"
+                      }`}
+                    >
+                      {"text" in bodyPreview ? bodyPreview.text : `Template error: ${bodyPreview.error}`}
+                    </p>
+                  </>
+                ) : (
+                  previewBubbles.map((bubble, index) => (
+                    <p
+                      key={index}
+                      className="text-sm border border-input bg-muted/40 px-2.5 py-2 whitespace-pre-wrap break-words rounded-lg"
+                    >
+                      {bubble}
+                    </p>
+                  ))
                 )}
-                <p
-                  className={`text-sm border border-input bg-muted/40 px-2.5 py-2 whitespace-pre-wrap ${
-                    isEmail && subject.trim() ? "rounded-b-lg" : "rounded-lg"
-                  }`}
-                >
-                  {"text" in bodyPreview ? bodyPreview.text : `Template error: ${bodyPreview.error}`}
-                </p>
               </div>
             )}
 
