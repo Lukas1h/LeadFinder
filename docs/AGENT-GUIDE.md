@@ -982,7 +982,9 @@ or test-send to an agent without his explicit ask).
   24h cooldown (`RETRY_COOLDOWN_HOURS`), so one failing lead can't be claimed
   on every gap and pause the line. A bridge that can't read chat.db reports
   `chat.db unreadable`, a Mac-side failure (3 in a row pause), never an
-  account mismatch. "SMS send not
+  account mismatch.
+  The account check reads the newest outbound chat.db row by date (not
+  ROWID: iCloud-synced history gets high ROWIDs and once paused the 916). "SMS send not
   confirmed", "bridge timeout" and "already in Messages history" stay blocked,
   since the text may have gone. The bridge's Messages-history guard ignores
   undelivered outbound attempts for the same reason (`countMessagesWithPhone`).

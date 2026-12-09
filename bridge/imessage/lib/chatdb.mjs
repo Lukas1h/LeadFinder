@@ -185,7 +185,8 @@ WHERE substr(replace(replace(replace(replace(replace(h.id,'+',''),'-',''),' ',''
 /**
  * Who the newest outbound message went out as: its Apple ID (`account`, e.g.
  * "E:name@icloud.com") and sending number (`destination_caller_id`). null when
- * this user has never sent anything.
+ * this user has never sent anything. Newest by date, not ROWID: rows synced
+ * in later from iCloud get high ROWIDs (2026-12-09: a Dec 7 row paused the 916).
  */
 export async function fetchLatestOutboundIdentity({ dbPath = DEFAULT_CHAT_DB } = {}) {
   const rows = await sqliteJson(
@@ -193,7 +194,7 @@ export async function fetchLatestOutboundIdentity({ dbPath = DEFAULT_CHAT_DB } =
   m.destination_caller_id AS destinationCallerId
 FROM message m
 WHERE m.is_from_me = 1 AND m.item_type = 0
-ORDER BY m.ROWID DESC
+ORDER BY m.date DESC, m.ROWID DESC
 LIMIT 1;`,
     { dbPath },
   );
