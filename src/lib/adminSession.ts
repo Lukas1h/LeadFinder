@@ -86,12 +86,13 @@ export function checkPassword(input: string): boolean {
  * a root-relative path: "//evil.example" is a protocol-relative URL that would
  * bounce a just-authenticated browser straight off to another origin with the
  * referer attached, and "/login" would loop. Anything else falls back to the
- * app root. Shared by Proxy (signed-in visitors skip the login page) and the
- * sign-in action, so the two can't disagree about what's safe.
+ * Inbox, the signed-in landing page since the outreach-first navigation
+ * (2026-12-09). Shared by Proxy (signed-in visitors skip the login page) and
+ * the sign-in action, so the two can't disagree about what's safe.
  */
 export function safeNextPath(value: string | null | undefined): string {
-  if (!value) return "/";
-  if (!value.startsWith("/") || value.startsWith("//")) return "/";
-  if (value === "/login" || value.startsWith("/login?") || value.startsWith("/login/")) return "/";
+  if (!value) return "/inbox";
+  if (!value.startsWith("/") || value.startsWith("//")) return "/inbox";
+  if (value === "/login" || value.startsWith("/login?") || value.startsWith("/login/")) return "/inbox";
   return value;
 }

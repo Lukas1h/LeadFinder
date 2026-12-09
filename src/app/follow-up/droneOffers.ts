@@ -36,8 +36,13 @@ const TZ = "America/Los_Angeles";
 /** The same floor the rest of the page uses: nobody within this many days of the last contact. */
 const MIN_GAP_DAYS = 10;
 const LOOKAHEAD_DAYS = 7;
-/** The template these offers are sent from; a send from it means they've had the offer. */
-const DRONE_PRESET_NAME = "Follow-up: free drone shots";
+/**
+ * The templates whose sends mean they've had the offer: the feed's current
+ * copy ("Feed: Drone shots") and the older email preset it replaced. Either
+ * one counts, so history already in message_sends keeps marking agents as
+ * offered even after the old preset is archived.
+ */
+const DRONE_PRESET_NAMES = new Set<string>([FEED_TEMPLATE_NAMES.droneOffers, "Follow-up: free drone shots"]);
 
 /**
  * Towns that are one stop, and what a drive there passes through. By hand,
@@ -87,7 +92,7 @@ export interface DroneOfferItem {
   lastReplyAt: Date | null;
   /** "Grants Pass · last contact Sep 16" */
   label: string;
-  /** A text to start from. The email version is the template named above. */
+  /** A text to start from: the "Feed: Drone shots" template, rendered above. */
   suggestion: string;
 }
 
@@ -171,7 +176,7 @@ export async function getDroneOffers(): Promise<DroneOfferGroup[]> {
       bump(lastTouch, s.agentId, s.respondedAt.getTime());
       bump(lastIn, s.agentId, s.respondedAt.getTime());
     }
-    if (s.preset === DRONE_PRESET_NAME) offered.add(s.agentId);
+    if (s.preset && DRONE_PRESET_NAMES.has(s.preset)) offered.add(s.agentId);
   }
   for (const i of interactions) {
     bump(lastTouch, i.agentId, i.at.getTime());

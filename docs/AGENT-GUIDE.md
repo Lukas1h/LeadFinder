@@ -1084,7 +1084,9 @@ or test-send to an agent without his explicit ask).
   `NAV_GROUPS` and `MOBILE_TABS`; the sidebar groups links by section and the
   bottom bar shows exactly the five tabs. `/` is still the Leads page, but
   signing in without a `next` (and an unauthenticated bare `/`) lands on
-  `/inbox` (`src/proxy.ts`, `login/page.tsx`); the PWA `start_url` is `/inbox`.
+  `/inbox` (`src/proxy.ts`, `login/page.tsx`; `safeNextPath`'s own fallback
+  in `src/lib/adminSession.ts` is `/inbox` too, so a POST with no `next` can't
+  land on `/`); the PWA `start_url` is `/inbox`.
   iPhone: `App/AppTab.swift` (`AppTab` = inbox, outreach, agents, jobs, more;
   `-tab N` in that order). The iPhone Outreach dashboard: Markets
   (`GET /api/app/v1/dashboard`, `lib/marketPerformance.ts`: per market cold
@@ -1111,7 +1113,8 @@ or test-send to an agent without his explicit ask).
 - **Leads tab**: a market with a line shows its automation panel (sent today
   / cap, next send countdown or next window, on/off switch, pause banner, the
   queue) instead of the sections (`AutoOutreachPanel`,
-  `lib/autoOutreach/status.ts`).
+  `lib/autoOutreach/status.ts`). The Outreach tab (`/messaging`) opens with the
+  same panel for every market that has a line.
 - Since 2026-12-07 the Leads page is cold agents only on every market:
   "Agents you know" is gone (web and the iPhone API's `known` is always
   empty); warm agents' listings are worked from the Follow Up feeds.

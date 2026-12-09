@@ -3,7 +3,7 @@ import { Plus, FlaskConical, Mail } from "lucide-react";
 import { db } from "@/db";
 import { and, eq, getTableColumns, isNotNull, isNull } from "drizzle-orm";
 import { attachmentMetaSql } from "@/lib/attachments";
-import { messagePresets, messagePresetVariants, PRESET_TYPES, type PresetType, type MessageChannel } from "@/db/schema";
+import { messagePresets, messagePresetVariants, imessageLines, PRESET_TYPES, type PresetType, type MessageChannel } from "@/db/schema";
 import { ensureDefaultPresets, ensureAiDraftPresets } from "@/app/messageActions";
 import { ensureDefaultEmailPreset } from "@/app/composeEmailActions";
 import { getMarkets } from "@/lib/marketsData";
@@ -19,6 +19,8 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { PresetsSkeleton } from "./loading";
 import { ArchivedTemplates } from "./ArchivedTemplates";
+import { AutoOutreachPanel } from "../AutoOutreachPanel";
+import { getAutoOutreachStatus } from "@/lib/autoOutreach/status";
 
 const { attachments: _files, ...presetColumnsWithoutFiles } = getTableColumns(messagePresets);
 
@@ -54,6 +56,7 @@ async function MessagingContent() {
     recentSends,
     goal,
     mk,
+    lineMarkets,
   ] = await Promise.all([
     // Names and sizes only: the files themselves are megabytes per template,
     // and reading them on every page view used up the database's monthly
@@ -91,7 +94,16 @@ async function MessagingContent() {
     getRecentMessageSends(),
     computeGoalProgress(),
     getMarkets(),
+    // The Outreach tab opens with the same auto-outreach status panel the
+    // Leads tab shows for a market: one per market that has an automated line.
+    db
+      .select({ marketKey: imessageLines.marketKey })
+      .from(imessageLines)
+      .orderBy(imessageLines.createdAt),
   ]);
+
+  const automatedMarkets = [...new Set(lineMarkets.map((l) => l.marketKey).filter((key): key is string => !!key))];
+  const autoOutreach = await Promise.all(automatedMarkets.map((key) => getAutoOutreachStatus(key)));
 
   // The cards only name the attachments; the bytes (megabytes of photos and
   // PDFs) have no business in the page.
@@ -154,6 +166,14 @@ async function MessagingContent() {
       </header>
 
       <div className="flex flex-col gap-6 mb-8">
+        {/* Same panel, loader and props as the Leads page, one per automated
+            market: the Outreach tab opens with sending status instead of it
+            being a Leads-page-only detail. */}
+        {autoOutreach.map((status, i) =>
+          status.line ? (
+            <AutoOutreachPanel key={automatedMarkets[i]} status={status} marketLabel={mk.label(automatedMarkets[i])} />
+          ) : null
+        )}
         <GoalCard goal={goal} />
         <MessagingStatsCard stats={messagingStats} />
         <MessageHistoryCard sends={recentSends} />
