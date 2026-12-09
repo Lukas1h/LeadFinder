@@ -291,6 +291,11 @@ struct InboxThread: Codable, Sendable {
     /// The reply bar's data: the latest send's quick actions. Nil from an
     /// older server, which just means no reply bar.
     var replyTools: ThreadReplyTools?
+    /// Template messages scheduled but not sent yet — the auto-reply run's
+    /// current segment and the outbox rows still waiting on a bridge — each
+    /// part with the exact instant it goes out. Optional so an older server
+    /// (which sends no field) still decodes.
+    var pending: [PendingThreadMessage]?
 
     /// The next text is still waiting to go out.
     var hasPending: Bool { messages.contains(where: \.pending) }
@@ -300,6 +305,32 @@ struct InboxThread: Codable, Sendable {
 
     /// The quick actions to offer, empty when there are none to offer.
     var quickActions: [ThreadQuickAction] { replyTools?.quickActions ?? [] }
+
+    /// Scheduled sends to show after the messages, empty on an older server.
+    var scheduledMessages: [PendingThreadMessage] { pending ?? [] }
+}
+
+// MARK: - Scheduled (not yet sent) messages
+
+/// One message the thread hasn't seen yet: a scheduled auto-reply segment, or
+/// one queued outbox row. Its parts go out in order, each at its own `sendAt`.
+struct PendingThreadMessage: Codable, Sendable, Identifiable {
+    struct Part: Codable, Sendable {
+        /// The part as it will arrive. A portfolio link that hasn't been
+        /// created yet reads "your portfolio link".
+        var text: String
+        /// ISO-8601, the exact scheduled send instant for this part.
+        var sendAt: String
+        /// True for an email step, where `text` holds the subject line.
+        var email: Bool?
+
+        var isEmail: Bool { email == true }
+        var sendDate: Date? { DateFormatting.parse(sendAt) }
+    }
+
+    /// The reply run's id, or the outbox row's id.
+    var id: String
+    var parts: [Part]
 }
 
 // MARK: - Tracked activity

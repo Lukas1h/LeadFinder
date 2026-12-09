@@ -17,6 +17,9 @@ struct ConversationView: View {
     /// The auto-reply engine's run for this conversation, if any is showing.
     @State private var autoReply: InboxAutoReply.Run?
     @State private var isActingOnAutoReply = false
+    /// Scheduled parts whose countdown already fired, so each reloads once
+    /// even if the server still lists it while dispatch catches up.
+    @State private var pendingDueKeys: Set<String> = []
     @FocusState private var composerFocused: Bool
 
     private var store: InboxStore { appState.inbox }
@@ -200,6 +203,35 @@ struct ConversationView: View {
         var id: String { item.id }
     }
 
+    /// One scheduled part, flattened out of its message so each gets its own
+    /// bubble and countdown.
+    private struct PendingPartRow: Identifiable {
+        let messageID: String
+        /// Position within its message; 0 opens a new scheduled group.
+        let index: Int
+        let text: String
+        let isEmail: Bool
+        let date: Date
+
+        var id: String { "\(messageID)-\(index)" }
+    }
+
+    /// Every scheduled-but-unsent part, in send order (the server sorted them).
+    private func pendingParts(_ thread: InboxThread) -> [PendingPartRow] {
+        thread.scheduledMessages.flatMap { message in
+            message.parts.enumerated().compactMap { index, part in
+                guard let date = part.sendDate else { return nil }
+                return PendingPartRow(
+                    messageID: message.id,
+                    index: index,
+                    text: part.text,
+                    isEmail: part.isEmail,
+                    date: date
+                )
+            }
+        }
+    }
+
     /// Bubbles and tracked notes in one oldest → newest list. A message wins a
     /// tie, so a note that shares a timestamp with its text sits just below it.
     private func timeline(_ thread: InboxThread) -> [TimelineRow] {
@@ -218,6 +250,7 @@ struct ConversationView: View {
 
     private func messages(_ thread: InboxThread) -> some View {
         let rows = timeline(thread)
+        let pending = pendingParts(thread)
         let lastOutgoingID = rows.last { row in
             if case .bubble(let bubble) = row.item { return !bubble.isInbound }
             return false
@@ -255,6 +288,20 @@ struct ConversationView: View {
                             }
                         }
                     }
+                    // Scheduled template messages, still unsent: after the real
+                    // messages, where their send instants belong.
+                    ForEach(pending) { part in
+                        if part.index == 0 {
+                            pendingCaption
+                        }
+                        PendingMessageBubble(
+                            text: part.text,
+                            sendAt: part.date,
+                            isEmail: part.isEmail,
+                            tightTop: part.index > 0,
+                            sendDue: { pendingSendDue(part) }
+                        )
+                    }
                     Color.clear.frame(height: 1).id(Self.bottomID)
                 }
                 .padding(.horizontal, 12)
@@ -266,6 +313,9 @@ struct ConversationView: View {
             .onChange(of: rows.last?.id) {
                 withAnimation(.snappy) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }
+            .onChange(of: pending.count) {
+                withAnimation(.snappy) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+            }
             .onChange(of: composerFocused) {
                 if composerFocused {
                     withAnimation(.snappy) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
@@ -275,6 +325,32 @@ struct ConversationView: View {
     }
 
     private static let bottomID = "bottom"
+
+    /// A scheduled part's countdown hit zero: re-read the thread so the real
+    /// message replaces the placeholder. Once per part; the poll covers the
+    /// few seconds dispatch takes after the scheduled instant.
+    private func pendingSendDue(_ part: PendingPartRow) {
+        let key = part.id
+        guard !pendingDueKeys.contains(key) else { return }
+        pendingDueKeys.insert(key)
+        Task {
+            _ = await store.thread(line: line, handle: handle)
+        }
+    }
+
+    /// The small "Scheduled" line above a run of pending bubbles.
+    private var pendingCaption: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "clock").font(.system(size: 8))
+            Text("Scheduled").lineLimit(1)
+        }
+        .font(.caption2)
+        .foregroundStyle(Theme.tertiaryText)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.top, 10)
+        .padding(.bottom, 3)
+        .padding(.trailing, 4)
+    }
 
     /// The latest bubble above this row, ignoring any notes in between (the
     /// automated-send caption reads across them).
@@ -673,5 +749,90 @@ struct BubbleView: View {
             if !outgoing { Spacer(minLength: 56) }
         }
         .padding(.top, tightTop ? 2 : 8)
+    }
+}
+
+/// A template message the automation has scheduled but not sent: a faded,
+/// dashed bubble trailing like an outgoing one, with a live countdown to this
+/// part's own send instant. When the countdown reaches zero, `sendDue` asks the
+/// thread to reload so the real message replaces it.
+struct PendingMessageBubble: View {
+    let text: String
+    /// The exact instant this part goes out.
+    let sendAt: Date
+    /// An email step: `text` is the subject line.
+    var isEmail = false
+    /// Follows the bubble above in the same group: sit closer to it.
+    var tightTop = false
+    /// Called once when the countdown reaches zero.
+    var sendDue: () -> Void = {}
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 56)
+            VStack(alignment: .trailing, spacing: 0) {
+                bubble
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(countdown(at: context.date))
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(Theme.tertiaryText)
+                        .padding(.top, 3)
+                        .padding(.trailing, 4)
+                }
+            }
+        }
+        .padding(.top, tightTop ? 2 : 8)
+        // Sleeps until the scheduled instant (cancelled when the bubble goes
+        // away); an already-due part tells the thread at once.
+        .task(id: sendAt) {
+            let remaining = sendAt.timeIntervalSinceNow
+            if remaining > 0 {
+                try? await Task.sleep(for: .seconds(remaining))
+            }
+            guard !Task.isCancelled else { return }
+            sendDue()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel((isEmail ? "Scheduled email: " : "Scheduled text: ") + text)
+    }
+
+    private var bubble: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            if isEmail {
+                Image(systemName: "envelope")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            Text(text)
+                .font(.body)
+                .foregroundStyle(Theme.primaryText)
+                .opacity(0.55)
+                .multilineTextAlignment(.leading)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
+        .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    Theme.secondaryText.opacity(0.7),
+                    style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                )
+        )
+    }
+
+    /// "Sending…" once due, else the time left as m:ss (h:mm:ss past an hour).
+    private func countdown(at now: Date) -> String {
+        let remaining = sendAt.timeIntervalSince(now)
+        guard remaining > 0 else { return "Sending…" }
+        let total = Int(remaining.rounded(.down))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let seconds = total % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%d:%02d", minutes, seconds)
     }
 }

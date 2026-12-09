@@ -29,6 +29,9 @@ import type { ThreadReplyTools } from "@/lib/inboxActions";
 import { getThreadActivities, type ThreadActivity } from "@/lib/threadActivity";
 import { partDelaysMs, splitLinkMessages } from "@/lib/template/messages";
 import { warmIfStillCold } from "@/lib/autoReply/stop";
+import { nextSegment } from "@/lib/autoReply/steps";
+import type { RenderedCandidate, RenderedReplyStep } from "@/lib/autoReply/types";
+import { PORTFOLIO_LINK_PLACEHOLDER } from "@/lib/messageTemplate";
 
 export type { ThreadActivity };
 
@@ -1261,6 +1264,26 @@ export interface ThreadAgent {
   relationshipStatus: AgentRelationshipStatus;
 }
 
+/** One text (or one email's subject) that is still to go out, with its instant. */
+export interface PendingThreadPart {
+  /** The part as it will arrive; a portfolio link sentinel reads "your portfolio link". */
+  text: string;
+  /** ISO-8601, the exact scheduled send instant for this part. */
+  sendAt: string;
+  /** True for an email step, where `text` holds the subject line. */
+  email?: boolean;
+}
+
+/**
+ * A message the thread hasn't seen yet: one scheduled auto-reply segment, or
+ * one queued outbox row. Its parts go out in order, each at its own `sendAt`.
+ */
+export interface PendingThreadMessage {
+  /** The reply run's id, or the outbox row's id. */
+  id: string;
+  parts: PendingThreadPart[];
+}
+
 export interface InboxThread {
   lineId: string;
   linePhone: string;
@@ -1278,6 +1301,195 @@ export interface InboxThread {
    * actions, and what the newest inbound bubble suggests doing (lib/inboxActions.ts).
    */
   replyTools: ThreadReplyTools;
+  /**
+   * Scheduled-but-not-yet-sent template messages, oldest send first: the
+   * scheduled reply run's current segment and the outbox rows still waiting on
+   * the bridge, with the exact instant each part goes out. Empty when nothing
+   * is queued.
+   */
+  pending: PendingThreadMessage[];
+}
+
+/**
+ * What a stored candidate's text part reads, mirroring lib/autoReply/dispatch.ts
+ * stepParts: the rendered `parts` when present, else the older `text` split on
+ * blank lines (a pre-multi-message run's body and second text).
+ */
+function candidateTextParts(step: Extract<RenderedReplyStep, { type: "text" }>): string[] {
+  const parts = (step as { parts?: unknown }).parts;
+  if (Array.isArray(parts)) {
+    const clean = parts.filter((part): part is string => typeof part === "string" && !!part.trim());
+    if (clean.length > 0) return clean;
+  }
+  return step.text
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/** dispatch.ts parseCandidates, narrowed to what this file needs. */
+function candidateList(value: unknown): RenderedCandidate[] {
+  if (Array.isArray(value)) return value as RenderedCandidate[];
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return Array.isArray(parsed) ? (parsed as RenderedCandidate[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/** The sentinel never reaches an agent, so a countdown shows what it stands for. */
+function pendingDisplayText(text: string): string {
+  return text.split(PORTFOLIO_LINK_PLACEHOLDER).join("your portfolio link");
+}
+
+/**
+ * A stable stand-in for Math.random while estimating part delays. The bridge's
+ * real jitter is decided at send time, but a countdown that moved ±20% on every
+ * poll (2.5–10 s) would look broken, so the same seed always gives the same
+ * numbers. Shaped exactly like partDelaysMs's `random` option.
+ */
+function stableRandom(seed: string): () => number {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  let state = hash >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+/** Each part's send instant: the base plus the pauses of everything before it. */
+function partSendAts(texts: string[], base: Date, delays: number[]): string[] {
+  let elapsed = 0;
+  return texts.map((_, index) => {
+    elapsed += Math.max(0, Math.trunc(delays[index] ?? 0));
+    return new Date(base.getTime() + elapsed).toISOString();
+  });
+}
+
+/**
+ * The thread's not-yet-sent template messages, in send order (lib/imessageInbox
+ * getThread). Two sources:
+ *
+ * 1. The newest `scheduled` reply run's current segment — the steps from its
+ *    cursor up to the next wait, since the run parks at a wait and only then
+ *    (with fresh jitter) does it know when the rest goes out. The clock starts
+ *    at `scheduledFor` and steps queue sequentially, exactly like dispatch.ts.
+ * 2. Outbox rows the bridge hasn't claimed yet (`pending`, and `sending` ones
+ *    already on a bridge), which covers manual texts and steps a dispatch pass
+ *    just queued. Rows a run already shows are skipped.
+ */
+async function pendingThreadMessages(
+  lineId: string,
+  handle: string,
+  lineNextSendAt: Date | null
+): Promise<PendingThreadMessage[]> {
+  const [runRows, outboxRows] = await Promise.all([
+    db
+      .select({
+        id: replyRuns.id,
+        candidates: replyRuns.candidates,
+        chosenIndex: replyRuns.chosenIndex,
+        nextStep: replyRuns.nextStep,
+        scheduledFor: replyRuns.scheduledFor,
+        createdAt: replyRuns.createdAt,
+      })
+      .from(replyRuns)
+      .where(and(eq(replyRuns.lineId, lineId), eq(replyRuns.handle, handle), eq(replyRuns.status, "scheduled")))
+      .orderBy(desc(replyRuns.createdAt))
+      .limit(1),
+    db
+      .select({
+        id: imessageOutbox.id,
+        parts: imessageOutbox.parts,
+        partDelaysMs: imessageOutbox.partDelaysMs,
+        status: imessageOutbox.status,
+        createdAt: imessageOutbox.createdAt,
+        claimedAt: imessageOutbox.claimedAt,
+        replyRunId: imessageOutbox.replyRunId,
+      })
+      .from(imessageOutbox)
+      .where(
+        and(
+          eq(imessageOutbox.lineId, lineId),
+          eq(imessageOutbox.recipientPhone, handle),
+          inArray(imessageOutbox.status, ["pending", "sending"]),
+          // A row that already produced a message shows as that bubble instead.
+          sql`not exists (select 1 from imessage_messages m where m.outbox_id = ${imessageOutbox.id})`
+        )
+      )
+      .orderBy(imessageOutbox.createdAt),
+  ]);
+
+  const messages: PendingThreadMessage[] = [];
+  const runIds = new Set<string>();
+
+  const run = runRows[0];
+  if (run) {
+    const candidates = candidateList(run.candidates);
+    const chosen = run.chosenIndex == null ? null : candidates[run.chosenIndex] ?? null;
+    let clock = run.scheduledFor ?? run.createdAt;
+    const parts: PendingThreadPart[] = [];
+
+    if (chosen && chosen.steps.length > 0) {
+      // Stops at the next wait: the rest only gets its times when the run parks.
+      const segment = nextSegment(chosen.steps, run.nextStep);
+      segment.steps.forEach((step, stepIndex) => {
+        if (step.type === "text") {
+          const texts = candidateTextParts(step);
+          if (texts.length === 0) return;
+          const delays = partDelaysMs(texts, { random: stableRandom(`${run.id}:${stepIndex}`) });
+          const sendAts = partSendAts(texts, clock, delays);
+          texts.forEach((text, index) => {
+            parts.push({ text: pendingDisplayText(text), sendAt: sendAts[index] });
+          });
+          // The bridge sends the parts sequentially, so the next step waits too.
+          clock = new Date(sendAts[sendAts.length - 1]);
+        } else if (step.type === "email") {
+          parts.push({ text: pendingDisplayText(step.subject), email: true, sendAt: clock.toISOString() });
+        }
+      });
+    }
+
+    if (parts.length > 0) {
+      messages.push({ id: run.id, parts });
+      runIds.add(run.id);
+    }
+  }
+
+  for (const row of outboxRows) {
+    // A step this run already shows above, not twice.
+    if (row.replyRunId && runIds.has(row.replyRunId)) continue;
+    const texts = row.parts.filter((part) => typeof part === "string" && part.trim().length > 0);
+    if (texts.length === 0) continue;
+
+    const delays =
+      row.partDelaysMs?.length === row.parts.length
+        ? row.partDelaysMs
+        : partDelaysMs(texts, { random: stableRandom(row.id) });
+    // A claimed row is already on a bridge. A still-pending one may be holding
+    // for the line's cold-text gap, so it can sit past its createdAt.
+    const base =
+      row.status === "sending"
+        ? row.claimedAt ?? row.createdAt
+        : lineNextSendAt && lineNextSendAt.getTime() > row.createdAt.getTime()
+          ? lineNextSendAt
+          : row.createdAt;
+    const sendAts = partSendAts(texts, base, delays);
+    messages.push({
+      id: row.id,
+      parts: texts.map((text, index) => ({ text: pendingDisplayText(text), sendAt: sendAts[index] })),
+    });
+  }
+
+  return messages.sort((a, b) => Date.parse(a.parts[0].sendAt) - Date.parse(b.parts[0].sendAt));
 }
 
 /**
@@ -1300,7 +1512,10 @@ export async function getThread(
     if (Number.isNaN(before.getTime())) throw new InboxError("before must be an ISO date");
   }
 
-  const [line] = await db.select({ id: imessageLines.id, phone: imessageLines.phone }).from(imessageLines).where(eq(imessageLines.id, lineId));
+  const [line] = await db
+    .select({ id: imessageLines.id, phone: imessageLines.phone, nextSendAt: imessageLines.nextSendAt })
+    .from(imessageLines)
+    .where(eq(imessageLines.id, lineId));
   if (!line) throw new InboxError("line not found", 404);
 
   const storedRows = await db
@@ -1444,8 +1659,18 @@ export async function getThread(
   // a static import here would make the two files load each other.
   const { threadReplyTools } = await import("@/lib/inboxActions");
   const replyTools = await threadReplyTools(lineId, normalized);
+  const pending = await pendingThreadMessages(lineId, normalized, line.nextSendAt);
 
-  return { lineId, linePhone: line.phone, handle: normalized, messages, activities, agent: summary, replyTools };
+  return {
+    lineId,
+    linePhone: line.phone,
+    handle: normalized,
+    messages,
+    activities,
+    agent: summary,
+    replyTools,
+    pending,
+  };
 }
 
 /** A file uploaded with a text from the iPhone's LeadFinder compose sheet (base64). */
