@@ -65,6 +65,13 @@ const PART_ONE_POLL_MS = 1_000;
 const CONFIRM_TIMEOUT_MS = 45_000;
 const CONFIRM_POLL_MS = 2_000;
 const CONFIRM_GRACE_MS = 3_000;
+// SMS rows can flip to a non-zero error seconds after they first appear
+// clean (2026-12-10: a relayed part 2 showed error 0 when the bridge
+// confirmed at ~6 s, then error 4 — the dual-SIM relay iPhone had failed
+// the line's SIM and retried the part from the other number). Require the
+// rows to stay complete, verified and error-free for this long before an
+// SMS job is booked as sent.
+const SMS_CONFIRM_GRACE_MS = 20_000;
 
 // Attachments are downloaded here because Messages cannot send a file from an
 // arbitrary sandboxed path; ~/Pictures is always readable by Messages.
@@ -641,7 +648,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
 
   async function confirmSmsDelivery({ id, recipient, parts, startRow, startedAt }) {
     const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
-    let graceDone = false;
+    let completeSince = null;
     const guids = new Set();
 
     for (;;) {
@@ -710,21 +717,37 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         }
 
         if (unverified && Date.now() < deadline) {
+          completeSince = null;
           await sleep(CONFIRM_POLL_MS);
           continue;
         }
 
         if (unverified) {
+          completeSince = null;
           // Past the deadline with the caller id still missing: fall through
           // to the "not confirmed" return below rather than accepting it.
-        } else if (!graceDone) {
-          // Give Messages a moment to attach an error code to a fresh SMS row.
-          graceDone = true;
-          await sleep(CONFIRM_GRACE_MS);
-          continue;
+          if (Date.now() < deadline) {
+            await sleep(CONFIRM_POLL_MS);
+            continue;
+          }
         } else {
-          return { ok: true, guids: [...guids] };
+          // Every part present and verified: only book it once the rows
+          // have stayed error-free for the full grace window (see
+          // SMS_CONFIRM_GRACE_MS). A late error code or a wrong-number
+          // row appearing meanwhile fails above on the next poll.
+          if (completeSince === null) completeSince = Date.now();
+          if (Date.now() - completeSince >= SMS_CONFIRM_GRACE_MS) {
+            return { ok: true, guids: [...guids] };
+          }
+          if (Date.now() < deadline) {
+            await sleep(CONFIRM_POLL_MS);
+            continue;
+          }
+          // Past the deadline inside the grace window: fall through to
+          // the "not confirmed" return below rather than accepting it.
         }
+      } else {
+        completeSince = null;
       }
 
       if (Date.now() >= deadline) {

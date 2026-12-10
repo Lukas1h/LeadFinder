@@ -277,7 +277,30 @@ and adds nothing; a one-off backfill on 2026-12-01 (last 14 days, $400–700k,
 four calls of 50, since `/v1/listings` returns at most 50 a call) added 128
 listings for 238 credits. A cold agent there whose number isn't a cell can be
 skip-traced: their DRE address of record (`CurrList.zip`, any licence type)
-→ Tracerfy → Twilio, as for new licensees (6 of 11 got a verified cell)). Salem and the rest of
+→ Tracerfy → Twilio, as for new licensees (6 of 11 got a verified cell)), and
+`inland_empire`, labelled **Inland Empire** (Testing since 2026-12-10: Riverside
++ San Bernardino counties — the #1 pick in `exports/market-research/report.html`,
+4,577 new listings/mo — base Riverside with 106 towns in `cities` plus a
+corridor `pointArea` (box −117.70…−114.40 / 33.42…34.75, 70 mi) that keeps LA
+and San Diego county towns out; $400k floor; pricing cloned from Sacramento's
+2026-12-10 menu ($259 / $329 featured / $359, video/reel/3D off). No shooters
+yet (recruit north Ontario/Rancho/Riverside + south Temecula/Murrieta before any
+outreach) and no phone yet: Lukas is getting a **909** on a dedicated iPhone +
+own Apple ID + bridge user like Sacramento's 916, and `phone`/`websitePhone`
+stay null until then (CA fallback 916; the pricing sheet's footer shows 916
+until the sheet is re-run with the 909 in `LUKAS_PHONES`). Its Zillow alerts
+(created 2026-12-10 on the leadfinder-zillow account, Instant): 15 Riverside
+County just-listed bands (400–450k in 50k steps to 600k with 25k steps
+450–600k, then 600–650k … 900–1M, 1–1.5M, 1.5M+; sized from Dec doz=7 counts —
+Riverside 402/wk ≥$400k vs Sacramento County 164/wk) and 8 San Bernardino bands
+(400–450k … 800–1M, 1M+), plus a `- New` (no doz, $400k+) per county for price
+cuts. Its Zillapi source (`Inland Empire metro`, bbox −117.98,33.42,−115.95,
+34.95) was run once by hand on 2026-12-10 (the usual 2-day full window,
+nightly sync caps at 50 returned, so ≤100 credits) and then **disabled** at
+Lukas's ask — 50 fetched and inserted (38 in-market; the bbox's southwest
+corner bleeds into Orange County, so tighten the west edge to −117.70 before
+ever re-enabling it), 70 credits spent including agent enrichment. The email
+alerts are its ongoing ingest. Salem and the rest of
 Marion County are regional. Status: `testing` / `active` = a Leads tab, a
 texting quota and a funnel row; `paused` / `killed` = listings still land
 there (they don't fall into regional) but no tab or quota, and their
@@ -1036,7 +1059,16 @@ or test-send to an agent without his explicit ask).
   really left from that number. Messages can upgrade the fallback to **RCS**
   for an Android recipient; RCS counts as the SMS family, so a delivered RCS
   row confirms the send instead of looking like a failure that pauses the line
-  (2026-12-08). An inbound RCS reply on a shared Apple ID can name the iPhone's
+  (2026-12-08). SMS confirmation re-polls until the rows have stayed
+  complete, verified and error-free for 20 s (bridge 1.4.2, 2026-12-10):
+  a relayed row can flip to error 4 seconds after it first shows clean when
+  the forwarding iPhone fails the line's SIM and retries that part from its
+  other line — the Mac's `destination_caller_id` always names the line, so
+  the bridge cannot see that retry, only the error flip. A dual-SIM relay
+  iPhone must therefore not be trusted for SMS fallback (2026-12-10: nine
+  Portland part 2s went out from the personal number while booked as sent
+  from 971); each line's relay iPhone must carry only that line (the
+  Sacramento 12 Pro pattern). An inbound RCS reply on a shared Apple ID can name the iPhone's
   other number in chat.db instead of the line's; the bridge accepts the whole
   thread when the line has ever texted that handle from its own number, so the
   reply reaches the inbox (2026-12-08).
