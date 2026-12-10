@@ -8,7 +8,7 @@ const QR_URL =
   encodeURIComponent("https://lukashahn.art/real-estate");
 
 /**
- * Full HTML document for the sheet. Uses prices.listingPackage (headline when > 0), prices.photo, prices.zillow3d (add-on when > 0), prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.bundle (the "Everything" bundle, same as the agent pages; fullPackage is no longer shown).
+ * Full HTML document for the sheet. Uses prices.listingPackage (headline when > 0), prices.photo, prices.zillow3d (add-on when > 0), prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.fullPackage.
  * `featured` = the "Featured in the Eugene Tour of Homes" line: Oregon markets only, it means nothing
  * out of state (Lukas, 2026-11-26). `phone` = the number in the footer, as printed
  * ("(916) 820-4640"); out-of-state markets use theirs (lib/lukasPhones.ts).
@@ -41,7 +41,7 @@ export function pricingSheetHtml(
   .tagline { text-align: center; font-size: 17px; font-weight: 400; letter-spacing: 0.62em; margin-right: -0.62em; color: #595A5C; margin-top: 14px; }
   .featured { text-align: center; font-size: 12px; font-weight: 500; letter-spacing: 0.1em; color: #995000; margin-top: 26px; }
   .featured i { display: inline-block; width: 5px; height: 5px; background: #D4822A; vertical-align: middle; margin: 0 10px 2px; }
-  .section { font-size: 11px; font-weight: 600; letter-spacing: 0.2em; color: #995000; margin-top: 30px; }
+  .section { font-size: 11px; font-weight: 600; letter-spacing: 0.2em; color: #995000; margin-top: 36px; }
   .row { display: flex; align-items: baseline; margin-top: 20px; }
   .row .label { font-size: 18.5px; font-weight: 400; }
   .row .leader { flex: 1; border-bottom: 1.5px solid #DADBDC; margin: 0 14px; transform: translateY(-2px); }
@@ -57,9 +57,9 @@ export function pricingSheetHtml(
   .package .row .label { font-weight: 600; font-size: 18.5px; }
   .package .row .price { color: #D4822A; font-size: 28px; }
   .package p { font-size: 13px; color: #595A5C; margin-top: 10px; }
-  .info { display: flex; gap: 14px; margin-top: 30px; }
+  .info { display: flex; gap: 14px; margin-top: 36px; }
   .info div { flex: 1; background: #F7F2EF; padding: 16px 20px 20px; font-size: 14px; line-height: 1.65; }
-  .cta { text-align: center; font-family: "Noto Serif", Georgia, serif; font-weight: 700; font-size: 18px; color: #D4822A; margin-top: 30px; }
+  .cta { text-align: center; font-family: "Noto Serif", Georgia, serif; font-weight: 700; font-size: 18px; color: #D4822A; margin-top: 36px; }
   .footer { position: absolute; left: 36px; right: 36px; top: 878px; border-top: 1.5px solid #DADBDC; padding-top: 26px; }
   .footer .name { font-size: 16px; font-weight: 600; }
   .footer .co { font-size: 13.5px; color: #595A5C; margin-top: 6px; }
@@ -89,8 +89,8 @@ export function pricingSheetHtml(
     ${row("Add Social Media Edit", formatPrice(prices.socialEdit, true), true)}
   </div>
   <div class="package">
-    ${row("Everything", formatPrice(prices.bundle))}
-    <p>Photography, floor plan, drone and walkthrough video.</p>
+    ${row("The Full Package", formatPrice(prices.fullPackage))}
+    <p>Photography &amp; walkthrough video, including drone and social media edit.</p>
   </div>
   <div class="info">
     <div>Photos delivered in 24 hours.</div>

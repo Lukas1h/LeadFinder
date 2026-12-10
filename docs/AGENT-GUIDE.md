@@ -376,22 +376,17 @@ not replace it with the code list's "here around the coast" — that wording
 applies only to the coast towns that fall in regional), portfolio area "the
 coast" (`inArea()` → "on the coast").
 
-**Pricing structure (Lukas, 2026-12-09).** Every market is on its pre-12-09
-prices: photos $300 / +$100 drone / $400 video / $650 Photo + Video + Drone
-(the "Everything" bundle on the sheet), Sacramento photos $299 and video $399,
-Portland photos $324 and video $424. Lukas's own markets stay high (drive
-time). Zillow 3D and the Listing Package (photos + 3D + floor plan) are
-per-market and off by default (`listingPackage` / `zillow3d` = 0): only
-Portland offers the 3D add-on at $125 (assuming Chris/Longlight charges ~$100;
-no package yet, 2026-12-09); never on the coast or in Sacramento. The $650
-bundle never includes 3D. With them set, agent pages, the
-pricing sheet and the booking form ("tour3d" service) show the package and
-the 3D add-on; at 0 they show the old photos-headline layout. Shooter floor
-plans cost $15 ($25 for Elijah). Template placeholders: `{{packagePrice}}`,
-`{{photoPrice}}`, `{{zillow3dPrice}}`, `{{dronePrice}}`, `{{videoPrice}}`,
-`{{bundlePrice}}` (money renders with its own "$"). Pushes that still
-reach the phone (`lib/push.ts` LIVE_PUSH_KINDS): auto-reply scheduled/sending,
-needs-attention, contact-saved, book-shoot and line-offline (Mac offline).
+**Zillow 3D / Listing Package (built 2026-12-09, off).** `listingPackage`
+(photos + Zillow 3D tour + floor plan, the headline when > 0) and `zillow3d`
+(the 3D tour + floor plan add-on when > 0) are per-market prices, 0 = not
+offered, and every market has them off: Lukas reset all pricing to its
+pre-12-09 values and will rework it himself. When set, agent pages, the
+pricing sheet and the booking form ("tour3d" service) show the package / 3D
+add-on; the $650 bundle never includes 3D. Shooter floor plans cost $15 ($25
+for Elijah). Template placeholders also include `{{packagePrice}}` and
+`{{zillow3dPrice}}`. Pushes that still reach the phone (`lib/push.ts`
+LIVE_PUSH_KINDS): auto-reply scheduled/sending, needs-attention,
+contact-saved, book-shoot and line-offline (Mac offline).
 
 **Prices per market.** Three layers: `DEFAULT_PORTFOLIO_PRICES` in
 `src/lib/portfolioPrices.ts` (listingPackage, photo, zillow3d, drone, floorPlans, staging, twilight,
@@ -399,7 +394,7 @@ video, bundle, flyers — print media, the 100-flyer price ($149), shown as "Cus
 Flyers, starting at" on agent and area pages with "250 for $229 · 500 for
 $299" (`FLYER_TIERS` in the page, double-sided 8.5×11 glossy) in small print;
 same in every market (Lukas, 2026-11-30) —
-plus the pricing-sheet-only socialEdit, and fullPackage, no longer shown: the sheet shows the same $650 Everything bundle as the pages, 2026-12-09) ← the market's
+plus the pricing-sheet-only socialEdit and fullPackage) ← the market's
 `pricing_templates` row (`markets.pricing_template`, default `standard`, whose
 prices are the defaults) ← `markets.prices` (overrides only). `MarketIndex.prices(key)`
 is the one effective list:
