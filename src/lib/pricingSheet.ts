@@ -8,7 +8,7 @@ const QR_URL =
   encodeURIComponent("https://lukashahn.art/real-estate");
 
 /**
- * Full HTML document for the sheet. Uses prices.photo, prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.fullPackage.
+ * Full HTML document for the sheet. Uses prices.listingPackage, prices.photo, prices.zillow3d (add-on), prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.fullPackage.
  * `featured` = the "Featured in the Eugene Tour of Homes" line: Oregon markets only, it means nothing
  * out of state (Lukas, 2026-11-26). `phone` = the number in the footer, as printed
  * ("(916) 820-4640"); out-of-state markets use theirs (lib/lukasPhones.ts).
@@ -41,11 +41,12 @@ export function pricingSheetHtml(
   .tagline { text-align: center; font-size: 17px; font-weight: 400; letter-spacing: 0.62em; margin-right: -0.62em; color: #595A5C; margin-top: 14px; }
   .featured { text-align: center; font-size: 12px; font-weight: 500; letter-spacing: 0.1em; color: #995000; margin-top: 26px; }
   .featured i { display: inline-block; width: 5px; height: 5px; background: #D4822A; vertical-align: middle; margin: 0 10px 2px; }
-  .section { font-size: 11px; font-weight: 600; letter-spacing: 0.2em; color: #995000; margin-top: 36px; }
+  .section { font-size: 11px; font-weight: 600; letter-spacing: 0.2em; color: #995000; margin-top: 30px; }
   .row { display: flex; align-items: baseline; margin-top: 20px; }
   .row .label { font-size: 18.5px; font-weight: 400; }
   .row .leader { flex: 1; border-bottom: 1.5px solid #DADBDC; margin: 0 14px; transform: translateY(-2px); }
   .row .price { font-family: "Noto Serif", Georgia, serif; font-weight: 700; font-size: 22px; }
+  .row .label .incl { font-size: 14.5px; color: #595A5C; }
   .row.sub { margin-top: 10px; padding-left: 22px; }
   .row.sub .label { font-size: 14px; color: #595A5C; font-weight: 400; }
   .row.sub .leader { border-bottom-width: 1px; }
@@ -74,7 +75,9 @@ export function pricingSheetHtml(
   ${featured ? `<div class="featured"><i></i>FEATURED IN THE EUGENE TOUR OF HOMES<i></i></div>` : ""}
   <div class="section">PRICING</div>
   <div class="group">
-    ${row("Interior &amp; Exterior Photography", formatPrice(prices.photo))}
+    ${row(`Listing Package <span class="incl">&mdash; Interior &amp; Exterior Photos, Zillow 3D Tour &amp; Floor Plan</span>`, formatPrice(prices.listingPackage))}
+    ${row("Photos Only", formatPrice(prices.photo))}
+    ${row("Add Zillow 3D Tour + Floor Plan", formatPrice(prices.zillow3d, true), true)}
     ${row("Add Aerial Drone Photography", formatPrice(prices.drone, true), true)}
   </div>
   <div class="group">
@@ -83,7 +86,7 @@ export function pricingSheetHtml(
   </div>
   <div class="package">
     ${row("The Full Package", formatPrice(prices.fullPackage))}
-    <p>Photography &amp; walkthrough video, including drone and social media edit.</p>
+    <p>Photography, Zillow 3D tour &amp; floor plan, drone, walkthrough video and social media edit.</p>
   </div>
   <div class="info">
     <div>Photos delivered in 24 hours.</div>

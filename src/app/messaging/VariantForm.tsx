@@ -135,7 +135,7 @@ export function VariantForm({
                   {" "}
                   , <code className="font-mono">{"{{street}}"}</code> and{" "}
                   <code className="font-mono">{"{{area}}"}</code> (&ldquo;in the Portland area&rdquo;, &ldquo;here in Roseburg&rdquo;…)
-                  {" "}— plus <code className="font-mono">{"{{photoPrice}}"}</code>, <code className="font-mono">{"{{videoPrice}}"}</code>,{" "}
+                  {" "}— plus <code className="font-mono">{"{{packagePrice}}"}</code>, <code className="font-mono">{"{{photoPrice}}"}</code>, <code className="font-mono">{"{{zillow3dPrice}}"}</code>, <code className="font-mono">{"{{videoPrice}}"}</code>,{" "}
                   <code className="font-mono">{"{{dronePrice}}"}</code> and <code className="font-mono">{"{{bundlePrice}}"}</code> for the market&rsquo;s prices
                 </>
               )}{" "}

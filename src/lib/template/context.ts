@@ -124,6 +124,8 @@ export function buildTemplateContext(input: BuildTemplateContextInput): Template
     videoPrice: prices.video,
     dronePrice: prices.drone,
     bundlePrice: prices.bundle,
+    packagePrice: prices.listingPackage,
+    zillow3dPrice: prices.zillow3d,
     lukasPhone,
     hasListing: !!listing,
   };

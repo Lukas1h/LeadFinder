@@ -11,6 +11,7 @@ const serif = "font-[family-name:var(--font-portfolio-serif)]";
 
 const SERVICES = [
   { key: "photos", label: "Photos" },
+  { key: "tour3d", label: "3D Tour" },
   { key: "drone", label: "Drone" },
   { key: "video", label: "Video" },
 ] as const;
@@ -48,7 +49,7 @@ export function BookingPage({
   agentPhone: string | null;
   lukasPhone: string;
   /** Null on the plain /book: the area isn't known until the address, so no prices on the tiles. */
-  prices: { photo: number; drone: number; video: number; bundle: number } | null;
+  prices: { listingPackage: number; photo: number; zillow3d: number; drone: number; video: number; bundle: number } | null;
   days: { date: string; label: string }[];
   backHref: string;
 }) {
@@ -93,7 +94,15 @@ export function BookingPage({
   };
 
   const priceFor = (s: Service) =>
-    !prices ? null : s === "photos" ? `$${prices.photo}` : s === "drone" ? `+$${prices.drone}` : `$${prices.video}`;
+    !prices
+      ? null
+      : s === "photos"
+        ? `$${prices.photo}`
+        : s === "tour3d"
+          ? `+$${prices.zillow3d}`
+          : s === "drone"
+            ? `+$${prices.drone}`
+            : `$${prices.video}`;
 
   /**
    * Reads the final step's inputs from the form itself, not React state: iOS
@@ -250,7 +259,7 @@ export function BookingPage({
                   <div className={pane} inert={step !== 0}>
                     <h2 className={questionCls}>What do you need?</h2>
                     <p className={hintCls}>Pick one or more.</p>
-                    <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-3">
+                    <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
                       {SERVICES.map((s) => {
                         const on = picked.includes(s.key);
                         return (
@@ -269,9 +278,11 @@ export function BookingPage({
                         );
                       })}
                     </div>
-                    {picked.length === 3 && prices && (
-                      <p className="mt-3 text-sm text-[#995000]">Photo + Video + Drone bundle: ${prices.bundle}</p>
-                    )}
+                    {prices && picked.includes("photos") && picked.includes("drone") && picked.includes("video") ? (
+                      <p className="mt-3 text-sm text-[#995000]">Everything bundle (includes 3D tour + floor plan): ${prices.bundle}</p>
+                    ) : prices && picked.includes("photos") && picked.includes("tour3d") ? (
+                      <p className="mt-3 text-sm text-[#995000]">Listing Package: ${prices.listingPackage}</p>
+                    ) : null}
                     <button type="button" disabled={picked.length === 0} onClick={() => go(1)} className={`mt-6 ${primaryBtn}`}>
                       Next
                     </button>

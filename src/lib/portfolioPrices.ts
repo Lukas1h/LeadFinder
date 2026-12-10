@@ -3,12 +3,18 @@
  * any of them in its content.prices (dollars); a missing key = the default here.
  */
 export interface PortfolioPrices {
+  /** The headline Listing Package: photos + Zillow 3D tour + floor plan (2026-12-09). */
+  listingPackage: number;
+  /** Photos only. */
   photo: number;
+  /** Zillow 3D tour add-on; the scan makes the floor plan too, so photo + zillow3d = listingPackage. */
+  zillow3d: number;
   drone: number;
   floorPlans: number;
   staging: number;
   twilight: number;
   video: number;
+  /** Everything: photos, Zillow 3D tour + floor plan, drone and walkthrough video. */
   bundle: number;
   /** Custom flyers (print media): the 100-flyer price, shown as "starting at". */
   flyers: number;
@@ -17,9 +23,14 @@ export interface PortfolioPrices {
   fullPackage: number;
 }
 
+// Restructured 2026-12-09 (Lukas): agents want photos + 3D + floor plan as
+// the main bundle and were declining photos-only plus add-ons as too pricey.
+// Sacramento sits on these; Portland overrides +$25 (markets.prices).
 export const DEFAULT_PORTFOLIO_PRICES: PortfolioPrices = {
-  photo: 300,
-  drone: 100,
+  listingPackage: 299,
+  photo: 249,
+  zillow3d: 50,
+  drone: 75,
   floorPlans: 50,
   staging: 50,
   twilight: 50,
@@ -32,13 +43,15 @@ export const DEFAULT_PORTFOLIO_PRICES: PortfolioPrices = {
 
 /** Editor labels, in display order (the agent page's price list; the sheet-only keys aren't on it). */
 export const PORTFOLIO_PRICE_ITEMS: { key: keyof PortfolioPrices; label: string; addOn?: boolean }[] = [
-  { key: "photo", label: "Photos" },
+  { key: "listingPackage", label: "Listing Package (photos + 3D + floor plan)" },
+  { key: "photo", label: "Photos only" },
+  { key: "zillow3d", label: "Zillow 3D tour", addOn: true },
   { key: "drone", label: "Drone", addOn: true },
   { key: "floorPlans", label: "Floor plans", addOn: true },
   { key: "staging", label: "Staging", addOn: true },
   { key: "twilight", label: "Twilight", addOn: true },
   { key: "video", label: "Video" },
-  { key: "bundle", label: "Photo+Video+Drone" },
+  { key: "bundle", label: "Everything (photos, 3D, floor plan, drone, video)" },
   { key: "flyers", label: "Custom flyers (from)" },
 ];
 

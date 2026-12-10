@@ -376,8 +376,22 @@ not replace it with the code list's "here around the coast" — that wording
 applies only to the coast towns that fall in regional), portfolio area "the
 coast" (`inArea()` → "on the coast").
 
+**Pricing structure (Lukas, 2026-12-09).** Agents kept declining photos-only
+plus add-ons as too expensive and asked for 3D/Zillow Showcase, so the
+headline offer is the **Listing Package** (`listingPackage`: photos + Zillow 3D
+tour + floor plan, $299), with **Photos only** (`photo`, $249), add-ons
+**Zillow 3D tour + floor plan** (`zillow3d`, +$50, so photo + zillow3d =
+package), drone (+$75), virtual staging/twilight (+$50), standalone floor plan
+(+$50), video ($400) and the **Everything** bundle (`bundle`, $650: photos, 3D
+tour + floor plan, drone, video). Sacramento uses these (video override $399);
+Portland is +$25 (package $324, photos $274, video $424). The booking form's
+"tour3d" service prices photos + tour3d as the Listing Package
+(`bookingLineItemsFor`). Template placeholders: `{{packagePrice}}`,
+`{{photoPrice}}`, `{{zillow3dPrice}}`, `{{dronePrice}}`, `{{videoPrice}}`,
+`{{bundlePrice}}` (money renders with its own "$").
+
 **Prices per market.** Three layers: `DEFAULT_PORTFOLIO_PRICES` in
-`src/lib/portfolioPrices.ts` (photo, drone, floorPlans, staging, twilight,
+`src/lib/portfolioPrices.ts` (listingPackage, photo, zillow3d, drone, floorPlans, staging, twilight,
 video, bundle, flyers — print media, the 100-flyer price ($149), shown as "Custom
 Flyers, starting at" on agent and area pages with "250 for $229 · 500 for
 $299" (`FLYER_TIERS` in the page, double-sided 8.5×11 glossy) in small print;
@@ -390,8 +404,8 @@ is the one effective list:
   overrides, then its pricing template, then the area template's
   `content.prices` (legacy), then defaults (the market of the page's area:
   `shooterMarketForArea`, else the area's town);
-- texts and emails: `{{photoPrice}}`, `{{videoPrice}}`, `{{dronePrice}}`,
-  `{{bundlePrice}}` ("$324") are filled from the send's market on every
+- texts and emails: `{{packagePrice}}`, `{{photoPrice}}`, `{{zillow3dPrice}}`,
+  `{{videoPrice}}`, `{{dronePrice}}`, `{{bundlePrice}}` ("$324") are filled from the send's market on every
   server send path (`marketMessageContext` in `src/lib/areaPhrase.ts`, the
   6th argument of `renderMessageBody`), together with the market's
   `{{area}}`. Out of state, "{{area}} as well as most of the state" drops
@@ -408,8 +422,8 @@ is the one effective list:
   for agent pages, not the sheet), so an out-of-state market always gets its
   own sheet without it. The footer keeps today's rule too: 541 in Oregon, the
   market's phone out of state. Re-run it after changing a market's prices.
-Portland: photos $324, video $424 (since 2026-11-14), as overrides on the
-standard template.
+Portland: package $324, photos $274, video $424 (since 2026-12-09), as
+overrides on the standard template; Sacramento: video $399.
 
 **Markets page** (`/markets`, `src/app/markets/`): a performance table per
 market (listings found and open, cold texts sent → replied → interested

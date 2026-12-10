@@ -24,7 +24,8 @@ import type { PortfolioPrices } from "@/lib/portfolioPrices";
  * them a different one).
  */
 
-export const BOOKING_SERVICES = ["photos", "drone", "video"] as const;
+/** "tour3d" = Zillow 3D tour + floor plan (2026-12-09); with photos it's the Listing Package. */
+export const BOOKING_SERVICES = ["photos", "tour3d", "drone", "video"] as const;
 export type BookingService = (typeof BOOKING_SERVICES)[number];
 
 /** How many days ahead the form offers. */
@@ -94,12 +95,20 @@ export function bookingFormDays(): { date: string; label: string }[] {
   });
 }
 
-/** Line items for what they picked, at this page's prices. Photos + drone + video = the bundle. */
+/**
+ * Line items for what they picked, at this page's prices. Photos + drone +
+ * video (with or without the 3D tour) = the everything bundle, which includes
+ * the 3D tour and floor plan; photos + 3D tour = the Listing Package.
+ */
 export function bookingLineItemsFor(services: BookingService[], prices: PortfolioPrices): { description: string; amount: number }[] {
   const has = (s: BookingService) => services.includes(s);
-  if (has("photos") && has("drone") && has("video")) return [{ description: "Photo + Video + Drone Bundle", amount: prices.bundle }];
+  if (has("photos") && has("drone") && has("video"))
+    return [{ description: "Everything Bundle: Photos, Zillow 3D Tour + Floor Plan, Drone, Video", amount: prices.bundle }];
   const items: { description: string; amount: number }[] = [];
-  if (has("photos")) items.push({ description: "Interior + Exterior", amount: prices.photo });
+  if (has("photos") && has("tour3d"))
+    items.push({ description: "Listing Package: Photos, Zillow 3D Tour + Floor Plan", amount: prices.listingPackage });
+  else if (has("photos")) items.push({ description: "Interior + Exterior", amount: prices.photo });
+  else if (has("tour3d")) items.push({ description: "Zillow 3D Tour + Floor Plan", amount: prices.zillow3d });
   if (has("drone")) items.push({ description: "Drone", amount: prices.drone });
   if (has("video")) items.push({ description: "Walkthrough video", amount: prices.video });
   return items;
