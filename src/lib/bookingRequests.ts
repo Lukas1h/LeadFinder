@@ -97,17 +97,19 @@ export function bookingFormDays(): { date: string; label: string }[] {
 
 /**
  * Line items for what they picked, at this page's prices. Photos + drone +
- * video = the bundle (which includes the 3D tour where the market offers 3D);
+ * video = the bundle (a 3D tour is its own line on top, never in the bundle);
  * photos + 3D tour = the Listing Package where the market has one.
  */
 export function bookingLineItemsFor(services: BookingService[], prices: PortfolioPrices): { description: string; amount: number }[] {
   // 3D only where the market offers it (zillow3d > 0); elsewhere a stray "tour3d" is ignored.
   const offers3d = prices.zillow3d > 0;
   const has = (s: BookingService) => services.includes(s) && (s !== "tour3d" || offers3d);
+  // The bundle never includes 3D (Chris's ~$100 3D would sink it): a 3D tour is its own line on top.
   if (has("photos") && has("drone") && has("video"))
     return [
+      ...(has("tour3d") ? [{ description: "Zillow 3D Tour + Floor Plan", amount: prices.zillow3d }] : []),
       {
-        description: offers3d ? "Everything Bundle: Photos, Zillow 3D Tour + Floor Plan, Drone, Video" : "Photo + Video + Drone Bundle",
+        description: "Photo + Video + Drone Bundle",
         amount: prices.bundle,
       },
     ];

@@ -18,7 +18,7 @@ export interface PortfolioPrices {
   staging: number;
   twilight: number;
   video: number;
-  /** Photos + drone + floor plan + walkthrough video (+ the Zillow 3D tour where the market offers 3D). */
+  /** Photos + drone + floor plan + walkthrough video; never the 3D tour (an add-on on top). */
   bundle: number;
   /** Custom flyers (print media): the 100-flyer price, shown as "starting at". */
   flyers: number;

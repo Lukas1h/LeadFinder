@@ -90,7 +90,7 @@ export function pricingSheetHtml(
   </div>
   <div class="package">
     ${row("Everything", formatPrice(prices.bundle))}
-    <p>${prices.zillow3d > 0 ? "Photography, Zillow 3D tour &amp; floor plan, drone and walkthrough video." : "Photography, floor plan, drone and walkthrough video."}</p>
+    <p>Photography, floor plan, drone and walkthrough video.</p>
   </div>
   <div class="info">
     <div>Photos delivered in 24 hours.</div>

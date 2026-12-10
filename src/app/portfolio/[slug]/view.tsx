@@ -176,10 +176,7 @@ export async function AgentPageView({
             <div className="mt-6 border-t border-[#181A1C]/15">
               <FlyerRow price={formatPrice(prices.flyers)} />
               <PriceRow name="Walkthrough Video" price={formatPrice(prices.video)} />
-              <PriceRow
-                name={prices.zillow3d > 0 ? "Everything: photos, 3D tour, floor plan, drone & video" : "Photo + Video + Drone"}
-                price={formatPrice(prices.bundle)}
-              />
+              <PriceRow name="Photo + Video + Drone" price={formatPrice(prices.bundle)} />
             </div>
           </div>
         </section>

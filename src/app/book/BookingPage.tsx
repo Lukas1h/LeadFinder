@@ -283,7 +283,7 @@ export function BookingPage({
                     </div>
                     {prices && picked.includes("photos") && picked.includes("drone") && picked.includes("video") ? (
                       <p className="mt-3 text-sm text-[#995000]">
-                        {prices.zillow3d > 0 ? "Everything bundle (includes 3D tour + floor plan)" : "Photo + Video + Drone bundle"}: ${prices.bundle}
+                        Photo + Video + Drone bundle: ${prices.bundle}
                       </p>
                     ) : prices && prices.listingPackage > 0 && picked.includes("photos") && picked.includes("tour3d") ? (
                       <p className="mt-3 text-sm text-[#995000]">Listing Package: ${prices.listingPackage}</p>

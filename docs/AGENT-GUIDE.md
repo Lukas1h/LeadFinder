@@ -382,8 +382,9 @@ prices: photos $300 / +$100 drone / $400 video / $650 Photo + Video + Drone
 Portland photos $324 and video $424. Lukas's own markets stay high (drive
 time). Zillow 3D and the Listing Package (photos + 3D + floor plan) are
 per-market and off by default (`listingPackage` / `zillow3d` = 0): only
-Portland will offer them, once Chris (Longlight) quotes his subcontract 3D
-rate; never on the coast or in Sacramento. With them set, agent pages, the
+Portland offers the 3D add-on at $125 (assuming Chris/Longlight charges ~$100;
+no package yet, 2026-12-09); never on the coast or in Sacramento. The $650
+bundle never includes 3D. With them set, agent pages, the
 pricing sheet and the booking form ("tour3d" service) show the package and
 the 3D add-on; at 0 they show the old photos-headline layout. Shooter floor
 plans cost $15 ($25 for Elijah). Template placeholders: `{{packagePrice}}`,
