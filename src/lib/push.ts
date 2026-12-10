@@ -19,11 +19,19 @@ function ensureConfigured() {
 /**
  * The only notification kinds that still reach a device (2026-12-09):
  * auto-reply scheduled/going-out, needs-attention (flagged runs and
- * replies automation didn't handle), and contact-saved.
+ * replies automation didn't handle), contact-saved, book-shoot (an agent
+ * tapped Book a shoot) and line-offline (a sending Mac stopped checking in).
  * Everything else LeadFinder used to push is deliberately silent now — the
  * inbox dot and the in-app activity feed carry it instead.
  */
-export type PushKind = "auto-reply-scheduled" | "auto-reply-going-out" | "needs-attention" | "contact-saved";
+export type PushKind =
+  | "auto-reply-scheduled"
+  | "auto-reply-going-out"
+  | "needs-attention"
+  | "contact-saved"
+  // Back on (Lukas, 2026-12-09): an agent tapped Book a shoot, and a sending Mac went offline.
+  | "book-shoot"
+  | "line-offline";
 
 export interface PushPayload {
   title: string;
@@ -42,6 +50,8 @@ const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set([
   "auto-reply-going-out",
   "needs-attention",
   "contact-saved",
+  "book-shoot",
+  "line-offline",
 ]);
 
 /**
@@ -154,9 +164,8 @@ export async function notifyPortfolioView(linkId: string, agentName: string | nu
 export async function notifyPortfolioAction(linkId: string, agentName: string | null, action: "save_contact" | "book_shoot"): Promise<void> {
   const who = agentName ?? "Someone";
   await broadcast({
-    // Saving the contact is the one portfolio action that still pushes;
-    // the caller gates it to the first save.
-    kind: action === "save_contact" ? "contact-saved" : undefined,
+    // Both portfolio actions push; the caller gates save_contact to the first save.
+    kind: action === "save_contact" ? "contact-saved" : "book-shoot",
     title: action === "save_contact" ? `${who} saved your contact` : `${who} tapped Book a shoot`,
     body: action === "save_contact" ? "From their portfolio page" : "They opened the booking form",
     url: `/portfolio-links/${linkId}`,
@@ -290,6 +299,7 @@ export async function notifyLineOffline(phone: string, lastSeenAt: Date, timeZon
   const area = phone.replace(/^\+1/, "").slice(0, 3);
   const since = lastSeenAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone });
   await broadcast({
+    kind: "line-offline",
     title: `${area} Mac offline`,
     body: `Automatic texting from the ${area} has stopped since ${since}. It resumes on its own when the Mac is back online.`,
     url: "/",

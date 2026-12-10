@@ -8,7 +8,7 @@ const QR_URL =
   encodeURIComponent("https://lukashahn.art/real-estate");
 
 /**
- * Full HTML document for the sheet. Uses prices.listingPackage, prices.photo, prices.zillow3d (add-on), prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.fullPackage.
+ * Full HTML document for the sheet. Uses prices.listingPackage, prices.photo, prices.zillow3d (add-on), prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.bundle (the "Everything" bundle, same as the agent pages; fullPackage is no longer shown).
  * `featured` = the "Featured in the Eugene Tour of Homes" line: Oregon markets only, it means nothing
  * out of state (Lukas, 2026-11-26). `phone` = the number in the footer, as printed
  * ("(916) 820-4640"); out-of-state markets use theirs (lib/lukasPhones.ts).
@@ -85,8 +85,8 @@ export function pricingSheetHtml(
     ${row("Add Social Media Edit", formatPrice(prices.socialEdit, true), true)}
   </div>
   <div class="package">
-    ${row("The Full Package", formatPrice(prices.fullPackage))}
-    <p>Photography, Zillow 3D tour &amp; floor plan, drone, walkthrough video and social media edit.</p>
+    ${row("Everything", formatPrice(prices.bundle))}
+    <p>Photography, Zillow 3D tour &amp; floor plan, drone and walkthrough video.</p>
   </div>
   <div class="info">
     <div>Photos delivered in 24 hours.</div>

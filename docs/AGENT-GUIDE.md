@@ -384,7 +384,9 @@ tour + floor plan, $299), with **Photos only** (`photo`, $249), add-ons
 package), drone (+$75), virtual staging/twilight (+$50), standalone floor plan
 (+$50), video ($400) and the **Everything** bundle (`bundle`, $650: photos, 3D
 tour + floor plan, drone, video). Sacramento uses these (video override $399);
-Portland is +$25 (package $324, photos $274, video $424). The booking form's
+Portland is +$25 (package $324, photos $274, video $424). Pushes that still
+reach the phone (`lib/push.ts` LIVE_PUSH_KINDS): auto-reply scheduled/sending,
+needs-attention, contact-saved, book-shoot and line-offline (Mac offline). The booking form's
 "tour3d" service prices photos + tour3d as the Listing Package
 (`bookingLineItemsFor`). Template placeholders: `{{packagePrice}}`,
 `{{photoPrice}}`, `{{zillow3dPrice}}`, `{{dronePrice}}`, `{{videoPrice}}`,
@@ -396,7 +398,7 @@ video, bundle, flyers — print media, the 100-flyer price ($149), shown as "Cus
 Flyers, starting at" on agent and area pages with "250 for $229 · 500 for
 $299" (`FLYER_TIERS` in the page, double-sided 8.5×11 glossy) in small print;
 same in every market (Lukas, 2026-11-30) —
-plus the pricing-sheet-only socialEdit and fullPackage) ← the market's
+plus the pricing-sheet-only socialEdit, and fullPackage, no longer shown: the sheet shows the same $650 Everything bundle as the pages, 2026-12-09) ← the market's
 `pricing_templates` row (`markets.pricing_template`, default `standard`, whose
 prices are the defaults) ← `markets.prices` (overrides only). `MarketIndex.prices(key)`
 is the one effective list:

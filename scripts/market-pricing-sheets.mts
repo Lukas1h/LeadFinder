@@ -43,7 +43,7 @@ const pdfDirArg = process.argv.indexOf("--pdf-dir");
 const pdfDir = pdfDirArg > 0 ? process.argv[pdfDirArg + 1] : null;
 
 const mk = new MarketIndex(await loadMarketDefs());
-const SHEET_KEYS = ["listingPackage", "photo", "zillow3d", "drone", "video", "socialEdit", "fullPackage"] as const;
+const SHEET_KEYS = ["listingPackage", "photo", "zillow3d", "drone", "video", "socialEdit", "bundle"] as const;
 const regular = process.argv.includes("--regular");
 
 const browser = await puppeteer.launch();
@@ -91,7 +91,7 @@ for (const m of mk.shooterMarkets) {
     fs.mkdirSync(pdfDir, { recursive: true });
     fs.writeFileSync(path.join(pdfDir, `${m.key}.pdf`), pdf);
   }
-  console.log(`${m.label}: photo $${prices.photo}, video $${prices.video}, full package $${prices.fullPackage}${featured ? "" : ", no Tour of Homes line"} → own sheet (${Math.round(pdf.length / 1024)} KB)`);
+  console.log(`${m.label}: photo $${prices.photo}, video $${prices.video}, everything $${prices.bundle}${featured ? "" : ", no Tour of Homes line"} → own sheet (${Math.round(pdf.length / 1024)} KB)`);
 }
 await browser.close();
 
