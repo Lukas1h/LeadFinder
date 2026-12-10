@@ -19,6 +19,8 @@
  *   npx tsx scripts/market-pricing-sheets.mts           # dry run: says what it would do
  *   npx tsx scripts/market-pricing-sheets.mts --write   # writes the templates
  *   npx tsx scripts/market-pricing-sheets.mts --pdf-dir /tmp/sheets   # also saves the PDFs to look at
+ *   npx tsx scripts/market-pricing-sheets.mts --regular --write   # also re-renders the regular
+ *     (untagged) sheet from the standard prices, after the standard template changes
  */
 import { config } from "dotenv";
 import { randomUUID } from "node:crypto";
@@ -41,10 +43,27 @@ const pdfDirArg = process.argv.indexOf("--pdf-dir");
 const pdfDir = pdfDirArg > 0 ? process.argv[pdfDirArg + 1] : null;
 
 const mk = new MarketIndex(await loadMarketDefs());
-const SHEET_KEYS = ["photo", "drone", "video", "socialEdit", "fullPackage"] as const;
+const SHEET_KEYS = ["listingPackage", "photo", "zillow3d", "drone", "video", "socialEdit", "fullPackage"] as const;
+const regular = process.argv.includes("--regular");
 
 const browser = await puppeteer.launch();
 const sheets = new Map<string, string | null>(); // market → base64 PDF, null = use the regular file
+// --regular: the untagged sheet, re-rendered from the standard prices (Oregon,
+// Tour of Homes line, default 541 number) and swapped into every template.
+let regularSheet: string | null = null;
+if (regular) {
+  const page = await browser.newPage();
+  await page.setContent(pricingSheetHtml(mk.prices("local"), { featured: true }), { waitUntil: "load" });
+  await page.evaluate(() => document.fonts.ready);
+  const pdf = Buffer.from(await page.pdf({ format: "Letter", printBackground: true }));
+  await page.close();
+  regularSheet = pdf.toString("base64");
+  if (pdfDir) {
+    fs.mkdirSync(pdfDir, { recursive: true });
+    fs.writeFileSync(path.join(pdfDir, "regular.pdf"), pdf);
+  }
+  console.log(`Regular sheet: photo $${mk.prices("local").photo} (${Math.round(pdf.length / 1024)} KB)`);
+}
 for (const m of mk.shooterMarkets) {
   const prices = mk.prices(m.key);
   const custom = SHEET_KEYS.some((k) => prices[k] !== DEFAULT_PORTFOLIO_PRICES[k]);
@@ -81,6 +100,7 @@ for (const p of presets) {
   const atts = p.attachments ?? [];
   if (!atts.some((a) => a.filename === PRICING_SHEET_FILENAME && !a.market)) continue;
   let next = atts.filter((a) => !(a.filename === PRICING_SHEET_FILENAME && a.market && sheets.has(a.market)));
+  if (regularSheet) next = next.map((a) => (a.filename === PRICING_SHEET_FILENAME && !a.market ? { ...a, content: regularSheet! } : a));
   for (const [market, content] of sheets) {
     if (content) next.push({ id: randomUUID(), filename: PRICING_SHEET_FILENAME, content, contentType: "application/pdf", market });
   }
