@@ -43,6 +43,7 @@ import {
   sameHandle,
 } from "./lib/chatdb.mjs";
 import { parseDelays } from "./lib/delays.mjs";
+import { collectHostInfo } from "./lib/host.mjs";
 import { waitBeforePart } from "./lib/interrupt.mjs";
 import { selectLineMessages } from "./lib/line-threads.mjs";
 import { createLogger, maskHandle, sanitizeMessage } from "./lib/log.mjs";
@@ -672,6 +673,7 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         // The row must show the line's own number in account or
         // destination_caller_id. Never accept a send from another number.
         const seen = new Set();
+        let unverified = false;
         for (const row of matched) {
           const key = row.guid || `row-${row.rowId}`;
           if (seen.has(key)) continue;
@@ -682,6 +684,17 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
             account: row.account,
             destinationCallerId: row.destinationCallerId,
           });
+
+          if (!sender.ok && sender.reason === "unverified") {
+            // No number in either field yet: Messages backfills
+            // destination_caller_id on SMS rows a moment after they appear
+            // (2026-12-10: rows checked instantly still had account "E:" and
+            // an empty caller id, then showed the line's own number). Keep
+            // polling until the confirm deadline instead of failing; a row
+            // that DOES carry a different number fails below, immediately.
+            unverified = true;
+            continue;
+          }
 
           if (!sender.ok) {
             logger.warn(
@@ -696,14 +709,22 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
           }
         }
 
-        if (!graceDone) {
+        if (unverified && Date.now() < deadline) {
+          await sleep(CONFIRM_POLL_MS);
+          continue;
+        }
+
+        if (unverified) {
+          // Past the deadline with the caller id still missing: fall through
+          // to the "not confirmed" return below rather than accepting it.
+        } else if (!graceDone) {
           // Give Messages a moment to attach an error code to a fresh SMS row.
           graceDone = true;
           await sleep(CONFIRM_GRACE_MS);
           continue;
+        } else {
+          return { ok: true, guids: [...guids] };
         }
-
-        return { ok: true, guids: [...guids] };
       }
 
       if (Date.now() >= deadline) {
@@ -1286,6 +1307,11 @@ async function runBridge({ config, configPath, statePath, dryRun, once, backfill
         );
         return;
       }
+
+      // Host telemetry (disks, users, Tailscale, iPhone USB) for the line
+      // detail page. Best-effort: a collection error just omits it.
+      const host = await collectHostInfo().catch(() => null);
+      info.host = host;
 
       const result = await api.post("heartbeat", {
         version: VERSION,

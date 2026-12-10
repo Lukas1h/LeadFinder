@@ -13,6 +13,7 @@ import {
   Bot,
   Briefcase,
   Ellipsis,
+  Server,
 } from "lucide-react";
 
 /**
@@ -32,6 +33,7 @@ export const NAV_LINKS = [
   { href: "/markets", label: "Markets", icon: MapIcon, group: "More" },
   { href: "/finances", label: "Finances", icon: Wallet, group: "More" },
   { href: "/", label: "Leads", icon: Inbox, group: "More" },
+  { href: "/server", label: "Server", icon: Server, group: "More" },
   { href: "/settings", label: "Settings", icon: Settings, group: "More" },
 ] as const;
 
@@ -59,7 +61,7 @@ export const MOBILE_TABS: { group: NavGroup; tab: NavItem; companion?: NavItem; 
   {
     group: "More",
     tab: MORE_PAGE,
-    also: [link("/markets"), link("/finances"), link("/"), link("/settings")],
+    also: [link("/markets"), link("/finances"), link("/server"), link("/"), link("/settings")],
   },
 ];
 
