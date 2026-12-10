@@ -8,7 +8,7 @@ const QR_URL =
   encodeURIComponent("https://lukashahn.art/real-estate");
 
 /**
- * Full HTML document for the sheet. Uses prices.listingPackage, prices.photo, prices.zillow3d (add-on), prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.bundle (the "Everything" bundle, same as the agent pages; fullPackage is no longer shown).
+ * Full HTML document for the sheet. Uses prices.listingPackage (headline when > 0), prices.photo, prices.zillow3d (add-on when > 0), prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.bundle (the "Everything" bundle, same as the agent pages; fullPackage is no longer shown).
  * `featured` = the "Featured in the Eugene Tour of Homes" line: Oregon markets only, it means nothing
  * out of state (Lukas, 2026-11-26). `phone` = the number in the footer, as printed
  * ("(916) 820-4640"); out-of-state markets use theirs (lib/lukasPhones.ts).
@@ -75,9 +75,13 @@ export function pricingSheetHtml(
   ${featured ? `<div class="featured"><i></i>FEATURED IN THE EUGENE TOUR OF HOMES<i></i></div>` : ""}
   <div class="section">PRICING</div>
   <div class="group">
-    ${row(`Listing Package <span class="incl">&mdash; Interior &amp; Exterior Photos, Zillow 3D Tour &amp; Floor Plan</span>`, formatPrice(prices.listingPackage))}
-    ${row("Photos Only", formatPrice(prices.photo))}
-    ${row("Add Zillow 3D Tour + Floor Plan", formatPrice(prices.zillow3d, true), true)}
+    ${
+      prices.listingPackage > 0
+        ? row(`Listing Package <span class="incl">&mdash; Interior &amp; Exterior Photos, Zillow 3D Tour &amp; Floor Plan</span>`, formatPrice(prices.listingPackage)) +
+          row("Photos Only", formatPrice(prices.photo))
+        : row("Interior &amp; Exterior Photography", formatPrice(prices.photo))
+    }
+    ${prices.zillow3d > 0 ? row("Add Zillow 3D Tour + Floor Plan", formatPrice(prices.zillow3d, true), true) : ""}
     ${row("Add Aerial Drone Photography", formatPrice(prices.drone, true), true)}
   </div>
   <div class="group">
@@ -86,7 +90,7 @@ export function pricingSheetHtml(
   </div>
   <div class="package">
     ${row("Everything", formatPrice(prices.bundle))}
-    <p>Photography, Zillow 3D tour &amp; floor plan, drone and walkthrough video.</p>
+    <p>${prices.zillow3d > 0 ? "Photography, Zillow 3D tour &amp; floor plan, drone and walkthrough video." : "Photography, floor plan, drone and walkthrough video."}</p>
   </div>
   <div class="info">
     <div>Photos delivered in 24 hours.</div>

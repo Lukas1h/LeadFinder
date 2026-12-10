@@ -3,18 +3,22 @@
  * any of them in its content.prices (dollars); a missing key = the default here.
  */
 export interface PortfolioPrices {
-  /** The headline Listing Package: photos + Zillow 3D tour + floor plan (2026-12-09). */
+  /**
+   * The headline Listing Package: photos + Zillow 3D tour + floor plan
+   * (2026-12-09). 0 = not offered: the market shows photos as the headline,
+   * as before. Only Portland offers it (its shooters do Zillow 3D).
+   */
   listingPackage: number;
   /** Photos only. */
   photo: number;
-  /** Zillow 3D tour add-on; the scan makes the floor plan too, so photo + zillow3d = listingPackage. */
+  /** Zillow 3D tour + floor plan add-on. 0 = not offered in the market (no 3D tile, row or booking option). */
   zillow3d: number;
   drone: number;
   floorPlans: number;
   staging: number;
   twilight: number;
   video: number;
-  /** Everything: photos, Zillow 3D tour + floor plan, drone and walkthrough video. */
+  /** Photos + drone + floor plan + walkthrough video (+ the Zillow 3D tour where the market offers 3D). */
   bundle: number;
   /** Custom flyers (print media): the 100-flyer price, shown as "starting at". */
   flyers: number;
@@ -23,14 +27,14 @@ export interface PortfolioPrices {
   fullPackage: number;
 }
 
-// Restructured 2026-12-09 (Lukas): agents want photos + 3D + floor plan as
-// the main bundle and were declining photos-only plus add-ons as too pricey.
-// Sacramento sits on these; Portland overrides +$25 (markets.prices).
+// Lukas's own markets keep these (2026-12-09: drive time keeps them high).
+// The Listing Package and Zillow 3D are off (0) by default; a market that
+// offers them (Portland) sets both in markets.prices.
 export const DEFAULT_PORTFOLIO_PRICES: PortfolioPrices = {
-  listingPackage: 299,
-  photo: 249,
-  zillow3d: 50,
-  drone: 75,
+  listingPackage: 0,
+  photo: 300,
+  zillow3d: 0,
+  drone: 100,
   floorPlans: 50,
   staging: 50,
   twilight: 50,
@@ -43,15 +47,15 @@ export const DEFAULT_PORTFOLIO_PRICES: PortfolioPrices = {
 
 /** Editor labels, in display order (the agent page's price list; the sheet-only keys aren't on it). */
 export const PORTFOLIO_PRICE_ITEMS: { key: keyof PortfolioPrices; label: string; addOn?: boolean }[] = [
-  { key: "listingPackage", label: "Listing Package (photos + 3D + floor plan)" },
-  { key: "photo", label: "Photos only" },
-  { key: "zillow3d", label: "Zillow 3D tour", addOn: true },
+  { key: "listingPackage", label: "Listing Package (photos + 3D + floor plan; 0 = off)" },
+  { key: "photo", label: "Photos" },
+  { key: "zillow3d", label: "Zillow 3D tour (0 = off)", addOn: true },
   { key: "drone", label: "Drone", addOn: true },
   { key: "floorPlans", label: "Floor plans", addOn: true },
   { key: "staging", label: "Staging", addOn: true },
   { key: "twilight", label: "Twilight", addOn: true },
   { key: "video", label: "Video" },
-  { key: "bundle", label: "Everything (photos, 3D, floor plan, drone, video)" },
+  { key: "bundle", label: "Everything bundle (photos, drone, floor plan, video)" },
   { key: "flyers", label: "Custom flyers (from)" },
 ];
 

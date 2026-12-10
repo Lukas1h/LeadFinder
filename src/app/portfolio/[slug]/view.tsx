@@ -176,7 +176,10 @@ export async function AgentPageView({
             <div className="mt-6 border-t border-[#181A1C]/15">
               <FlyerRow price={formatPrice(prices.flyers)} />
               <PriceRow name="Walkthrough Video" price={formatPrice(prices.video)} />
-              <PriceRow name="Everything: photos, 3D tour, floor plan, drone & video" price={formatPrice(prices.bundle)} />
+              <PriceRow
+                name={prices.zillow3d > 0 ? "Everything: photos, 3D tour, floor plan, drone & video" : "Photo + Video + Drone"}
+                price={formatPrice(prices.bundle)}
+              />
             </div>
           </div>
         </section>
@@ -572,17 +575,21 @@ const NEW_TILES = [
 ];
 
 /**
- * Pricing lead: the Listing Package (photos + Zillow 3D tour + floor plan) as
- * the headline offer, what most agents want. Pricing is the most read part of
- * the page, so what's included and the two biggest selling points (hand
- * editing and next-morning delivery) sit right under the name; photos only is
- * a quiet row below, and add-ons are price + name.
+ * Pricing lead. Where the market offers the Listing Package (photos + Zillow
+ * 3D tour + floor plan; Portland, 2026-12-09) it's the headline with photos
+ * only as a quiet row below; elsewhere photos are the headline, as before.
+ * Pricing is the most read part of the page, so the two biggest selling
+ * points (hand editing and next-morning delivery) sit right under the name;
+ * add-ons are price + name (the 3D tile only where 3D is offered).
  */
 function PhotoPackage({ prices }: { prices: PortfolioPrices }) {
+  const hasPackage = prices.listingPackage > 0;
   const included = ["Interior & exterior photos", "Zillow 3D tour", "Floor plan"];
   const perks = ["Edited by hand, not AI", "Next morning turnaround"];
   const addOns = [
-    { price: formatPrice(prices.zillow3d, true), name: "Zillow 3D tour + floor plan" },
+    prices.zillow3d > 0
+      ? { price: formatPrice(prices.zillow3d, true), name: "Zillow 3D tour + floor plan" }
+      : { price: formatPrice(prices.floorPlans, true), name: "Floor plans" },
     { price: formatPrice(prices.drone, true), name: "Aerial drone photography" },
     { price: formatPrice(prices.staging, true), name: "Virtual staging" },
     { price: formatPrice(prices.twilight, true), name: "Virtual twilight" },
@@ -594,20 +601,24 @@ function PhotoPackage({ prices }: { prices: PortfolioPrices }) {
       </span>
       <div className="flex items-start justify-between gap-4 sm:gap-6">
         <div className="min-w-0">
-          <p className="text-[clamp(20px,2.4vw,24px)] font-semibold leading-tight">Listing Package</p>
-          <p className="mt-1.5 text-[15px] leading-snug text-pretty text-[#181A1C]/78">{included.join(" · ")}</p>
+          <p className="text-[clamp(20px,2.4vw,24px)] font-semibold leading-tight">{hasPackage ? "Listing Package" : <>Interior &amp; Exterior Photography</>}</p>
+          {hasPackage && <p className="mt-1.5 text-[15px] leading-snug text-pretty text-[#181A1C]/78">{included.join(" · ")}</p>}
           <ul className="mt-2.5 list-disc space-y-1 pl-5 text-[clamp(16px,1.9vw,18px)] font-semibold leading-snug text-[#995000] marker:text-[#D67F1F]">
             {perks.map((p) => (
               <li key={p}>{p}</li>
             ))}
           </ul>
         </div>
-        <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[clamp(34px,4.4vw,42px)] font-bold leading-none text-[#D67F1F]">{formatPrice(prices.listingPackage)}</p>
+        <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[clamp(34px,4.4vw,42px)] font-bold leading-none text-[#D67F1F]">
+          {formatPrice(hasPackage ? prices.listingPackage : prices.photo)}
+        </p>
       </div>
-      <div className="mt-5 flex items-baseline justify-between gap-4 border-t border-[#181A1C]/15 pt-4">
-        <p className="text-[16px] font-semibold">Photos only</p>
-        <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[22px] font-bold leading-none">{formatPrice(prices.photo)}</p>
-      </div>
+      {hasPackage && (
+        <div className="mt-5 flex items-baseline justify-between gap-4 border-t border-[#181A1C]/15 pt-4">
+          <p className="text-[16px] font-semibold">Photos only</p>
+          <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[22px] font-bold leading-none">{formatPrice(prices.photo)}</p>
+        </div>
+      )}
       <p className="mt-6 text-xs font-semibold uppercase tracking-[0.16em] text-[#181A1C]/62">Add-ons</p>
       <div className="mt-2.5 grid grid-cols-2 gap-2.5">
         {addOns.map((a) => (

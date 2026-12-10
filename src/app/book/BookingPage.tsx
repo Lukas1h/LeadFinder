@@ -55,6 +55,9 @@ export function BookingPage({
 }) {
   const [step, setStep] = useState(0);
   const [picked, setPicked] = useState<Service[]>([]);
+  // The 3D tile only where the page's market offers Zillow 3D (Portland,
+  // 2026-12-09); the plain /book doesn't know the market, so it has none.
+  const services = SERVICES.filter((s) => s.key !== "tour3d" || (prices?.zillow3d ?? 0) > 0);
   const [address, setAddress] = useState("");
   const [dates, setDates] = useState<string[]>([]);
   const [anyDay, setAnyDay] = useState(false);
@@ -259,8 +262,8 @@ export function BookingPage({
                   <div className={pane} inert={step !== 0}>
                     <h2 className={questionCls}>What do you need?</h2>
                     <p className={hintCls}>Pick one or more.</p>
-                    <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-                      {SERVICES.map((s) => {
+                    <div className={`mt-5 grid gap-2 sm:gap-3 ${services.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
+                      {services.map((s) => {
                         const on = picked.includes(s.key);
                         return (
                           <button
@@ -279,8 +282,10 @@ export function BookingPage({
                       })}
                     </div>
                     {prices && picked.includes("photos") && picked.includes("drone") && picked.includes("video") ? (
-                      <p className="mt-3 text-sm text-[#995000]">Everything bundle (includes 3D tour + floor plan): ${prices.bundle}</p>
-                    ) : prices && picked.includes("photos") && picked.includes("tour3d") ? (
+                      <p className="mt-3 text-sm text-[#995000]">
+                        {prices.zillow3d > 0 ? "Everything bundle (includes 3D tour + floor plan)" : "Photo + Video + Drone bundle"}: ${prices.bundle}
+                      </p>
+                    ) : prices && prices.listingPackage > 0 && picked.includes("photos") && picked.includes("tour3d") ? (
                       <p className="mt-3 text-sm text-[#995000]">Listing Package: ${prices.listingPackage}</p>
                     ) : null}
                     <button type="button" disabled={picked.length === 0} onClick={() => go(1)} className={`mt-6 ${primaryBtn}`}>

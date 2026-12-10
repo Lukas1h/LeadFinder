@@ -24,7 +24,7 @@ import type { PortfolioPrices } from "@/lib/portfolioPrices";
  * them a different one).
  */
 
-/** "tour3d" = Zillow 3D tour + floor plan (2026-12-09); with photos it's the Listing Package. */
+/** "tour3d" = Zillow 3D tour + floor plan, only in markets that offer it (Portland, 2026-12-09). */
 export const BOOKING_SERVICES = ["photos", "tour3d", "drone", "video"] as const;
 export type BookingService = (typeof BOOKING_SERVICES)[number];
 
@@ -97,18 +97,27 @@ export function bookingFormDays(): { date: string; label: string }[] {
 
 /**
  * Line items for what they picked, at this page's prices. Photos + drone +
- * video (with or without the 3D tour) = the everything bundle, which includes
- * the 3D tour and floor plan; photos + 3D tour = the Listing Package.
+ * video = the bundle (which includes the 3D tour where the market offers 3D);
+ * photos + 3D tour = the Listing Package where the market has one.
  */
 export function bookingLineItemsFor(services: BookingService[], prices: PortfolioPrices): { description: string; amount: number }[] {
-  const has = (s: BookingService) => services.includes(s);
+  // 3D only where the market offers it (zillow3d > 0); elsewhere a stray "tour3d" is ignored.
+  const offers3d = prices.zillow3d > 0;
+  const has = (s: BookingService) => services.includes(s) && (s !== "tour3d" || offers3d);
   if (has("photos") && has("drone") && has("video"))
-    return [{ description: "Everything Bundle: Photos, Zillow 3D Tour + Floor Plan, Drone, Video", amount: prices.bundle }];
+    return [
+      {
+        description: offers3d ? "Everything Bundle: Photos, Zillow 3D Tour + Floor Plan, Drone, Video" : "Photo + Video + Drone Bundle",
+        amount: prices.bundle,
+      },
+    ];
   const items: { description: string; amount: number }[] = [];
-  if (has("photos") && has("tour3d"))
+  if (has("photos") && has("tour3d") && prices.listingPackage > 0) {
     items.push({ description: "Listing Package: Photos, Zillow 3D Tour + Floor Plan", amount: prices.listingPackage });
-  else if (has("photos")) items.push({ description: "Interior + Exterior", amount: prices.photo });
-  else if (has("tour3d")) items.push({ description: "Zillow 3D Tour + Floor Plan", amount: prices.zillow3d });
+  } else {
+    if (has("photos")) items.push({ description: "Interior + Exterior", amount: prices.photo });
+    if (has("tour3d")) items.push({ description: "Zillow 3D Tour + Floor Plan", amount: prices.zillow3d });
+  }
   if (has("drone")) items.push({ description: "Drone", amount: prices.drone });
   if (has("video")) items.push({ description: "Walkthrough video", amount: prices.video });
   return items;

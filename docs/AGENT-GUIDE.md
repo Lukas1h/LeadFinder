@@ -376,21 +376,21 @@ not replace it with the code list's "here around the coast" — that wording
 applies only to the coast towns that fall in regional), portfolio area "the
 coast" (`inArea()` → "on the coast").
 
-**Pricing structure (Lukas, 2026-12-09).** Agents kept declining photos-only
-plus add-ons as too expensive and asked for 3D/Zillow Showcase, so the
-headline offer is the **Listing Package** (`listingPackage`: photos + Zillow 3D
-tour + floor plan, $299), with **Photos only** (`photo`, $249), add-ons
-**Zillow 3D tour + floor plan** (`zillow3d`, +$50, so photo + zillow3d =
-package), drone (+$75), virtual staging/twilight (+$50), standalone floor plan
-(+$50), video ($400) and the **Everything** bundle (`bundle`, $650: photos, 3D
-tour + floor plan, drone, video). Sacramento uses these (video override $399);
-Portland is +$25 (package $324, photos $274, video $424). Pushes that still
-reach the phone (`lib/push.ts` LIVE_PUSH_KINDS): auto-reply scheduled/sending,
-needs-attention, contact-saved, book-shoot and line-offline (Mac offline). The booking form's
-"tour3d" service prices photos + tour3d as the Listing Package
-(`bookingLineItemsFor`). Template placeholders: `{{packagePrice}}`,
+**Pricing structure (Lukas, 2026-12-09).** Every market is on its pre-12-09
+prices: photos $300 / +$100 drone / $400 video / $650 Photo + Video + Drone
+(the "Everything" bundle on the sheet), Sacramento photos $299 and video $399,
+Portland photos $324 and video $424. Lukas's own markets stay high (drive
+time). Zillow 3D and the Listing Package (photos + 3D + floor plan) are
+per-market and off by default (`listingPackage` / `zillow3d` = 0): only
+Portland will offer them, once Chris (Longlight) quotes his subcontract 3D
+rate; never on the coast or in Sacramento. With them set, agent pages, the
+pricing sheet and the booking form ("tour3d" service) show the package and
+the 3D add-on; at 0 they show the old photos-headline layout. Shooter floor
+plans cost $15 ($25 for Elijah). Template placeholders: `{{packagePrice}}`,
 `{{photoPrice}}`, `{{zillow3dPrice}}`, `{{dronePrice}}`, `{{videoPrice}}`,
-`{{bundlePrice}}` (money renders with its own "$").
+`{{bundlePrice}}` (money renders with its own "$"). Pushes that still
+reach the phone (`lib/push.ts` LIVE_PUSH_KINDS): auto-reply scheduled/sending,
+needs-attention, contact-saved, book-shoot and line-offline (Mac offline).
 
 **Prices per market.** Three layers: `DEFAULT_PORTFOLIO_PRICES` in
 `src/lib/portfolioPrices.ts` (listingPackage, photo, zillow3d, drone, floorPlans, staging, twilight,
@@ -424,8 +424,8 @@ is the one effective list:
   for agent pages, not the sheet), so an out-of-state market always gets its
   own sheet without it. The footer keeps today's rule too: 541 in Oregon, the
   market's phone out of state. Re-run it after changing a market's prices.
-Portland: package $324, photos $274, video $424 (since 2026-12-09), as
-overrides on the standard template; Sacramento: video $399.
+Portland: photos $324, video $424; Sacramento: photos $299, video $399 —
+overrides on the standard template.
 
 **Markets page** (`/markets`, `src/app/markets/`): a performance table per
 market (listings found and open, cold texts sent → replied → interested
