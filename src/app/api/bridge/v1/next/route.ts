@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { PORTFOLIO_LINK_PLACEHOLDER } from "@/lib/messageTemplate";
 import { and, eq, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { imessageLines, imessageOutbox } from "@/db/schema";
@@ -98,6 +99,16 @@ export async function POST(req: Request) {
       returning id, recipient_phone, parts, part_delays_ms, attachments`);
 
     const manualRow = manual.rows[0];
+    // Backstop: the "no portfolio page yet" sentinel must never be texted.
+    // Every queue path swaps it for the created page's URL; fail the row if one didn't.
+    if (manualRow && (manualRow.parts ?? []).some((part) => typeof part === "string" && part.includes(PORTFOLIO_LINK_PLACEHOLDER))) {
+      console.error("bridge next: outbox row still has the portfolio link placeholder", manualRow.id);
+      await db
+        .update(imessageOutbox)
+        .set({ status: "failed", error: "Text still contained the portfolio link placeholder; not sent." })
+        .where(eq(imessageOutbox.id, manualRow.id));
+      return NextResponse.json({ job: null });
+    }
     if (manualRow) {
       // Files a quick action carries. The bridge downloads each one from this
       // server (never from the database directly) one at a time. `i` is the
