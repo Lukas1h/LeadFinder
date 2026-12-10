@@ -2,6 +2,8 @@
 
 import { useRef, useState } from "react";
 import { Noto_Serif, Outfit } from "next/font/google";
+import { quoteServices, resolveMenu, servicePrice, type MenuService, type PricingMenu } from "@/lib/pricingMenu";
+import type { PortfolioPrices } from "@/lib/portfolioPrices";
 
 // Same brand pairing as the agent page (portfolio/[slug]/view.tsx).
 const notoSerif = Noto_Serif({ subsets: ["latin"], weight: ["400", "700"], variable: "--font-portfolio-serif" });
@@ -9,13 +11,18 @@ const outfit = Outfit({ subsets: ["latin"], weight: ["400", "500", "600"], varia
 
 const serif = "font-[family-name:var(--font-portfolio-serif)]";
 
+// Order of the tiles; floorPlan and reel only show in markets with a pricing menu.
 const SERVICES = [
   { key: "photos", label: "Photos" },
-  { key: "tour3d", label: "3D Tour" },
   { key: "drone", label: "Drone" },
+  { key: "floorPlan", label: "Floor plan" },
+  { key: "tour3d", label: "3D Tour" },
+  { key: "reel", label: "Reel" },
   { key: "video", label: "Video" },
 ] as const;
 type Service = (typeof SERVICES)[number]["key"];
+/** Booking key → pricing-menu service (same mapping as lib/bookingRequests.ts). */
+const toMenu = (s: Service): MenuService => (s === "tour3d" ? "zillow3d" : s);
 
 const primaryBtn =
   "inline-flex min-h-14 w-full items-center justify-center border border-[#181A1C] bg-[#181A1C] text-[14px] font-medium uppercase tracking-[0.3em] text-white transition hover:bg-white hover:text-[#181A1C] disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-[#181A1C] disabled:hover:text-white";
@@ -39,6 +46,7 @@ export function BookingPage({
   agentPhone,
   lukasPhone,
   prices,
+  menu,
   days,
   backHref,
 }: {
@@ -49,7 +57,9 @@ export function BookingPage({
   agentPhone: string | null;
   lukasPhone: string;
   /** Null on the plain /book: the area isn't known until the address, so no prices on the tiles. */
-  prices: { listingPackage: number; photo: number; zillow3d: number; drone: number; video: number; bundle: number } | null;
+  prices: PortfolioPrices | null;
+  /** The market's packages; null = the original tiles and bundle hint. */
+  menu: PricingMenu | null;
   days: { date: string; label: string }[];
   backHref: string;
 }) {
@@ -57,7 +67,11 @@ export function BookingPage({
   const [picked, setPicked] = useState<Service[]>([]);
   // The 3D tile only where the page's market offers Zillow 3D (Portland,
   // 2026-12-09); the plain /book doesn't know the market, so it has none.
-  const services = SERVICES.filter((s) => s.key !== "tour3d" || (prices?.zillow3d ?? 0) > 0);
+  // With a menu: every service the market prices above 0.
+  const services = SERVICES.filter((s) =>
+    prices && menu ? servicePrice(prices, toMenu(s.key)) > 0 : s.key === "tour3d" ? (prices?.zillow3d ?? 0) > 0 : s.key !== "floorPlan" && s.key !== "reel"
+  );
+  const packages = prices && menu ? (resolveMenu(prices, menu)?.packages ?? []) : [];
   const [address, setAddress] = useState("");
   const [dates, setDates] = useState<string[]>([]);
   const [anyDay, setAnyDay] = useState(false);
@@ -99,13 +113,27 @@ export function BookingPage({
   const priceFor = (s: Service) =>
     !prices
       ? null
-      : s === "photos"
-        ? `$${prices.photo}`
-        : s === "tour3d"
-          ? `+$${prices.zillow3d}`
-          : s === "drone"
-            ? `+$${prices.drone}`
-            : `$${prices.video}`;
+      : menu
+        ? `${s === "photos" ? "" : "+"}$${servicePrice(prices, toMenu(s)).toLocaleString("en-US")}`
+        : s === "photos"
+          ? `$${prices.photo}`
+          : s === "tour3d"
+            ? `+$${prices.zillow3d}`
+            : s === "drone"
+              ? `+$${prices.drone}`
+              : `$${prices.video}`;
+
+  // The live quote (menu markets): cheapest package + extras for what's picked.
+  const quote = prices && menu ? quoteServices(prices, menu, picked.map(toMenu)) : null;
+  const quotePkg = quote?.packageKey ? packages.find((x) => x.key === quote.packageKey) : undefined;
+  // Services the package adds that they didn't pick ("floor plan included").
+  const quoteBonus = quotePkg
+    ? SERVICES.filter((s) => quotePkg.includes.includes(toMenu(s.key)) && !picked.includes(s.key) && !(s.key === "floorPlan" && picked.includes("tour3d"))).map((s) => s.label.toLowerCase())
+    : [];
+  const pickPackage = (includes: MenuService[]) =>
+    setPicked(SERVICES.map((o) => o.key).filter((k) => includes.includes(toMenu(k))));
+  const samePick = (includes: MenuService[]) =>
+    picked.length === includes.length && picked.every((k) => includes.includes(toMenu(k)));
 
   /**
    * Reads the final step's inputs from the form itself, not React state: iOS
@@ -229,7 +257,7 @@ export function BookingPage({
               <p className={hintCls}>We&apos;ll text you shortly to confirm the time.</p>
               <dl className="mt-6 border-t border-[#181A1C]/15 text-sm">
                 {[
-                  ["What", serviceLabels.join(" + ")],
+                  ["What", quote ? quote.lines.map((l) => l.description).join(" + ") : serviceLabels.join(" + ")],
                   ["Where", done.address],
                   ["When", dayLabels.join(", ")],
                   ...(done.total != null ? [["Price", `$${done.total.toLocaleString("en-US")}`]] : []),
@@ -262,7 +290,40 @@ export function BookingPage({
                   <div className={pane} inert={step !== 0}>
                     <h2 className={questionCls}>What do you need?</h2>
                     <p className={hintCls}>Pick one or more.</p>
-                    <div className={`mt-5 grid gap-2 sm:gap-3 ${services.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
+                    {packages.length > 0 && (
+                      <div className="mt-5">
+                        <p className="text-xs font-medium uppercase tracking-[0.2em] text-[#181A1C]/50">Packages</p>
+                        <div className="mt-2 grid grid-cols-2 gap-2 sm:gap-3">
+                          {packages.map((pkg) => {
+                            const on = samePick(pkg.includes);
+                            return (
+                              <button
+                                key={pkg.key}
+                                type="button"
+                                aria-pressed={on}
+                                onClick={() => pickPackage(pkg.includes)}
+                                className={`flex min-h-16 flex-col items-start justify-center gap-0.5 border px-3 py-2 text-left transition ${
+                                  on
+                                    ? "border-[#181A1C] bg-[#181A1C] text-white"
+                                    : pkg.featured
+                                      ? "border-[#D67F1F] bg-[#F9F4F1] text-[#181A1C] hover:border-[#181A1C]"
+                                      : "border-[#181A1C]/20 bg-white text-[#181A1C] hover:border-[#181A1C]"
+                                }`}
+                              >
+                                <span className="text-sm font-medium leading-tight">{pkg.name}</span>
+                                <span className={`text-xs ${on ? "text-white/70" : "text-[#995000]"}`}>${pkg.price.toLocaleString("en-US")}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <p className="mt-5 text-xs font-medium uppercase tracking-[0.2em] text-[#181A1C]/50">Or pick services</p>
+                      </div>
+                    )}
+                    <div
+                      className={`grid gap-2 sm:gap-3 ${packages.length > 0 ? "mt-2" : "mt-5"} ${
+                        services.length === 4 ? "grid-cols-2 sm:grid-cols-4" : services.length <= 3 ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-3"
+                      }`}
+                    >
                       {services.map((s) => {
                         const on = picked.includes(s.key);
                         return (
@@ -271,7 +332,7 @@ export function BookingPage({
                             type="button"
                             aria-pressed={on}
                             onClick={() => toggleService(s.key)}
-                            className={`flex h-24 flex-col items-center justify-center gap-1.5 border transition sm:h-28 ${
+                            className={`flex ${menu ? "h-20" : "h-24"} flex-col items-center justify-center gap-1.5 border px-1 transition sm:h-28 ${
                               on ? "border-[#181A1C] bg-[#181A1C] text-white" : "border-[#181A1C]/20 bg-white text-[#181A1C] hover:border-[#181A1C]"
                             }`}
                           >
@@ -281,7 +342,14 @@ export function BookingPage({
                         );
                       })}
                     </div>
-                    {prices && picked.includes("photos") && picked.includes("drone") && picked.includes("video") ? (
+                    {menu ? (
+                      quote && (
+                        <p className="mt-3 text-sm text-[#995000]">
+                          {quotePkg ? `${quotePkg.name} — ` : "Total: "}${quote.total.toLocaleString("en-US")}
+                          {quoteBonus.length ? ` (${quoteBonus.join(", ")} included)` : ""}
+                        </p>
+                      )
+                    ) : prices && picked.includes("photos") && picked.includes("drone") && picked.includes("video") ? (
                       <p className="mt-3 text-sm text-[#995000]">
                         Photo + Video + Drone bundle: ${prices.bundle}
                       </p>

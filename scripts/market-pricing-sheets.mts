@@ -1,6 +1,8 @@
 /**
  * Makes each market's pricing sheet PDF from its effective prices
- * (pricing_templates + markets.prices, lib/pricingSheet.ts) and puts it on
+ * (pricing_templates + markets.prices, lib/pricingSheet.ts) and its packages
+ * (markets.pricing_menu, lib/pricingMenu.ts; a market with packages always
+ * gets its own sheet in the packages layout) and puts it on
  * every template that carries the regular "Hahn Media Pricing Sheet.pdf",
  * tagged with the market (PresetAttachment.market), so that market's agents
  * get their own prices and nobody gets two sheets (lib/attachments.ts
@@ -66,7 +68,9 @@ if (regular) {
 }
 for (const m of mk.shooterMarkets) {
   const prices = mk.prices(m.key);
-  const custom = SHEET_KEYS.some((k) => prices[k] !== DEFAULT_PORTFOLIO_PRICES[k]);
+  // A market with packages (markets.pricing_menu) always gets its own sheet.
+  const menu = mk.pricingMenu(m.key);
+  const custom = !!menu || SHEET_KEYS.some((k) => prices[k] !== DEFAULT_PORTFOLIO_PRICES[k]);
   // Today's rule, unchanged (HEAD): Oregon markets carry the Eugene Tour of
   // Homes line; an out-of-state market never does, so it always gets its own
   // sheet. `markets.portfolio.showTourOfHomes` is for agent pages, not this.
@@ -82,7 +86,7 @@ for (const m of mk.shooterMarkets) {
   const e164 = featured ? null : (m.phone ?? resolveLukasPhone({ marketKey: m.key, marketState: m.state, market: m, markets: mk }));
   const phone = LUKAS_PHONES.find((p) => p.e164 === e164)?.label.split(" · ")[0];
   const page = await browser.newPage();
-  await page.setContent(pricingSheetHtml(prices, { featured, phone }), { waitUntil: "load" });
+  await page.setContent(pricingSheetHtml(prices, { featured, phone, menu }), { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
   const pdf = Buffer.from(await page.pdf({ format: "Letter", printBackground: true }));
   await page.close();
@@ -91,7 +95,8 @@ for (const m of mk.shooterMarkets) {
     fs.mkdirSync(pdfDir, { recursive: true });
     fs.writeFileSync(path.join(pdfDir, `${m.key}.pdf`), pdf);
   }
-  console.log(`${m.label}: photo $${prices.photo}, video $${prices.video}, full package $${prices.fullPackage}${featured ? "" : ", no Tour of Homes line"} → own sheet (${Math.round(pdf.length / 1024)} KB)`);
+  const what = menu ? `${menu.packages.map((p) => `${p.name} $${p.price}`).join(", ")}` : `video $${prices.video}, full package $${prices.fullPackage}`;
+  console.log(`${m.label}: photo $${prices.photo}, ${what}${featured ? "" : ", no Tour of Homes line"} → own sheet (${Math.round(pdf.length / 1024)} KB)`);
 }
 await browser.close();
 

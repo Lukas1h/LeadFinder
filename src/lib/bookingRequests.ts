@@ -14,6 +14,7 @@ import { getAreaPage, areaPageContent } from "@/lib/areaPages";
 import { bumpAgentRelationshipOnMilestone } from "@/app/actions";
 import { pageFacts } from "@/lib/pageFacts";
 import type { PortfolioPrices } from "@/lib/portfolioPrices";
+import { quoteServices, servicePrice, type MenuService, type PricingMenu } from "@/lib/pricingMenu";
 
 /**
  * The booking form (/book, src/app/book): an agent picks what they need,
@@ -24,9 +25,33 @@ import type { PortfolioPrices } from "@/lib/portfolioPrices";
  * them a different one).
  */
 
-/** "tour3d" = Zillow 3D tour + floor plan, only in markets that offer it (Portland, 2026-12-09). */
-export const BOOKING_SERVICES = ["photos", "tour3d", "drone", "video"] as const;
+/**
+ * "tour3d" = Zillow 3D tour + floor plan (MenuService "zillow3d"), only in
+ * markets that offer it (Portland, 2026-12-09). "floorPlan" and "reel" only
+ * in markets with a pricing menu (2026-12-10) that price them above 0.
+ */
+export const BOOKING_SERVICES = ["photos", "drone", "floorPlan", "tour3d", "reel", "video"] as const;
 export type BookingService = (typeof BOOKING_SERVICES)[number];
+
+/** Booking key → pricing-menu service ("tour3d" ↔ "zillow3d"). */
+export function bookingToMenuService(s: BookingService): MenuService {
+  return s === "tour3d" ? "zillow3d" : s;
+}
+
+/** The booking keys this market offers: with a menu, every service priced above 0; without one, today's four (3D only where offered). */
+export function offeredBookingServices(prices: PortfolioPrices, menu: PricingMenu | null): BookingService[] {
+  return BOOKING_SERVICES.filter((s) =>
+    menu ? servicePrice(prices, bookingToMenuService(s)) > 0 : s === "photos" || s === "drone" || s === "video" || (s === "tour3d" && prices.zillow3d > 0)
+  );
+}
+
+/** Line items for what they picked: the market's packages when it has a menu, else the original bundle logic. */
+export function bookingQuote(services: BookingService[], prices: PortfolioPrices, menu: PricingMenu | null): { description: string; amount: number }[] {
+  const offered = offeredBookingServices(prices, menu);
+  const picked = services.filter((s) => offered.includes(s));
+  if (!menu) return bookingLineItemsFor(picked, prices);
+  return quoteServices(prices, menu, picked.map(bookingToMenuService))?.lines ?? [];
+}
 
 /** How many days ahead the form offers. */
 export const BOOKING_DAYS_AHEAD = 14;
@@ -44,6 +69,8 @@ export interface BookingFormContext {
   /** "the Portland area", "Eugene"… */
   area: string;
   prices: PortfolioPrices;
+  /** The market's packages; null = the original photos + bundle pricing. */
+  menu: PricingMenu | null;
   /** Lukas's number for this market, "+15414303372". */
   lukasPhone: string;
 }
@@ -66,6 +93,7 @@ export async function loadBookingFormContext(params: { p?: string | null; a?: st
         agentPhone: agent?.phone ?? null,
         area: f.area,
         prices: f.prices,
+        menu: f.menu,
         lukasPhone: f.phone,
       };
     }
@@ -82,6 +110,7 @@ export async function loadBookingFormContext(params: { p?: string | null; a?: st
     agentPhone: null,
     area: page ? f.area : "",
     prices: f.prices,
+    menu: f.menu,
     lukasPhone: f.phone,
   };
 }
@@ -175,7 +204,7 @@ export type BookingRequestResult =
   | { ok: false; error: string };
 
 export async function submitBookingRequest(input: BookingRequestInput): Promise<BookingRequestResult> {
-  const services = BOOKING_SERVICES.filter((s) => input.services?.includes(s));
+  const requested = BOOKING_SERVICES.filter((s) => input.services?.includes(s));
   const address = (input.address ?? "").trim().slice(0, 300);
   const name = normalizeName((input.name ?? "").trim().slice(0, 120));
   const phoneDigits = (input.phone ?? "").replace(/\D/g, "").replace(/^1(\d{10})$/, "$1");
@@ -183,7 +212,7 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
   const allowed = new Set(bookingFormDays().map((d) => d.date));
   const dates = [...new Set((input.dates ?? []).filter((d) => allowed.has(d)))].sort();
 
-  if (services.length === 0) return { ok: false, error: "Pick what you need." };
+  if (requested.length === 0) return { ok: false, error: "Pick what you need." };
   if (address.length < 4) return { ok: false, error: "Enter the listing's address." };
   if (!name) return { ok: false, error: "Enter your name." };
   if (phoneDigits.length !== 10) return { ok: false, error: "Enter a 10-digit phone number." };
@@ -220,8 +249,13 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
   // Prices: an agent page's own (what that agent was shown). Otherwise the
   // market of the city in the address, so a Portland listing booked from the
   // main site gets Portland prices; no city = the page's (default) prices.
-  const prices = !ctx.slug && city ? (await pageFacts({ area: city }, null)).prices : ctx.prices;
-  const items = bookingLineItemsFor(services, prices);
+  const facts = !ctx.slug && city ? await pageFacts({ area: city }, null) : { prices: ctx.prices, menu: ctx.menu };
+  const { prices, menu } = facts;
+  // Only what this market offers (price > 0); anything else is dropped.
+  const offered = offeredBookingServices(prices, menu);
+  const services = requested.filter((s) => offered.includes(s));
+  if (services.length === 0) return { ok: false, error: "Pick what you need." };
+  const items = bookingQuote(services, prices, menu);
   const when = dates.length ? dates.map(dayLabel).join(" · ") : "any day";
   const requestNote = [
     `Booked online ${toScheduleDateTime(new Date()).date}: ${services.join(" + ")}.`,

@@ -7,7 +7,7 @@ import { SourceCard } from "@/app/settings/SourceCard";
 import { loadMarketDetail } from "../data";
 import { MarketsSkeleton } from "../loading";
 import { ShootersSection } from "../ShootersSection";
-import { AreaSection, HeaderSection, LeadsSection, OutreachSection, PhonesSection, PricingSection, Section } from "./sections";
+import { AreaSection, HeaderSection, LeadsSection, OutreachSection, PackagesSection, PhonesSection, PricingSection, Section } from "./sections";
 
 export default function MarketPage({ params }: { params: Promise<{ key: string }> }) {
   return (
@@ -36,6 +36,7 @@ async function MarketContent({ params }: { params: Promise<{ key: string }> }) {
       <HeaderSection market={m} />
       <AreaSection market={m} />
       <PricingSection market={m} templates={d.templates} prices={d.prices} />
+      <PackagesSection market={m} prices={d.prices} />
 
       <section className="flex flex-col gap-2">
         <ShootersSection shooters={d.shooters} markets={d.marketOptions} defaultMarketKey={m.key} />

@@ -6,6 +6,7 @@ import { DEFAULT_PORTFOLIO_PRICES, cleanPortfolioPrices, type PortfolioPrices } 
 import { computeFunnelSplit } from "@/lib/funnelSplit";
 import { UNASSIGNED, editorCost, type Market, type MarketDef, type MarketKind, type MarketStatus } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
+import { cleanPricingMenu } from "@/lib/pricingMenu";
 
 /**
  * What the Markets page shows: every market's config (lib/markets.ts) plus
@@ -455,6 +456,7 @@ export async function loadMarketDetail(key: string): Promise<MarketDetail | null
       killedAt: row.killedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+      pricingMenu: cleanPricingMenu(row.pricingMenu),
     },
     templates,
     prices: effectivePrices(template?.prices, row.prices),

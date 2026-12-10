@@ -18,6 +18,8 @@ export interface PortfolioPrices {
   staging: number;
   twilight: number;
   video: number;
+  /** Short social media reel (30–45 s), an add-on / package part (2026-12-10). 0 = not offered. */
+  reel: number;
   /** Photos + drone + floor plan + walkthrough video; never the 3D tour (an add-on on top). */
   bundle: number;
   /** Custom flyers (print media): the 100-flyer price, shown as "starting at". */
@@ -39,6 +41,7 @@ export const DEFAULT_PORTFOLIO_PRICES: PortfolioPrices = {
   staging: 50,
   twilight: 50,
   video: 400,
+  reel: 0,
   bundle: 650,
   flyers: 149,
   socialEdit: 100,
@@ -54,7 +57,8 @@ export const PORTFOLIO_PRICE_ITEMS: { key: keyof PortfolioPrices; label: string;
   { key: "floorPlans", label: "Floor plans", addOn: true },
   { key: "staging", label: "Staging", addOn: true },
   { key: "twilight", label: "Twilight", addOn: true },
-  { key: "video", label: "Video" },
+  { key: "video", label: "Video (0 = off)" },
+  { key: "reel", label: "Social reel (0 = off)", addOn: true },
   { key: "bundle", label: "Everything bundle (photos, drone, floor plan, video)" },
   { key: "flyers", label: "Custom flyers (from)" },
 ];

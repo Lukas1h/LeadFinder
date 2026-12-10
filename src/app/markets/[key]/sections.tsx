@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Pencil, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowUp, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,7 +16,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { MARKET_STATUSES, MARKET_STATUS_LABELS, type MarketStatus } from "@/lib/markets";
 import type { MarketSubRegion } from "@/db/schema";
 import { cn } from "@/lib/utils";
-import { resetMarketPrice, updateLine, updateMarketDetail, type LinePatch, type MarketPatch } from "../actions";
+import type { PortfolioPrices } from "@/lib/portfolioPrices";
+import { MENU_SERVICES, SERVICE_SHORT_LABELS, offersService, resolveMenu, type MenuService, type PricingMenu } from "@/lib/pricingMenu";
+import { resetMarketPrice, updateLine, updateMarketDetail, updateMarketPricingMenu, type LinePatch, type MarketPatch } from "../actions";
 import type { EffectivePrice, LineRow, MarketRecord, PricingTemplateRow } from "../data";
 import { Field, PRICE_FIELDS, PRICE_HINT } from "../fields";
 import { StatusBadge, dollars, num } from "../parts";
@@ -554,6 +556,188 @@ export function PricingSection({
           </div>
         ))}
       </Card>
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Packages (markets.pricing_menu, lib/pricingMenu.ts)
+
+type PackageDraft = { key: string; name: string; price: string; tagline: string; includes: MenuService[]; featured: boolean };
+
+export function PackagesSection({ market: m, prices }: { market: MarketRecord; prices: EffectivePrice[] }) {
+  const menu = m.pricingMenu;
+  const eff = Object.fromEntries(prices.map((p) => [p.key, p.value])) as unknown as PortfolioPrices;
+  const resolved = resolveMenu(eff, menu);
+  const partsOf = new Map((resolved?.packages ?? []).map((p) => [p.key, p.partsTotal]));
+
+  const init = () => ({
+    packages: (menu?.packages ?? []).map(
+      (p): PackageDraft => ({ key: p.key, name: p.name, price: String(p.price), tagline: p.tagline ?? "", includes: p.includes, featured: !!p.featured })
+    ),
+    notes: (menu?.notes ?? []).join("\n"),
+  });
+  const [f, setF] = useState(init);
+  const setPkg = (i: number, patch: Partial<PackageDraft>) =>
+    setF((prev) => ({ ...prev, packages: prev.packages.map((p, j) => (j === i ? { ...p, ...patch } : p)) }));
+  const move = (i: number, d: -1 | 1) =>
+    setF((prev) => {
+      const next = [...prev.packages];
+      const j = i + d;
+      if (j < 0 || j >= next.length) return prev;
+      [next[i], next[j]] = [next[j], next[i]];
+      return { ...prev, packages: next };
+    });
+
+  return (
+    <Section
+      title="Packages"
+      action={
+        <EditDialog
+          wide
+          title={`Packages · ${m.label}`}
+          onOpen={() => setF(init())}
+          save={() => {
+            const next: PricingMenu = {
+              packages: f.packages.map((p) => ({
+                key: p.key || p.name,
+                name: p.name,
+                price: num(p.price) ?? 0,
+                includes: p.includes,
+                ...(p.tagline.trim() ? { tagline: p.tagline.trim() } : {}),
+                ...(p.featured ? { featured: true } : {}),
+              })),
+              notes: f.notes.split("\n").map((x) => x.trim()).filter(Boolean),
+            };
+            return updateMarketPricingMenu(m.key, next);
+          }}
+        >
+          <div className="flex flex-col gap-3">
+            {f.packages.map((p, i) => (
+              <Card key={i} className="p-3 gap-3">
+                <div className="grid grid-cols-[1fr_6rem] gap-3">
+                  <Field label="Name">
+                    <Input value={p.name} onChange={(e) => setPkg(i, { name: e.target.value })} />
+                  </Field>
+                  <Field label="Price">
+                    <Input inputMode="numeric" value={p.price} onChange={(e) => setPkg(i, { price: e.target.value })} />
+                  </Field>
+                </div>
+                <Field label="Tagline (optional)">
+                  <Input value={p.tagline} placeholder="For most listings" onChange={(e) => setPkg(i, { tagline: e.target.value })} />
+                </Field>
+                <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                  {MENU_SERVICES.map((s) => (
+                    <label key={s} className={cn("flex items-center gap-1.5", s === "photos" && "text-muted-foreground")}>
+                      <input
+                        type="checkbox"
+                        checked={s === "photos" || p.includes.includes(s)}
+                        disabled={s === "photos"}
+                        onChange={(e) =>
+                          setPkg(i, {
+                            includes: MENU_SERVICES.filter((x) => (x === s ? e.target.checked : x === "photos" || p.includes.includes(x))),
+                          })
+                        }
+                      />
+                      {SERVICE_SHORT_LABELS[s]}
+                    </label>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <label className="flex items-center gap-1.5 flex-1">
+                    <input
+                      type="radio"
+                      name="featured-package"
+                      checked={p.featured}
+                      onChange={() => setF((prev) => ({ ...prev, packages: prev.packages.map((q, j) => ({ ...q, featured: j === i })) }))}
+                    />
+                    Featured
+                  </label>
+                  {p.featured && (
+                    <Button size="sm" variant="ghost" onClick={() => setPkg(i, { featured: false })}>
+                      Unfeature
+                    </Button>
+                  )}
+                  <Button size="icon" variant="ghost" className="size-7" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">
+                    <ArrowUp className="size-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7"
+                    disabled={i === f.packages.length - 1}
+                    onClick={() => move(i, 1)}
+                    aria-label="Move down"
+                  >
+                    <ArrowDown className="size-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7"
+                    onClick={() => setF((prev) => ({ ...prev, packages: prev.packages.filter((_, j) => j !== i) }))}
+                    aria-label="Remove package"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+              </Card>
+            ))}
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-fit"
+              onClick={() =>
+                setF((prev) => ({
+                  ...prev,
+                  packages: [...prev.packages, { key: "", name: "", price: "", tagline: "", includes: ["photos"], featured: false }],
+                }))
+              }
+            >
+              <Plus /> Add package
+            </Button>
+          </div>
+          <Field label="Notes (one per line)">
+            <Textarea rows={3} value={f.notes} onChange={(e) => setF((prev) => ({ ...prev, notes: e.target.value }))} />
+          </Field>
+          <p className="text-xs text-muted-foreground">No packages and no notes = the standard photos + bundle layout. {PRICE_HINT}</p>
+        </EditDialog>
+      }
+    >
+      {!menu ? (
+        <p className="text-sm text-muted-foreground">No packages — pages show the standard photos + bundle layout</p>
+      ) : (
+        <Card className="p-0 gap-0">
+          {menu.packages.map((p) => {
+            const missing = p.includes.filter((s) => !offersService(eff, s));
+            const parts = partsOf.get(p.key);
+            return (
+              <div
+                key={p.key}
+                className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 border-b last:border-0 text-sm", missing.length > 0 && "opacity-50")}
+              >
+                <span className="font-medium">{p.name}</span>
+                {p.featured && <Badge variant="outline">Featured</Badge>}
+                <span className="flex-1 min-w-0 text-muted-foreground">{p.includes.map((s) => SERVICE_SHORT_LABELS[s]).join(", ")}</span>
+                {missing.length > 0 ? (
+                  <span className="text-xs text-muted-foreground">needs {missing.map((s) => SERVICE_SHORT_LABELS[s]).join(", ")}</span>
+                ) : (
+                  parts != null && <span className="text-xs text-muted-foreground tabular-nums">parts {dollars(parts)}</span>
+                )}
+                <span className="tabular-nums font-medium">{dollars(p.price)}</span>
+              </div>
+            );
+          })}
+          {menu.notes.length > 0 && (
+            <ul className="px-4 py-2 text-xs text-muted-foreground flex flex-col gap-0.5">
+              {menu.notes.map((n, i) => (
+                <li key={i}>{n}</li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+      <p className="text-xs text-muted-foreground">{PRICE_HINT}</p>
     </Section>
   );
 }

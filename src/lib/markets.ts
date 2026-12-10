@@ -1,5 +1,6 @@
 import { estimateDriveMinutes, estimateDriveTime } from "@/lib/driveTime";
 import { DEFAULT_PORTFOLIO_PRICES, resolveMarketPortfolioPrices, type PortfolioPrices } from "@/lib/portfolioPrices";
+import type { PricingMenu } from "@/lib/pricingMenu";
 import type {
   MarketAreaPage,
   MarketOutreachSettings,
@@ -126,6 +127,8 @@ export interface MarketDef {
   pricingTemplate: string;
   /** That template's prices, from `pricing_templates`; empty = the defaults. */
   templatePrices: Partial<PortfolioPrices>;
+  /** Packages and pricing notes (lib/pricingMenu.ts); null = the original photos + bundle layout. */
+  pricingMenu: PricingMenu | null;
   /** Lukas's number agents in this market see; null = fall back to the code rule. */
   phone: string | null;
   /** The number the public website shows; null = `phone`. */
@@ -181,6 +184,8 @@ export interface MarketMessageContext {
   /** {{area}}; null = no city. */
   areaPhrase: string | null;
   prices: PortfolioPrices;
+  /** The market's packages; null/missing = none. */
+  menu?: PricingMenu | null;
   /** "Oregon": the state named in the no-city fallback. */
   stateName: string;
   /** False out of state: "{{area}} as well as most of the state" drops the claim. */
@@ -551,6 +556,11 @@ export class MarketIndex {
           Object.keys(m.cities).some((town) => text === town || text.startsWith(`${town},`))
       ) ?? null
     );
+  }
+
+  /** The market's packages and pricing notes (lib/pricingMenu.ts); null = the original photos + bundle layout. */
+  pricingMenu(market: Market | null | undefined): PricingMenu | null {
+    return this.get(market)?.pricingMenu ?? null;
   }
 
   /** The prices agents in a market pay: defaults ← its pricing template ← its overrides. */

@@ -2,6 +2,7 @@ import { cache } from "react";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { markets, pricingTemplates, shooters, type MarketRow } from "@/db/schema";
+import { cleanPricingMenu } from "@/lib/pricingMenu";
 import {
   DEFAULT_DRIVE,
   MarketIndex,
@@ -72,6 +73,7 @@ function toDef(
     prices: row.prices ?? {},
     pricingTemplate: row.pricingTemplate ?? "standard",
     templatePrices: templatePrices.get(row.pricingTemplate ?? "standard") ?? {},
+    pricingMenu: cleanPricingMenu(row.pricingMenu),
     phone: row.phone,
     websitePhone: row.websitePhone,
     areaSlug: row.areaSlug,

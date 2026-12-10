@@ -14,6 +14,7 @@ import { formatPrice, resolvePortfolioPrices, type PortfolioPrices } from "@/lib
 import { inArea, type ShooterMarket } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { templateForLinkArea } from "@/lib/pageFacts";
+import { resolveMenu, SERVICE_LABELS, type ResolvedMenu } from "@/lib/pricingMenu";
 import { INSTAGRAM_URL } from "@/lib/siteUrls";
 
 // Same brand pairing as the main site and the client gallery: Noto Serif for
@@ -168,16 +169,35 @@ export async function AgentPageView({
         </section>
 
   );
+  const menu = resolveMenu(prices, market?.pricingMenu);
   const pricingSection = (
         <section id="pricing" data-section="pricing" className="px-4 pt-[clamp(44px,6vw,64px)]">
           <div className="mx-auto max-w-[672px]">
             <h2 className={`${serif} text-center text-[clamp(30px,4vw,40px)] font-bold tracking-[-0.02em]`}>Pricing</h2>
-            <PhotoPackage prices={prices} />
-            <div className="mt-6 border-t border-[#181A1C]/15">
-              <FlyerRow price={formatPrice(prices.flyers)} />
-              <PriceRow name="Walkthrough Video" price={formatPrice(prices.video)} />
-              <PriceRow name="Photo + Video + Drone" price={formatPrice(prices.bundle)} />
-            </div>
+            {menu ? (
+              <>
+                <MenuPricing menu={menu} />
+                <div className="mt-6 border-t border-[#181A1C]/15">
+                  <FlyerRow price={formatPrice(prices.flyers)} />
+                </div>
+                {menu.notes.length > 0 && (
+                  <div className="mt-4 space-y-1 px-1 text-xs leading-snug text-[#181A1C]/60">
+                    {menu.notes.map((n) => (
+                      <p key={n}>{n}</p>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <PhotoPackage prices={prices} />
+                <div className="mt-6 border-t border-[#181A1C]/15">
+                  <FlyerRow price={formatPrice(prices.flyers)} />
+                  <PriceRow name="Walkthrough Video" price={formatPrice(prices.video)} />
+                  <PriceRow name="Photo + Video + Drone" price={formatPrice(prices.bundle)} />
+                </div>
+              </>
+            )}
           </div>
         </section>
   );
@@ -626,6 +646,88 @@ function PhotoPackage({ prices }: { prices: PortfolioPrices }) {
         ))}
       </div>
     </div>
+  );
+}
+
+/**
+ * Pricing for a market with packages (lib/pricingMenu.ts): the perks, the
+ * package cards cheapest first (featured one in the "Most booked" orange
+ * border), a quiet photos-only row and the add-on tiles.
+ */
+function MenuPricing({ menu }: { menu: ResolvedMenu }) {
+  const perks = ["Edited by hand, not AI", "Next morning turnaround"];
+  return (
+    <>
+      <ul className="mt-4 flex flex-wrap justify-center gap-x-6 gap-y-1 text-[clamp(15px,1.8vw,17px)] font-semibold text-[#995000]">
+        {perks.map((p) => (
+          <li key={p} className="flex items-center gap-2">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#D67F1F]" aria-hidden />
+            {p}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-[clamp(28px,4vw,40px)] grid gap-x-4 gap-y-6 md:grid-cols-2">
+        {menu.packages.map((p) => {
+          const items = p.includes.filter((s) => !(s === "floorPlan" && p.includes.includes("zillow3d")));
+          return (
+            <div
+              key={p.key}
+              className={`relative flex flex-col px-5 pb-5 ${p.featured ? "border-2 border-[#D67F1F] pt-7" : "border border-[#181A1C]/15 pt-5"}`}
+            >
+              {p.featured && (
+                <span className="absolute -top-3.5 left-5 bg-[#D67F1F] px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-white">Most booked</span>
+              )}
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-[clamp(19px,2.2vw,22px)] font-semibold leading-tight">{p.name}</p>
+                  {p.tagline && <p className="mt-1 text-sm leading-snug text-[#181A1C]/65">{p.tagline}</p>}
+                </div>
+                <div className="shrink-0 text-right">
+                  <p
+                    className={`font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[clamp(30px,3.6vw,36px)] font-bold leading-none ${p.featured ? "text-[#D67F1F]" : ""}`}
+                  >
+                    {formatPrice(p.price)}
+                  </p>
+                  {p.partsTotal > p.price && (
+                    <p className="mt-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-[#995000]">Save {formatPrice(p.partsTotal - p.price)}</p>
+                  )}
+                </div>
+              </div>
+              <ul className="mt-3 space-y-1 text-[15px] leading-snug text-[#181A1C]/78">
+                {items.map((s) => (
+                  <li key={s} className="flex gap-2">
+                    <span className="text-[#D67F1F]" aria-hidden>
+                      &#10003;
+                    </span>
+                    {SERVICE_LABELS[s]}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-5 flex items-baseline justify-between gap-4 border-b border-[#181A1C]/15 px-1 pb-4">
+        <p className="text-[16px] font-semibold">Photos only</p>
+        <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[22px] font-bold leading-none">{formatPrice(menu.photos)}</p>
+      </div>
+      {menu.addOns.length > 0 && (
+        <>
+          <p className="mt-6 text-xs font-semibold uppercase tracking-[0.16em] text-[#181A1C]/62">Add-ons</p>
+          <div className="mt-2.5 grid grid-cols-2 gap-2.5 md:grid-cols-3">
+            {menu.addOns.map((a) => (
+              <div key={a.key} className="bg-[#F9F4F1] px-3.5 py-3">
+                <p className="font-[family-name:var(--font-portfolio-serif)] text-[20px] font-bold leading-none text-[#D67F1F]">
+                  {formatPrice(a.price, a.unit !== "per image")}
+                  {a.unit === "per image" && <span className="font-[family-name:var(--font-portfolio-sans)] text-[13px] font-semibold text-[#181A1C]/60"> / image</span>}
+                </p>
+                <p className="mt-1.5 text-[15px] font-semibold leading-snug">{a.name}</p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </>
   );
 }
 

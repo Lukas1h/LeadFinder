@@ -9,6 +9,7 @@ import {
   type MarketMessageContext,
 } from "@/lib/markets";
 import { DEFAULT_PORTFOLIO_PRICES } from "@/lib/portfolioPrices";
+import { headlinePrice } from "@/lib/pricingMenu";
 import { firstName, naturalStreetName } from "@/lib/sms";
 import type { TemplateContext } from "./variables";
 
@@ -124,7 +125,7 @@ export function buildTemplateContext(input: BuildTemplateContextInput): Template
     videoPrice: prices.video,
     dronePrice: prices.drone,
     bundlePrice: prices.bundle,
-    packagePrice: prices.listingPackage,
+    packagePrice: headlinePrice(prices, mc?.menu),
     zillow3dPrice: prices.zillow3d,
     lukasPhone,
     hasListing: !!listing,

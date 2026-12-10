@@ -32,7 +32,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
       lukasPhone={ctx.lukasPhone}
       // The plain /book (main site) doesn't know the area yet: no prices on the
       // tiles; the booking is priced from the address's market on submit.
-      prices={ctx.slug || ctx.areaSlug ? { listingPackage: ctx.prices.listingPackage, photo: ctx.prices.photo, zillow3d: ctx.prices.zillow3d, drone: ctx.prices.drone, video: ctx.prices.video, bundle: ctx.prices.bundle } : null}
+      prices={ctx.slug || ctx.areaSlug ? ctx.prices : null}
+      // The market's packages (quick picks + live quote); null = the original tiles.
+      menu={ctx.slug || ctx.areaSlug ? ctx.menu : null}
       days={bookingFormDays()}
       backHref={ctx.slug ? `/portfolio/${ctx.slug}` : ctx.areaSlug ? `https://www.lukashahn.media/${ctx.areaSlug}` : "https://www.lukashahn.media"}
     />

@@ -1,4 +1,5 @@
 import type { PortfolioPrices } from "@/lib/portfolioPrices";
+import type { PricingMenu } from "@/lib/pricingMenu";
 import {
   pgTable,
   pgEnum,
@@ -1712,6 +1713,10 @@ export const markets = pgTable("markets", {
   // standard defaults. Effective prices = DEFAULT_PORTFOLIO_PRICES, then the
   // pricing template's prices, then `prices` above (overrides only).
   pricingTemplate: text("pricing_template").notNull().default("standard"),
+  // Packages (2026-12-10, lib/pricingMenu.ts): named bundles at one price plus
+  // small-print notes, rendered on agent/area pages, the pricing sheet and the
+  // booking form. Null = the original photos + bundle layout.
+  pricingMenu: jsonb("pricing_menu").$type<PricingMenu>(),
   // Auto replies to agents' texts in this market (AUTO_REPLY_MODES; schema
   // bottom). Off until Lukas turns it on.
   autoReplyMode: text("auto_reply_mode").notNull().default("off"),

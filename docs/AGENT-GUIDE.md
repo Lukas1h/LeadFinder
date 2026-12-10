@@ -376,7 +376,8 @@ not replace it with the code list's "here around the coast" — that wording
 applies only to the coast towns that fall in regional), portfolio area "the
 coast" (`inArea()` → "on the coast").
 
-**Zillow 3D / Listing Package (built 2026-12-09, off).** `listingPackage`
+**Zillow 3D / Listing Package (built 2026-12-09; superseded by packages
+below).** `listingPackage`
 (photos + Zillow 3D tour + floor plan, the headline when > 0) and `zillow3d`
 (the 3D tour + floor plan add-on when > 0) are per-market prices, 0 = not
 offered, and every market has them off: Lukas reset all pricing to its
@@ -420,8 +421,36 @@ is the one effective list:
   for agent pages, not the sheet), so an out-of-state market always gets its
   own sheet without it. The footer keeps today's rule too: 541 in Oregon, the
   market's phone out of state. Re-run it after changing a market's prices.
-Portland: photos $324, video $424; Sacramento: photos $299, video $399 —
-overrides on the standard template.
+Prices of 0 mean "not offered" (no tile, add-on row, package or booking
+option); `reel` (social reel add-on, 2026-12-10) is 0 by default.
+
+**Packages per market (2026-12-10, `markets.pricing_menu`,
+`src/lib/pricingMenu.ts`).** A market can carry named packages (name, price,
+`includes` from photos / drone / floorPlan / zillow3d / reel / video — the 3D
+tour includes its floor plan — optional tagline, at most one `featured`) and
+small-print `notes`, edited in the Packages section of `/markets/<key>`
+(`updateMarketPricingMenu`). Null = the original photos + bundle layout
+(Lukas's own Local / Regional markets). With a menu, every surface renders it:
+agent and area pages (package cards, "Photos only", add-ons, notes), the
+pricing sheet (`pricingSheetHtml(..., { menu })`; a market with packages
+always gets its own sheet — re-run `scripts/market-pricing-sheets.mts --write`
+after any change), the booking form (`quoteServices`: the cheapest mix of a
+package and à-la-carte items, upgrading to a package when that costs less;
+services `floorPlan` / `reel` exist only in menu markets) and
+`{{packagePrice}}` (the featured package's price). A package needing a
+service the market prices at 0 is hidden. Tests: `npx tsx
+scripts/pricing-menu.test.mts`.
+Live since 2026-12-10 (exports/pricing-report, shooter pay + $15 editing):
+Portland photos $299, Listing Package $399 (photos, drone, floor plan;
+featured), Showcase $499 (+ Zillow 3D), Social $599 (+ reel), Signature $849
+(+ walkthrough film); add-ons drone $125, floor plan $75, Zillow 3D $150, reel
+$249, film $495, staging / twilight $25 per image; no travel fee (Chris covers
+it). Coast photos $279, Photos + Drone $349 (featured), Listing Package $399;
+Sacramento photos $259, Photos + Drone $329 (featured), Listing Package $359 —
+both with no video / reel / 3D until their shooters have rates. All three:
+"Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft." The old locked
+`content.prices` on 8 Portland links were cleared, and the "Send pricing
+sheet" texts say `{{photoPrice}}` instead of a hard-coded price.
 
 **Markets page** (`/markets`, `src/app/markets/`): a performance table per
 market (listings found and open, cold texts sent → replied → interested

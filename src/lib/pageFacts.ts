@@ -4,13 +4,14 @@ import type { MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { resolveLukasPhone } from "@/lib/lukasPhones";
 import { resolvePortfolioPrices, type PortfolioPrices } from "@/lib/portfolioPrices";
+import type { PricingMenu } from "@/lib/pricingMenu";
 
 /**
  * What a page with this content charges and which of Lukas's numbers it shows,
  * resolved exactly as AgentPageView does: the booking form (lib/bookingRequests.ts)
  * prices its line items from this so they match the page the agent just read.
  */
-export async function pageFacts(c: PortfolioContent, agentPhone: string | null, website = false): Promise<{ area: string; prices: PortfolioPrices; phone: string; marketKey: string | null }> {
+export async function pageFacts(c: PortfolioContent, agentPhone: string | null, website = false): Promise<{ area: string; prices: PortfolioPrices; menu: PricingMenu | null; phone: string; marketKey: string | null }> {
   const area = c.area?.trim() || "Eugene";
   const mk = await getMarkets();
   const shooter = mk.shooterMarketForArea(area);
@@ -23,7 +24,7 @@ export async function pageFacts(c: PortfolioContent, agentPhone: string | null, 
     ...c.prices,
   });
   const phone = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website, market, markets: mk });
-  return { area, prices, phone, marketKey: market?.key ?? null };
+  return { area, prices, menu: market?.pricingMenu ?? null, phone, marketKey: market?.key ?? null };
 }
 
 /**

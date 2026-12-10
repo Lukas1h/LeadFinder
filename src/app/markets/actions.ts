@@ -12,6 +12,7 @@ import { geocodeAddress } from "@/lib/geocode";
 import { DEFAULT_DRIVE } from "@/lib/markets";
 import { normalizePhone, EMAIL_RE } from "@/lib/normalize";
 import { cleanPortfolioPrices } from "@/lib/portfolioPrices";
+import { cleanPricingMenu, type PricingMenu } from "@/lib/pricingMenu";
 
 /**
  * Writes for the Markets page: the `markets` rows (lib/markets.ts) and the
@@ -548,6 +549,20 @@ export async function updateLine(id: string, patch: LinePatch): Promise<{ error?
     .where(eq(imessageLines.id, id))
     .returning({ id: imessageLines.id });
   if (result.length === 0) return { error: "No line with that id" };
+  revalidateMarkets();
+  return {};
+}
+
+/** A market's packages + notes (lib/pricingMenu.ts); empty = null, which keeps the standard photos + bundle layout. */
+export async function updateMarketPricingMenu(key: string, menu: PricingMenu | null): Promise<{ error?: string }> {
+  const [row] = await db.select({ key: markets.key }).from(markets).where(eq(markets.key, key));
+  if (!row) return { error: "No market with that key" };
+  const clean = cleanPricingMenu(menu);
+  if (menu && Array.isArray(menu.packages) && menu.packages.length > (clean?.packages.length ?? 0)) {
+    // cleanPricingMenu drops packages without a name or a price above 0.
+    return { error: "Every package needs a name and a price" };
+  }
+  await db.update(markets).set({ pricingMenu: clean, updatedAt: new Date() }).where(eq(markets.key, key));
   revalidateMarkets();
   return {};
 }

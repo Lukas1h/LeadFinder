@@ -120,6 +120,7 @@ export function marketMessageContext(
   return {
     areaPhrase: (m ? marketAreaPhrase(m, place.city) : null) ?? areaPhrase(place.city, mk, place.state),
     prices: mk.prices(key),
+    menu: mk.pricingMenu(key),
     stateName: stateName(state),
     coversState: key !== UNASSIGNED && state.toUpperCase() === "OR",
   };
