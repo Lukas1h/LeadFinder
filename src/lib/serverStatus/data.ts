@@ -104,6 +104,8 @@ export interface PhoneDevice {
   usbConnected: boolean | null;
   usbName: string | null;
   usbSerial: string | null;
+  /** Remote-control page for this phone (WebDriverAgent, tailnet only); null = not set up. */
+  controlUrl: string | null;
 }
 
 export interface ServerStatus {
@@ -134,6 +136,11 @@ interface PhoneRegistryEntry {
    */
   usbSerials: string[];
   usbNameMatch: (name: string) => boolean;
+  /**
+   * The phone's control page, served by the `phonectl` user on the MacBook
+   * (WebDriverAgent; reachable only over Tailscale). null = not set up.
+   */
+  controlUrl: string | null;
 }
 
 /** Compare USB serials ignoring dashes/case ("00008101-0013…" vs "000081010013…"). */
@@ -152,6 +159,7 @@ const PHONE_REGISTRY: PhoneRegistryEntry[] = [
     // Lukas's iPhone 12 Pro, seen over USB on his Mac (identified by UDID).
     usbSerials: ["00008101-0013554C3498801E"],
     usbNameMatch: (name) => name.includes("12") && name.toLowerCase().includes("pro"),
+    controlUrl: null,
   },
   {
     id: "iphone-16e",
@@ -165,6 +173,7 @@ const PHONE_REGISTRY: PhoneRegistryEntry[] = [
     // will show its unmatched USB serial to fill in here.
     usbSerials: [],
     usbNameMatch: (name) => name.toLowerCase().includes("16e"),
+    controlUrl: null,
   },
   {
     id: "iphone-se-2",
@@ -176,6 +185,7 @@ const PHONE_REGISTRY: PhoneRegistryEntry[] = [
     numbers: [{ label: "Portland line", phone: "+19714803552", appleId: "lukas@lukashahn.art" }],
     usbSerials: [],
     usbNameMatch: (name) => /\bse\b/i.test(name),
+    controlUrl: "http://100.71.58.44:8780",
   },
 ];
 
@@ -442,6 +452,7 @@ export async function getServerStatus(): Promise<ServerStatus> {
       usbConnected: host ? usb != null : null,
       usbName: usb?.name ?? null,
       usbSerial: usb?.serial ?? null,
+      controlUrl: entry.controlUrl,
     };
   });
 

@@ -1072,7 +1072,12 @@ or test-send to an agent without his explicit ask).
   iPhone SE 2 (Red Pocket eSIM, Apple ID lukas@lukashahn.art); the 16e keeps
   only the personal 541 and must not forward SMS to pdx01. The phones and
   their numbers are listed in `PHONE_REGISTRY` (`lib/serverStatus/data.ts`)
-  for the /server page. An inbound RCS reply on a shared Apple ID can name the iPhone's
+  for the /server page. A phone's `controlUrl` adds a "Control phone" button
+  there: a WebDriverAgent page (live screen, tap/swipe/type) served on the
+  MacBook by the macOS user `phonectl` (root LaunchDaemon
+  `com.leadfinder.phonectl`, `~/wda/control/run.sh`), Tailscale IP only. The
+  SE 2 has one (http://100.71.58.44:8780; WebDriverAgent via TrollStore, works
+  over USB or Wi-Fi). Never run anything as `blackout`. An inbound RCS reply on a shared Apple ID can name the iPhone's
   other number in chat.db instead of the line's; the bridge accepts the whole
   thread when the line has ever texted that handle from its own number, so the
   reply reaches the inbox (2026-12-08).

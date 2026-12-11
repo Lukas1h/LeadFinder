@@ -2,9 +2,10 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Laptop, Smartphone, Users, Wifi } from "lucide-react";
+import { AlertTriangle, Laptop, MonitorSmartphone, Smartphone, Users, Wifi } from "lucide-react";
 import type { HostInfo, LineStatus, PhoneDevice, ServerStatus } from "@/lib/serverStatus/data";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -437,6 +438,16 @@ function PhoneCard({ device, now }: { device: PhoneDevice; now: number }) {
           </ul>
         )}
       </div>
+
+      {device.controlUrl && (
+        <Button asChild variant="outline" size="sm" className="self-start">
+          {/* Tailnet-only URL: opens on devices signed into Tailscale. */}
+          <a href={device.controlUrl} target="_blank" rel="noreferrer">
+            <MonitorSmartphone />
+            Control phone
+          </a>
+        </Button>
+      )}
     </Card>
   );
 }
