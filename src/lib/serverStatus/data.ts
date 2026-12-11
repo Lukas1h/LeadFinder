@@ -158,19 +158,24 @@ const PHONE_REGISTRY: PhoneRegistryEntry[] = [
     label: "iPhone 16e (personal)",
     tailscaleName: "lukass-iphone-16e",
     tailscaleIp: "100.98.101.72",
-    numbers: [
-      { label: "Portland line", phone: "+19714803552", appleId: "lukas@lukashahn.art" },
-      {
-        label: "Personal",
-        phone: null,
-        appleId: "lukas@lukashahn.art",
-        note: "541 personal number (registry — fill in phone when handy)",
-      },
-    ],
+    // Lukas's own phone. The 971 moved off it to the SE 2 on 2026-12-10: as a
+    // dual-SIM relay it sent pdx01's SMS from the 541 (its default line).
+    numbers: [{ label: "Personal", phone: "+15414303372", appleId: "lukas@lukashahn.art" }],
     // Unknown until the 16e has been plugged into the MacBook once; the page
     // will show its unmatched USB serial to fill in here.
     usbSerials: [],
     usbNameMatch: (name) => name.toLowerCase().includes("16e"),
+  },
+  {
+    id: "iphone-se-2",
+    label: "iPhone SE 2",
+    // Not on the tailnet yet: install Tailscale on it and name the device this.
+    tailscaleName: "iphone-se-2",
+    tailscaleIp: null,
+    // Single-line relay for pdx01 (Text Message Forwarding), like the 12 Pro.
+    numbers: [{ label: "Portland line", phone: "+19714803552", appleId: "lukas@lukashahn.art" }],
+    usbSerials: [],
+    usbNameMatch: (name) => /\bse\b/i.test(name),
   },
 ];
 

@@ -529,7 +529,7 @@ are made on demand), so new markets show without an app update. Each tab
 shows a small "+N" when brand-new agents came in today (`newAgentCounts`).
 **Texting line (per iPhone, since 2026-12-01).** Lukas texts from two
 phones: an iPhone 12 for Sacramento and an iPhone 16e (dual eSIM, 541 + 971)
-for every other market. Each phone's Home → phone button sets its number(s)
+for every other market (the 971 eSIM moved to an iPhone SE 2 on 2026-12-10). Each phone's Home → phone button sets its number(s)
 and markets (`ios/LeadFinder/Store/TextingLine.swift`, UserDefaults on the
 device, never synced). With markets picked, Leads only shows those tabs, and
 every text (`MessageComposer.present`, which all sends go through) first
@@ -1068,7 +1068,11 @@ or test-send to an agent without his explicit ask).
   iPhone must therefore not be trusted for SMS fallback (2026-12-10: nine
   Portland part 2s went out from the personal number while booked as sent
   from 971); each line's relay iPhone must carry only that line (the
-  Sacramento 12 Pro pattern). An inbound RCS reply on a shared Apple ID can name the iPhone's
+  Sacramento 12 Pro pattern). Since 2026-12-10 the 971 is on its own
+  iPhone SE 2 (Red Pocket eSIM, Apple ID lukas@lukashahn.art); the 16e keeps
+  only the personal 541 and must not forward SMS to pdx01. The phones and
+  their numbers are listed in `PHONE_REGISTRY` (`lib/serverStatus/data.ts`)
+  for the /server page. An inbound RCS reply on a shared Apple ID can name the iPhone's
   other number in chat.db instead of the line's; the bridge accepts the whole
   thread when the line has ever texted that handle from its own number, so the
   reply reaches the inbox (2026-12-08).
