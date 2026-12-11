@@ -159,7 +159,7 @@ const PHONE_REGISTRY: PhoneRegistryEntry[] = [
     // Lukas's iPhone 12 Pro, seen over USB on his Mac (identified by UDID).
     usbSerials: ["00008101-0013554C3498801E"],
     usbNameMatch: (name) => name.includes("12") && name.toLowerCase().includes("pro"),
-    controlUrl: null,
+    controlUrl: "http://100.71.58.44:8781",
   },
   {
     id: "iphone-16e",

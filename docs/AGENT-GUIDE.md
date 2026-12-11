@@ -1076,8 +1076,13 @@ or test-send to an agent without his explicit ask).
   there: a WebDriverAgent page (live screen, tap/swipe/type) served on the
   MacBook by the macOS user `phonectl` (root LaunchDaemon
   `com.leadfinder.phonectl`, `~/wda/control/run.sh`), Tailscale IP only. The
-  SE 2 has one (http://100.71.58.44:8780; WebDriverAgent via TrollStore, works
-  over USB or Wi-Fi). Never run anything as `blackout`. An inbound RCS reply on a shared Apple ID can name the iPhone's
+  SE 2 has one (http://100.71.58.44:8780; WebDriverAgent via TrollStore; USB
+  only in practice — iOS 16 drops the Wi-Fi lockdown heartbeat). The 12 Pro
+  (iOS 26) has http://100.71.58.44:8781: WebDriverAgent signed with Lukas's free
+  Apple ID by `plumesign` (Plume Impactor CLI) plus `rcodesign` for the nested
+  .xctest, launched through pymobiledevice3's no-root `--userspace` tunnel and
+  re-signed every 6 days by `control/resign.sh` while on USB. Never run
+  anything as `blackout`. An inbound RCS reply on a shared Apple ID can name the iPhone's
   other number in chat.db instead of the line's; the bridge accepts the whole
   thread when the line has ever texted that handle from its own number, so the
   reply reaches the inbox (2026-12-08).
