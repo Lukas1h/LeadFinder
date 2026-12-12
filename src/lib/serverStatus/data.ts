@@ -41,15 +41,42 @@ export interface HostInfo {
   collectedAt: string;
 }
 
+/** Bluetooth health of one line's phone link, from the bridge heartbeat. */
+export interface BluetoothLink {
+  address: string | null;
+  connected: boolean | null;
+  connectedSince: string | null;
+  lastDisconnectAt: string | null;
+  lastDisconnectError: string | null;
+  disconnects24h: number | null;
+  bridgeStartedAt: string | null;
+  /** Newest last; at most 20. */
+  events: { at: string; connected: boolean; error: string | null }[];
+}
+
+/**
+ * What the iPhone itself reports over Bluetooth Hands-Free, read every ~5 min
+ * by `mapd --snapshot`. Battery/signal are 0–5 bars (no charging state over
+ * Bluetooth). `number` is the phone's own number; numberMatches = it is the line.
+ */
+export interface PhoneSnapshot {
+  at: string;
+  battery: number | null;
+  signal: number | null;
+  service: boolean | null;
+  roaming: boolean | null;
+  onCall: boolean;
+  carrier: string | null;
+  number: string | null;
+  numberMatches: boolean | null;
+}
+
 export interface BridgeInfo {
   version: string | null;
-  node: string | null;
-  accountOk: boolean | null;
-  aliases: string[];
-  aliasCount: number | null;
-  phoneCount: number | null;
-  chatDbReadable: boolean | null;
-  maxRowId: number | null;
+  /** "bluetooth-map" for the current bridge; null = an old Messages bridge. */
+  transport: string | null;
+  /** Heartbeat in the last 3 minutes. */
+  online: boolean;
   host: HostInfo | null;
 }
 
@@ -61,7 +88,6 @@ export interface LineStatus {
   marketKey: string | null;
   marketLabel: string | null;
   deviceLabel: string | null;
-  macUser: string | null;
   kind: string;
   autoSend: boolean;
   pausedReason: string | null;
@@ -83,6 +109,10 @@ export interface LineStatus {
   queueAt: string | null;
   lastSeenAt: string | null;
   bridge: BridgeInfo;
+  bluetooth: BluetoothLink | null;
+  phoneSnapshot: PhoneSnapshot | null;
+  /** The iPhone carrying this line (from PHONE_REGISTRY), or null if unknown. */
+  device: PhoneDevice | null;
 }
 
 export interface AssignedNumber {
@@ -95,6 +125,8 @@ export interface AssignedNumber {
 export interface PhoneDevice {
   id: string;
   label: string;
+  /** Bluetooth address the bridge drives, when this phone carries a line. */
+  btAddress: string | null;
   tailscaleName: string;
   tailscaleIp: string | null;
   numbers: AssignedNumber[];
@@ -115,8 +147,8 @@ export interface MacServer {
   tailscaleIp: string;
   /** What runs on it, in plain words. */
   role: string;
-  /** Bridge users (macOS users) running a line on it, from the heartbeats. */
-  bridgeUsers: string[];
+  /** Lines whose bridge runs on this Mac (their phone numbers), from the heartbeats. */
+  linePhones: string[];
   tailscaleOnline: boolean | null;
   tailscaleLastSeenAt: string | null;
   tailscaleOs: string | null;
@@ -124,9 +156,12 @@ export interface MacServer {
 
 export interface ServerStatus {
   generatedAt: string;
+  /** The bridge Mac's own telemetry (freshest heartbeat). */
   host: (HostInfo & { reportedAt: string | null }) | null;
+  /** One per line: the phone, its Bluetooth link, what it reports, and its sending. */
   lines: LineStatus[];
-  phones: PhoneDevice[];
+  /** Phones in the registry that carry no line (e.g. the personal 16e). */
+  otherPhones: PhoneDevice[];
   macs: MacServer[];
   tailnet: TailscalePeer[];
 }
@@ -151,6 +186,8 @@ interface PhoneRegistryEntry {
    */
   usbSerials: string[];
   usbNameMatch: (name: string) => boolean;
+  /** Bluetooth address (dashes) when the MAP bridge drives this phone. */
+  btAddress: string | null;
   /**
    * The phone's control page, served by the `phonectl` user on the MacBook
    * (WebDriverAgent; reachable only over Tailscale). null = not set up.
@@ -174,7 +211,7 @@ const MAC_REGISTRY: { id: string; label: string; tailscaleName: string; tailscal
     label: "MacBook Pro",
     tailscaleName: "macbook-server",
     tailscaleIp: "100.71.58.44",
-    role: "iMessage bridges (sac01, pdx01) and phone control (phonectl)",
+    role: "Bluetooth bridge for every line and phone control — all as macOS user phonectl",
     hostname: "Lukass-MacBook-Pro.local",
   },
   {
@@ -197,6 +234,7 @@ const PHONE_REGISTRY: PhoneRegistryEntry[] = [
     // Lukas's iPhone 12 Pro, seen over USB on his Mac (identified by UDID).
     usbSerials: ["00008101-0013554C3498801E"],
     usbNameMatch: (name) => name.includes("12") && name.toLowerCase().includes("pro"),
+    btAddress: "E8-A7-30-12-CF-D3",
     controlUrl: "http://100.71.58.44:8781",
   },
   {
@@ -211,6 +249,7 @@ const PHONE_REGISTRY: PhoneRegistryEntry[] = [
     // will show its unmatched USB serial to fill in here.
     usbSerials: [],
     usbNameMatch: (name) => name.toLowerCase().includes("16e"),
+    btAddress: null,
     controlUrl: null,
   },
   {
@@ -219,10 +258,11 @@ const PHONE_REGISTRY: PhoneRegistryEntry[] = [
     // Not on the tailnet yet: install Tailscale on it and name the device this.
     tailscaleName: "iphone-se-2",
     tailscaleIp: null,
-    // Single-line relay for pdx01 (Text Message Forwarding), like the 12 Pro.
+    // Carries only the 971; the MAP bridge sends through it over Bluetooth.
     numbers: [{ label: "Portland line", phone: "+19714803552", appleId: "lukas@lukashahn.art" }],
     usbSerials: [],
     usbNameMatch: (name) => /\bse\b/i.test(name),
+    btAddress: "60-7E-C9-C0-A1-48",
     controlUrl: "http://100.71.58.44:8780",
   },
 ];
@@ -333,27 +373,63 @@ function parseHostInfo(value: unknown, fallbackCollectedAt: string | null): Host
   };
 }
 
-function parseBridge(info: JsonObject | null, lastSeenAt: string | null): BridgeInfo {
+const ONLINE_MS = 3 * 60 * 1000;
+
+function parseBridge(info: JsonObject | null, lastSeenAt: string | null, now: Date): BridgeInfo {
+  const seen = lastSeenAt ? Date.parse(lastSeenAt) : NaN;
   return {
     version: asString(info?.version),
-    node: asString(info?.node),
-    accountOk: asBoolean(info?.accountOk),
-    aliases: asStringArray(info?.aliases),
-    aliasCount: asNumber(info?.aliasCount),
-    phoneCount: asNumber(info?.phoneCount),
-    chatDbReadable: asBoolean(info?.chatDbReadable),
-    maxRowId: asNumber(info?.maxRowId),
+    transport: asString(info?.transport),
+    online: Number.isFinite(seen) && now.getTime() - seen < ONLINE_MS,
     host: parseHostInfo(info?.host, lastSeenAt),
   };
 }
 
-/** The macOS user part of a device label: "Old MacBook Pro · sac01" → "sac01". */
-function macUserOf(deviceLabel: string | null): string | null {
-  if (!deviceLabel) return null;
-  const dot = deviceLabel.indexOf("·");
-  if (dot < 0) return null;
-  const user = deviceLabel.slice(dot + 1).trim();
-  return user.length > 0 ? user : null;
+function parseBluetooth(info: JsonObject | null): BluetoothLink | null {
+  if (asString(info?.transport) !== "bluetooth-map") return null;
+  const bt = asRecord(info?.bluetooth);
+  const events: BluetoothLink["events"] = [];
+  if (Array.isArray(bt?.events)) {
+    for (const item of bt.events) {
+      const event = asRecord(item);
+      const at = asString(event?.at);
+      const connected = asBoolean(event?.connected);
+      if (!event || !at || connected == null) continue;
+      events.push({ at, connected, error: asString(event.error) });
+    }
+  }
+  return {
+    address: asString(info?.btAddress),
+    // Older map bridges only sent phoneConnected at the top level.
+    connected: asBoolean(bt?.connected) ?? asBoolean(info?.phoneConnected),
+    connectedSince: asString(bt?.connectedSince),
+    lastDisconnectAt: asString(bt?.lastDisconnectAt),
+    lastDisconnectError: asString(bt?.lastDisconnectError) ?? asString(info?.lastDisconnectError),
+    disconnects24h: asNumber(bt?.disconnects24h),
+    bridgeStartedAt: asString(bt?.bridgeStartedAt),
+    events: events.slice(-20),
+  };
+}
+
+function parsePhoneSnapshot(info: JsonObject | null): PhoneSnapshot | null {
+  const phone = asRecord(info?.phone);
+  const at = asString(phone?.at);
+  if (!phone || !at) return null;
+  const flag = (value: unknown) => {
+    const n = asNumber(value);
+    return n == null ? null : n === 1;
+  };
+  return {
+    at,
+    battery: asNumber(phone.battery),
+    signal: asNumber(phone.signal),
+    service: flag(phone.service),
+    roaming: flag(phone.roam),
+    onCall: phone.onCall === true,
+    carrier: asString(phone.carrier),
+    number: asString(phone.number),
+    numberMatches: asBoolean(phone.numberMatches),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -427,7 +503,6 @@ export async function getServerStatus(): Promise<ServerStatus> {
       marketKey: row.marketKey,
       marketLabel: row.marketLabel,
       deviceLabel: row.deviceLabel,
-      macUser: macUserOf(row.deviceLabel),
       kind: row.kind,
       autoSend: row.autoSend,
       pausedReason: row.pausedReason,
@@ -448,7 +523,10 @@ export async function getServerStatus(): Promise<ServerStatus> {
       queueLen: row.queueLen,
       queueAt: row.queueAt?.toISOString() ?? null,
       lastSeenAt,
-      bridge: parseBridge(row.lastSeenInfo ?? null, lastSeenAt),
+      bridge: parseBridge(asRecord(row.lastSeenInfo), lastSeenAt, now),
+      bluetooth: parseBluetooth(asRecord(row.lastSeenInfo)),
+      phoneSnapshot: parsePhoneSnapshot(asRecord(row.lastSeenInfo)),
+      device: null,
     };
   });
 
@@ -466,7 +544,7 @@ export async function getServerStatus(): Promise<ServerStatus> {
   const host = freshest ? { ...freshest.host, reportedAt: freshest.reportedAt } : null;
   const tailnet: TailscalePeer[] = host?.tailscale?.peers ?? [];
 
-  const phones: PhoneDevice[] = PHONE_REGISTRY.map((entry) => {
+  const phones: { device: PhoneDevice; linePhones: (string | null)[] }[] = PHONE_REGISTRY.map((entry) => {
     const ip = entry.tailscaleIp;
     const peer =
       tailnet.find((p) => p.name === entry.tailscaleName) ?? (ip ? tailnet.find((p) => p.ips.includes(ip)) : undefined);
@@ -477,9 +555,10 @@ export async function getServerStatus(): Promise<ServerStatus> {
             entry.usbNameMatch(device.name),
         )
       : undefined;
-    return {
+    const device: PhoneDevice = {
       id: entry.id,
       label: entry.label,
+      btAddress: entry.btAddress,
       tailscaleName: entry.tailscaleName,
       tailscaleIp: ip,
       numbers: entry.numbers,
@@ -492,22 +571,32 @@ export async function getServerStatus(): Promise<ServerStatus> {
       usbSerial: usb?.serial ?? null,
       controlUrl: entry.controlUrl,
     };
+    return { device, linePhones: entry.numbers.map((number) => number.phone) };
   });
+
+  // Each line gets the phone carrying its number; phones with no line are listed apart.
+  for (const line of lines) {
+    line.device = phones.find((phone) => phone.linePhones.includes(line.phone))?.device ?? null;
+  }
+  const otherPhones = phones
+    .filter((phone) => !lines.some((line) => phone.linePhones.includes(line.phone)))
+    .map((phone) => phone.device);
+
+
 
   const macs: MacServer[] = MAC_REGISTRY.map((entry) => {
     const isSelf = host?.tailscale?.selfName === entry.tailscaleName;
     const peer = tailnet.find((p) => p.name === entry.tailscaleName || p.ips.includes(entry.tailscaleIp));
-    const bridgeUsers = lines
+    const linePhones = lines
       .filter((line) => entry.hostname != null && line.bridge.host?.hostname === entry.hostname)
-      .map((line) => line.macUser)
-      .filter((user): user is string => user != null);
+      .map((line) => line.phone);
     return {
       id: entry.id,
       label: entry.label,
       tailscaleName: entry.tailscaleName,
       tailscaleIp: entry.tailscaleIp,
       role: entry.role,
-      bridgeUsers,
+      linePhones,
       // The reporting Mac isn't in its own peer list; it's online if it reported.
       tailscaleOnline: isSelf ? true : peer ? peer.online : null,
       tailscaleLastSeenAt: isSelf ? (host?.reportedAt ?? null) : (peer?.lastSeenAt ?? null),
@@ -519,7 +608,7 @@ export async function getServerStatus(): Promise<ServerStatus> {
     generatedAt: now.toISOString(),
     host,
     lines,
-    phones,
+    otherPhones,
     macs,
     tailnet,
   };

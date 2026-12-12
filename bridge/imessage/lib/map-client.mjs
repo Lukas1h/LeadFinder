@@ -188,6 +188,11 @@ export class MapClient extends EventEmitter {
         this.emit("inbound", message);
         break;
       }
+      case "phone": {
+        // Battery/signal/carrier/number read over Hands-Free (see mapd.swift).
+        this.emit("phone", message);
+        break;
+      }
       case "sent": {
         this._resolve(message.req, {
           ok: true,

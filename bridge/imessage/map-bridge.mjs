@@ -21,6 +21,7 @@
 // Reuses lib/api.mjs, lib/log.mjs, lib/delays.mjs, lib/accounts.mjs and
 // lib/host.mjs from the AppleScript bridge.
 
+import { execFile } from "node:child_process";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -42,9 +43,14 @@ import {
   truncateBody,
 } from "./lib/map-messages.mjs";
 
-export const MAP_BRIDGE_VERSION = "map-1.0.0";
+export const MAP_BRIDGE_VERSION = "map-1.1.0";
 
 const HEARTBEAT_MS = 60_000;
+/** Hands-Free battery/signal read (`mapd --snapshot`), only while idle and connected. */
+const PHONE_SNAPSHOT_MS = 5 * 60_000;
+const PHONE_SNAPSHOT_TIMEOUT_MS = 25_000;
+/** Disconnected this long → restart mapd (a wedged IOBluetooth process never recovers). */
+const MAPD_WATCHDOG_MS = 3 * 60_000;
 const NEXT_MS = 3_000;
 const MESSAGES_FLUSH_MS = 2_000;
 
@@ -544,12 +550,37 @@ export async function runBridge({
     });
 
   const timers = [];
+  const bridgeStartedAt = new Date().toISOString();
   let stopped = false;
   let jobRunning = null;
   let heartbeating = false;
   let flushingMessages = false;
   let lastConnectedAt = null;
   let lastDisconnectError = null;
+  // Bluetooth health for the /server page: when the current session started,
+  // the last drop, and a short event history.
+  let connectedSince = null;
+  let lastDisconnectAt = null;
+  const btEvents = [];
+  let phoneSnapshot = null;
+
+  function recordBtEvent(connected, error) {
+    btEvents.push({ at: new Date().toISOString(), connected, ...(error ? { error } : {}) });
+    if (btEvents.length > 50) btEvents.splice(0, btEvents.length - 50);
+  }
+
+  function bluetoothInfo() {
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    return {
+      connected: mapClient.connected,
+      connectedSince,
+      lastDisconnectAt,
+      lastDisconnectError,
+      disconnects24h: btEvents.filter((e) => !e.connected && Date.parse(e.at) >= dayAgo).length,
+      bridgeStartedAt,
+      events: btEvents.slice(-20),
+    };
+  }
   let lastMessageErrorAt = 0;
   let lastMessageError = null;
 
@@ -722,6 +753,10 @@ export async function runBridge({
           phoneConnected: mapClient.connected,
           lastConnectedAt,
           lastDisconnectError,
+          bluetooth: bluetoothInfo(),
+          // Latest Hands-Free snapshot: battery/signal 0–5, service/roam 0/1,
+          // carrier name, the phone's own number and whether it is this line.
+          phone: phoneSnapshot,
           host,
         },
       };
@@ -741,7 +776,8 @@ export async function runBridge({
   }
 
   async function nextOnce() {
-    if (stopped || jobRunning) return;
+    // Never send while the Hands-Free snapshot holds a second channel open.
+    if (stopped || jobRunning || snapshotRunning) return;
 
     // Never claim a new job while a result is still waiting to be posted.
     if (pendingResults.length > 0) {
@@ -815,18 +851,93 @@ export async function runBridge({
 
   mapClient.on("status", (status) => {
     if (status?.connected) {
+      if (connectedSince === null) connectedSince = new Date().toISOString();
       lastConnectedAt = new Date().toISOString();
       lastDisconnectError = null;
+      recordBtEvent(true);
       log.info("mapd: phone connected");
       return;
     }
     if (typeof status?.error === "string" && status.error) {
       lastDisconnectError = sanitizeMessage(status.error, 300);
     }
+    // The very first "disconnected" (before mapd ever connected) is not a drop.
+    if (connectedSince !== null) {
+      lastDisconnectAt = new Date().toISOString();
+      recordBtEvent(false, lastDisconnectError);
+    }
+    connectedSince = null;
     log.warn(
       `mapd: phone disconnected${status?.error ? ` (${sanitizeMessage(status.error, 200)})` : ""}`,
     );
   });
+
+  function handlePhone(event) {
+    const number = typeof event?.number === "string" ? canonicalPhone(event.number) : null;
+    const num = (v) => (Number.isInteger(v) ? v : null);
+    phoneSnapshot = {
+      at: new Date().toISOString(),
+      battery: num(event?.battery),
+      signal: num(event?.signal),
+      service: num(event?.service),
+      roam: num(event?.roam),
+      onCall: num(event?.call) === 1,
+      carrier: typeof event?.carrier === "string" ? event.carrier.slice(0, 60) : null,
+      number,
+      numberMatches: number ? number === config.expectedPhone : null,
+    };
+    if (phoneSnapshot.numberMatches === false) {
+      log.warn(`phone: reports number ${maskHandle(number)}, not the line's ${maskHandle(config.expectedPhone)}`);
+    }
+    log.info(
+      `phone: battery ${phoneSnapshot.battery ?? "?"}/5, signal ${phoneSnapshot.signal ?? "?"}/5, ` +
+        `carrier ${phoneSnapshot.carrier ?? "?"}`,
+    );
+  }
+  mapClient.on("phone", handlePhone);
+
+  let snapshotRunning = false;
+  let lastSnapshotAt = 0;
+  function phoneSnapshotOnce() {
+    if (stopped || dryRun || snapshotRunning || jobRunning || !mapClient.connected) return;
+    if (!connectedSince || Date.now() - Date.parse(connectedSince) < 20_000) return;
+    if (Date.now() - lastSnapshotAt < PHONE_SNAPSHOT_MS) return;
+    snapshotRunning = true;
+    lastSnapshotAt = Date.now();
+    execFile(
+      config.mapdPath,
+      ["--snapshot", "--addr", config.btAddress],
+      { timeout: PHONE_SNAPSHOT_TIMEOUT_MS, maxBuffer: 64 * 1024 },
+      (err, stdout) => {
+        snapshotRunning = false;
+        const line = String(stdout ?? "").split("\n").map((l) => l.trim()).filter(Boolean).pop();
+        let event = null;
+        try {
+          event = line ? JSON.parse(line) : null;
+        } catch {
+          event = null;
+        }
+        if (event?.ev === "phone") handlePhone(event);
+        else log.warn(`phone: snapshot unavailable${err ? ` (${sanitizeMessage(err.message, 120)})` : ""}`);
+      },
+    );
+  }
+
+  let disconnectedSinceMs = Date.now();
+  function watchdogOnce() {
+    if (stopped) return;
+    if (mapClient.connected) {
+      disconnectedSinceMs = null;
+      return;
+    }
+    if (disconnectedSinceMs === null) disconnectedSinceMs = Date.now();
+    if (Date.now() - disconnectedSinceMs < MAPD_WATCHDOG_MS) return;
+    log.warn(`mapd: disconnected for ${Math.round((Date.now() - disconnectedSinceMs) / 60_000)} min; restarting it`);
+    recordBtEvent(false, "watchdog restart");
+    disconnectedSinceMs = Date.now();
+    mapClient.stop();
+    mapClient.start();
+  }
 
   mapClient.on("inbound", (event) => {
     try {
@@ -859,6 +970,8 @@ export async function runBridge({
   schedule("heartbeat", heartbeatOnce, HEARTBEAT_MS);
   schedule("next", nextOnce, NEXT_MS);
   schedule("messages", flushMessages, MESSAGES_FLUSH_MS);
+  schedule("phone", phoneSnapshotOnce, 15_000);
+  schedule("watchdog", watchdogOnce, 15_000);
 
   await new Promise((resolve) => {
     const shutdown = (signal) => {

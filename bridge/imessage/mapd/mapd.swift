@@ -31,6 +31,8 @@ if address.isEmpty {
 }
 let channelID = BluetoothRFCOMMChannelID(UInt8(argValue("--channel") ?? "2") ?? 2)
 let pollInterval = Double(argValue("--poll-ms") ?? "3000").map { $0 / 1000 } ?? 3
+let hfpChannelID = BluetoothRFCOMMChannelID(UInt8(argValue("--hfp-channel") ?? "8") ?? 8)
+
 
 let outLock = NSLock()
 func emit(_ obj: [String: Any]) {
@@ -227,6 +229,73 @@ final class ListingParser: NSObject, XMLParserDelegate {
   func parser(_ p: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
     if name == "msg" { msgs.append(attributes) }
   }
+}
+
+// MARK: - phone snapshot over Hands-Free (battery / signal / carrier / own number)
+
+/// Opens the iPhone's Hands-Free Audio Gateway channel just long enough to read
+/// its indicators (AT+CIND), carrier (AT+COPS) and subscriber number (AT+CNUM),
+/// then closes it. It completes the service-level connection (AT+CMER) like a
+/// car kit would — iOS drops the whole Bluetooth link if that's left half-done —
+/// but never opens an audio link, and hangs up the channel within seconds.
+final class HfpReader: NSObject, IOBluetoothRFCOMMChannelDelegate {
+  var text = ""; var closed = false
+  func rfcommChannelData(_ c: IOBluetoothRFCOMMChannel!, data p: UnsafeMutableRawPointer!, length n: Int) {
+    text += String(decoding: UnsafeRawBufferPointer(start: p, count: n), as: UTF8.self)
+  }
+  func rfcommChannelClosed(_ c: IOBluetoothRFCOMMChannel!) { closed = true }
+
+  func snapshot() -> [String: Any]? {
+    guard let dev = IOBluetoothDevice(addressString: address) else { return nil }
+    var ch: IOBluetoothRFCOMMChannel? = nil
+    guard dev.openRFCOMMChannelSync(&ch, withChannelID: hfpChannelID, delegate: self) == kIOReturnSuccess, let c = ch else { return nil }
+    defer { c.close() }
+    func at(_ cmd: String) -> String {
+      text = ""
+      var b = Array((cmd + "\r").utf8); _ = c.writeSync(&b, length: UInt16(b.count))
+      let end = Date().addingTimeInterval(3)
+      while Date() < end && !closed && !(text.contains("OK\r") || text.contains("ERROR")) { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+      return text
+    }
+    _ = at("AT+BRSF=0")
+    var out: [String: Any] = ["ev": "phone"]
+    // +CIND: ("service",(0-1)),("call",(0-1)),...  then  +CIND: 1,0,0,5,2,0,0
+    let names = at("AT+CIND=?").components(separatedBy: "(\"").dropFirst().map { String($0.prefix { $0 != "\"" }) }
+    if let line = at("AT+CIND?").components(separatedBy: "\r\n").first(where: { $0.hasPrefix("+CIND:") }) {
+      let values = line.dropFirst(6).split(separator: ",").map { Int($0.trimmingCharacters(in: .whitespaces)) }
+      for (i, name) in names.enumerated() where i < values.count {
+        if let v = values[i] {
+          switch name {
+          case "battchg": out["battery"] = v
+          case "signal": out["signal"] = v
+          case "service": out["service"] = v
+          case "roam": out["roam"] = v
+          case "call": out["call"] = v
+          default: break
+          }
+        }
+      }
+    }
+    _ = at("AT+CMER=3,0,0,1")
+    _ = at("AT+COPS=3,0")
+    if let line = at("AT+COPS?").components(separatedBy: "\r\n").first(where: { $0.hasPrefix("+COPS:") }),
+       let a = line.firstIndex(of: "\""), let b = line.lastIndex(of: "\""), a < b {
+      out["carrier"] = String(line[line.index(after: a)..<b])
+    }
+    if let line = at("AT+CNUM").components(separatedBy: "\r\n").first(where: { $0.hasPrefix("+CNUM:") }) {
+      let f = line.dropFirst(6).split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\" ")) }
+      if f.count >= 3, !f[1].isEmpty { out["number"] = (f[2] == "145" && !f[1].hasPrefix("+") ? "+" : "") + f[1] }
+    }
+    return out.count > 1 ? out : nil
+  }
+}
+
+// `mapd --snapshot --addr X`: one Hands-Free read, print it, exit. Run as its
+// own short process by map-bridge (2026-12-11: doing this inside the long-lived
+// MAP process, without completing the SLC, made iOS drop the whole link).
+if CommandLine.arguments.contains("--snapshot") {
+  if let snap = HfpReader().snapshot() { emit(snap); exit(0) }
+  log("phone snapshot unavailable"); exit(1)
 }
 
 // MARK: - main loop

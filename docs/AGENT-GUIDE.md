@@ -1073,7 +1073,19 @@ or test-send to an agent without his explicit ask).
   iPhones also hand over recent inbox history (`initial` events), which is
   uploaded only if newer than the bridge's last heartbeat (first run:
   `historySince` in the config), so nothing already ingested is duplicated.
-  Guids are `map-out:<outboxId>:<i>` / `map-in:<sha1>`. Pairing a new phone:
+  Guids are `map-out:<outboxId>:<i>` / `map-in:<sha1>`. Every 5 min (idle,
+  connected) the bridge runs `mapd --snapshot` — a separate short process that
+  opens the phone's Hands-Free channel (RFCOMM 8), reads battery/signal bars
+  (0–5), service, roaming, call state, carrier (`AT+COPS`) and the phone's own
+  number (`AT+CNUM`; `numberMatches` = it is the line), then hangs up; no
+  charging state exists over Bluetooth. It must stay a separate process and
+  must complete the SLC (`AT+CMER`): done inside the MAP process without it,
+  iOS dropped both phones' links and the process never reconnected
+  (2026-12-11). A watchdog restarts `mapd` after 3 min disconnected. The
+  heartbeat carries `info.bluetooth` (connectedSince, lastDisconnectAt,
+  disconnects24h, last 20 events) and `info.phone`; `/server`
+  (`lib/serverStatus/data.ts`) shows one card per line built from them.
+  Pairing a new phone:
   pair it with the Mac (the system pairing popup must be accepted on the Mac's
   screen, or by `IOBluetoothDevicePair` from a logged-in session), make one MAP
   connect attempt (iOS answers Forbidden), then turn on **Show Notifications**

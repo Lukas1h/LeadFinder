@@ -2,22 +2,42 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Laptop, Monitor, MonitorSmartphone, Smartphone, Users, Wifi } from "lucide-react";
-import type { HostInfo, LineStatus, MacServer, PhoneDevice, ServerStatus } from "@/lib/serverStatus/data";
+import {
+  AlertTriangle,
+  Bluetooth,
+  BluetoothOff,
+  CheckCircle2,
+  Laptop,
+  Monitor,
+  MonitorSmartphone,
+  Send,
+  Smartphone,
+  Users,
+  Wifi,
+} from "lucide-react";
+import type {
+  BluetoothLink,
+  LineStatus,
+  MacServer,
+  PhoneDevice,
+  PhoneSnapshot,
+  ServerStatus,
+  TailscalePeer,
+} from "@/lib/serverStatus/data";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 /**
- * The Server page: one glance at the MacBook, every bridge user (the iMessage
- * accounts the bridge on the Mac sends from), every iPhone that should be
- * plugged into it, and the tailnet. Everything here is read-only telemetry —
- * the numbers arrive from the Mac bridge's status reports.
+ * The Server page, organised around the phones: one Mac (macbook-server) runs
+ * one bridge per line under the macOS user `phonectl`, and each line's iPhone
+ * is driven over Bluetooth (MAP). Each phone card shows its Bluetooth link, what
+ * the phone itself reports, and the line's sending state. Read-only telemetry.
  */
 
 const MINUTE_MS = 60_000;
-/** A bridge that last checked in under 3 minutes ago is live. */
+/** A heartbeat under 3 minutes old is live. */
 const HEARTBEAT_ONLINE_MIN = 3;
 /** Between 3 and 15 minutes it is stale; after that it is offline. */
 const HEARTBEAT_STALE_MIN = 15;
@@ -25,6 +45,8 @@ const HEARTBEAT_STALE_MIN = 15;
 const REFRESH_MS = 30_000;
 /** Tick the clock this often so "3m ago" ages live. */
 const CLOCK_MS = 5_000;
+/** How many link events the timeline shows. */
+const TIMELINE_EVENTS = 12;
 
 /** 0 = Sunday, matching imessage_lines.send_days (lib/autoOutreach/pacing.ts). */
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -44,6 +66,10 @@ const DOT_CLASS: Record<Tone, string> = {
   offline: "bg-red-500",
   unknown: "bg-muted-foreground/40",
 };
+
+const GOOD_BADGE = "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+const WARN_BADGE = "bg-amber-500/10 text-amber-700 dark:text-amber-300";
+const MUTED_BADGE = "bg-muted text-muted-foreground";
 
 export function ServerDashboard({ status }: { status: ServerStatus }) {
   const router = useRouter();
@@ -66,23 +92,14 @@ export function ServerDashboard({ status }: { status: ServerStatus }) {
 
   const nowMs = Number.isFinite(now) ? now : 0;
 
-  const totalLines = status.lines.length;
-  const healthyLines = status.lines.filter((l) => heartbeatTone(l.lastSeenAt, nowMs) === "online").length;
-  // Each stale bridge, paused line, failed account, or unreadable chat.db counts once.
-  const problems = status.lines.reduce(
-    (n, l) =>
-      n +
-      (heartbeatTone(l.lastSeenAt, nowMs) === "online" ? 0 : 1) +
-      (l.pausedReason ? 1 : 0) +
-      (l.bridge.accountOk === false ? 1 : 0) +
-      (l.bridge.chatDbReadable === false ? 1 : 0),
-    0,
-  );
-  const allGood = totalLines > 0 && problems === 0;
+  const lines = status.lines;
+  const btConnected = lines.filter((l) => l.bluetooth?.connected === true).length;
+  const paused = lines.filter((l) => l.pausedReason);
+  const macTone = status.host ? heartbeatTone(status.host.reportedAt, nowMs) : "unknown";
 
   return (
     <div className="flex flex-col gap-8">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+      <header className="flex flex-col gap-3">
         <div className="flex flex-col gap-0.5">
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">Server</h1>
           <p className="text-xs text-muted-foreground">
@@ -93,66 +110,351 @@ export function ServerDashboard({ status }: { status: ServerStatus }) {
         <div className="flex flex-wrap items-center gap-2">
           <Badge
             variant="secondary"
-            className={cn(
-              totalLines === 0
-                ? "bg-muted text-muted-foreground"
-                : allGood
-                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                  : "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-            )}
+            className={cn("gap-1.5", macTone === "online" ? GOOD_BADGE : macTone === "stale" ? WARN_BADGE : status.host ? "bg-red-500/10 text-red-700 dark:text-red-300" : MUTED_BADGE)}
           >
-            {totalLines > 0 ? `${healthyLines}/${totalLines} bridges healthy` : "No bridges yet"}
+            <Dot tone={macTone} />
+            {status.host
+              ? `Mac ${TONE_LABEL[macTone]} · reported ${fmtRelative(status.host.reportedAt, nowMs)}`
+              : "Mac not reporting"}
           </Badge>
-          {problems > 0 && (
-            <Badge variant="destructive">
-              {problems} problem{problems === 1 ? "" : "s"}
+          <Badge
+            variant="secondary"
+            className={cn("gap-1.5", lines.length === 0 ? MUTED_BADGE : btConnected === lines.length ? GOOD_BADGE : WARN_BADGE)}
+          >
+            <Bluetooth className="size-3" />
+            {lines.length > 0
+              ? `${btConnected} of ${lines.length} phone${lines.length === 1 ? "" : "s"} connected over Bluetooth`
+              : "No lines yet"}
+          </Badge>
+          {paused.length > 0 && (
+            <Badge variant="secondary" className={WARN_BADGE}>
+              {paused.length} line{paused.length === 1 ? "" : "s"} paused
             </Badge>
           )}
         </div>
       </header>
 
-      <Section title="Mac servers" hint={`${status.macs.length} ${status.macs.length === 1 ? "Mac" : "Macs"}`}>
-        <div className="grid gap-4 md:grid-cols-2">
-          {status.macs.map((mac) => (
-            <MacCard key={mac.id} mac={mac} now={nowMs} />
+      <Section title="Phones" hint={`${lines.length} ${lines.length === 1 ? "line" : "lines"}`}>
+        {lines.length === 0 ? (
+          <Card className="p-4">
+            <p className="text-sm text-muted-foreground">No lines reported yet.</p>
+          </Card>
+        ) : (
+          <>
+            <div className="grid gap-4 md:grid-cols-2">
+              {lines.map((line) => (
+                <LineCard key={line.id} line={line} now={nowMs} />
+              ))}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Battery and signal are 0–5 bars as the iPhone reports them over Bluetooth; charging state isn&apos;t
+              available that way.
+            </p>
+          </>
+        )}
+      </Section>
+
+      <Section title="Mac" hint={`${status.macs.length} ${status.macs.length === 1 ? "Mac" : "Macs"} on the tailnet`}>
+        <HostCard host={status.host} now={nowMs} />
+        {status.macs.length > 0 && (
+          <div className="grid gap-3 md:grid-cols-2">
+            {status.macs.map((mac) => (
+              <MacRow key={mac.id} mac={mac} now={nowMs} />
+            ))}
+          </div>
+        )}
+      </Section>
+
+      {status.otherPhones.length > 0 && (
+        <Section title="Other phones" hint={`${status.otherPhones.length}`}>
+          <Card className="p-0 gap-0">
+            {status.otherPhones.map((device) => (
+              <OtherPhoneRow key={device.id} device={device} now={nowMs} />
+            ))}
+          </Card>
+        </Section>
+      )}
+
+      <TailnetSection peers={status.tailnet} now={nowMs} />
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- phones */
+
+function LineCard({ line, now }: { line: LineStatus; now: number }) {
+  const device = line.device;
+  const bridgeTone = heartbeatTone(line.lastSeenAt, now);
+
+  return (
+    <Card className="p-4 gap-4">
+      {/* Title */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-start gap-2">
+          <Smartphone className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0">
+            <p className="truncate font-medium text-foreground">{device?.label ?? line.deviceLabel ?? "Unknown iPhone"}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              <span className="tabular-nums text-foreground">{fmtPhone(line.phone)}</span>
+              {line.label && ` · ${line.label}`}
+              {line.marketLabel && ` · ${line.marketLabel}`}
+            </p>
+          </div>
+        </div>
+        <span
+          className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+          title={`Bridge heartbeat ${line.lastSeenAt ? fmtAbsolute(line.lastSeenAt) : "never"}`}
+        >
+          <Dot tone={bridgeTone} />
+          bridge {fmtRelative(line.lastSeenAt, now)}
+          {line.bridge.version && <span className="opacity-70">· v{line.bridge.version.replace(/^v/, "")}</span>}
+        </span>
+      </div>
+
+      <BluetoothStatus bt={line.bluetooth} now={now} />
+
+      <PhoneReadout snap={line.phoneSnapshot} phone={line.phone} now={now} />
+
+      {line.bluetooth && <LinkStability bt={line.bluetooth} now={now} />}
+
+      <SendingBlock line={line} now={now} />
+
+      {/* Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+          <span>
+            BT <span className="font-mono">{device?.btAddress ?? line.bluetooth?.address ?? "—"}</span>
+          </span>
+          <span>USB {device?.usbConnected == null ? "unknown" : device.usbConnected ? "connected" : "no"}</span>
+          {device && <TailscaleInline device={device} />}
+        </div>
+        {device?.controlUrl && <ControlButton url={device.controlUrl} />}
+      </div>
+    </Card>
+  );
+}
+
+function BluetoothStatus({ bt, now }: { bt: BluetoothLink | null; now: number }) {
+  if (!bt) {
+    return (
+      <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2.5 text-sm text-muted-foreground">
+        <BluetoothOff className="size-4 shrink-0" />
+        Old bridge — not on Bluetooth
+      </div>
+    );
+  }
+  if (bt.connected === true) {
+    return (
+      <div className="flex items-center gap-2 rounded-lg bg-emerald-500/10 px-3 py-2.5 text-sm font-medium text-emerald-700 dark:text-emerald-300">
+        <Bluetooth className="size-4 shrink-0" />
+        <span title={bt.connectedSince ? fmtAbsolute(bt.connectedSince) : undefined}>
+          Connected{bt.connectedSince && ` · since ${fmtRelative(bt.connectedSince, now)}`}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div
+      className={cn(
+        "flex items-start gap-2 rounded-lg px-3 py-2.5 text-sm",
+        bt.connected === false ? "bg-red-500/10 text-red-700 dark:text-red-300" : "bg-muted text-muted-foreground",
+      )}
+    >
+      <BluetoothOff className="mt-0.5 size-4 shrink-0" />
+      <div className="min-w-0">
+        <p className="font-medium">
+          {bt.connected === false ? "Disconnected" : "Bluetooth state unknown"}
+          {bt.lastDisconnectAt && (
+            <span className="font-normal opacity-80"> · {fmtRelative(bt.lastDisconnectAt, now)}</span>
+          )}
+        </p>
+        {bt.lastDisconnectError && <p className="break-words text-xs opacity-90">{bt.lastDisconnectError}</p>}
+      </div>
+    </div>
+  );
+}
+
+function PhoneReadout({ snap, phone, now }: { snap: PhoneSnapshot | null; phone: string; now: number }) {
+  if (!snap) {
+    return <p className="text-xs text-muted-foreground">No phone reading yet.</p>;
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+        <span className="inline-flex items-center gap-2" title="Charging state isn't available over Bluetooth">
+          <span className="text-muted-foreground">Battery</span>
+          <BatteryBar value={snap.battery} />
+          <span className="tabular-nums text-foreground">{snap.battery != null ? `${snap.battery}/5` : "—"}</span>
+        </span>
+        <span className="inline-flex items-center gap-2">
+          <span className="text-muted-foreground">Signal</span>
+          <SignalBars value={snap.service === false ? 0 : snap.signal} />
+          <span className="tabular-nums text-foreground">{snap.signal != null ? `${snap.signal}/5` : "—"}</span>
+        </span>
+        {snap.carrier && <span className="text-foreground">{snap.carrier}</span>}
+        {snap.service === false && <Badge variant="destructive">No service</Badge>}
+        {snap.roaming === true && (
+          <Badge variant="secondary" className={WARN_BADGE}>
+            Roaming
+          </Badge>
+        )}
+        {snap.onCall && (
+          <Badge variant="secondary" className="bg-sky-500/10 text-sky-700 dark:text-sky-300">
+            On a call
+          </Badge>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        {snap.numberMatches === true ? (
+          <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
+            <CheckCircle2 className="size-3.5" />
+            Reports {fmtPhone(snap.number ?? phone)}
+          </span>
+        ) : snap.numberMatches === false ? (
+          <span className="inline-flex items-center gap-1.5 font-medium text-red-600 dark:text-red-400">
+            <AlertTriangle className="size-3.5" />
+            Reports {snap.number ? fmtPhone(snap.number) : "no number"} — not this line ({fmtPhone(phone)})
+          </span>
+        ) : (
+          <span className="text-muted-foreground">
+            Number {snap.number ? fmtPhone(snap.number) : "not reported"}
+          </span>
+        )}
+        <span className="text-muted-foreground" title={fmtAbsolute(snap.at)}>
+          read {fmtRelative(snap.at, now)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function LinkStability({ bt, now }: { bt: BluetoothLink; now: number }) {
+  const events = bt.events.slice(-TIMELINE_EVENTS);
+  const drops = bt.disconnects24h;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+        <span
+          className={cn(
+            drops == null ? "text-muted-foreground" : drops > 0 ? "font-medium text-amber-700 dark:text-amber-300" : "text-foreground",
+          )}
+        >
+          {drops == null ? "Drops unknown" : `${drops} drop${drops === 1 ? "" : "s"} in 24h`}
+        </span>
+        <span className="text-muted-foreground" title={bt.lastDisconnectAt ? fmtAbsolute(bt.lastDisconnectAt) : undefined}>
+          last drop {fmtRelative(bt.lastDisconnectAt, now)}
+          {bt.bridgeStartedAt && <> · bridge up {fmtRelative(bt.bridgeStartedAt, now).replace(/ ago$/, "")}</>}
+        </span>
+      </div>
+      {events.length > 0 && (
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+          {events.map((e, i) => (
+            <span
+              key={`${e.at}-${i}`}
+              className="flex shrink-0 flex-col items-center gap-0.5"
+              title={`${e.connected ? "Connected" : "Disconnected"} · ${fmtAbsolute(e.at)}${e.error ? ` · ${e.error}` : ""}`}
+            >
+              <span
+                aria-hidden
+                className={cn("size-2.5 rounded-full", e.connected ? "bg-emerald-500" : "bg-red-500")}
+              />
+              <span className="text-[9px] tabular-nums text-muted-foreground">{fmtClock(e.at)}</span>
+            </span>
           ))}
         </div>
-      </Section>
-
-      <HostCard host={status.host} now={nowMs} />
-
-      <Section title="Bridge users" hint={`${totalLines} ${totalLines === 1 ? "line" : "lines"}`}>
-        {totalLines === 0 ? (
-          <Card className="p-4">
-            <p className="text-sm text-muted-foreground">No bridge users reported yet.</p>
-          </Card>
-        ) : (
-          <div className="grid gap-4 md:grid-cols-2">
-            {status.lines.map((line) => (
-              <BridgeCard key={line.id} line={line} now={nowMs} />
-            ))}
-          </div>
-        )}
-      </Section>
-
-      <Section title="iPhones" hint={`${status.phones.length} ${status.phones.length === 1 ? "device" : "devices"}`}>
-        {status.phones.length === 0 ? (
-          <Card className="p-4">
-            <p className="text-sm text-muted-foreground">No iPhones reported by the Mac yet.</p>
-          </Card>
-        ) : (
-          <div className="grid gap-4 md:grid-cols-2">
-            {status.phones.map((device) => (
-              <PhoneCard key={device.id} device={device} now={nowMs} />
-            ))}
-          </div>
-        )}
-      </Section>
-
-      <Section title="Tailnet" hint={`${status.tailnet.length} ${status.tailnet.length === 1 ? "peer" : "peers"}`}>
-        <TailnetTable peers={status.tailnet} now={nowMs} />
-      </Section>
+      )}
     </div>
+  );
+}
+
+function SendingBlock({ line, now }: { line: LineStatus; now: number }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+          <Send className="size-3.5 text-muted-foreground" />
+          Sending
+        </span>
+        <Badge variant="secondary" className={line.autoSend ? GOOD_BADGE : MUTED_BADGE}>
+          Auto-send {line.autoSend ? "On" : "Off"}
+        </Badge>
+      </div>
+      {line.pausedReason && (
+        <div className="flex items-start gap-2 rounded-md bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          <span>{line.pausedReason}</span>
+        </div>
+      )}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        <Row label="Sent today" title="Sent today / today's effective cap (configured daily cap)">
+          {line.sentToday} / {line.effectiveCapNow}
+          {line.effectiveCapNow !== line.dailyCap && <span className="text-muted-foreground"> (cap {line.dailyCap})</span>}
+        </Row>
+        <Row label="Last 7 days">
+          {line.sent7d} sent ·{" "}
+          <span className={line.failed7d > 0 ? "font-medium text-red-600 dark:text-red-400" : "text-muted-foreground"}>
+            {line.failed7d} failed
+          </span>
+        </Row>
+        <Row label="Pending">{line.pendingCount}</Row>
+        {line.nextSendAt && <Row label="Next send">{fmtNextSend(line.nextSendAt, now)}</Row>}
+        <Row label="Window" ddClassName="whitespace-normal">
+          {daysLabel(line.sendDays)} · {fmtMinuteOfDay(line.sendStartMinute)}–{fmtMinuteOfDay(line.sendEndMinute)}{" "}
+          <span className="text-muted-foreground">{line.timeZone}</span>
+        </Row>
+      </dl>
+    </div>
+  );
+}
+
+function TailscaleInline({ device }: { device: PhoneDevice }) {
+  const tone: Tone =
+    device.tailscaleOnline === true ? "online" : device.tailscaleOnline === false ? "offline" : "unknown";
+  return (
+    <span className="inline-flex items-center gap-1" title={device.tailscaleName}>
+      <Dot tone={tone} className="size-1.5" />
+      Tailscale {TONE_LABEL[tone]}
+      {device.tailscaleIp && <span className="tabular-nums">· {device.tailscaleIp}</span>}
+    </span>
+  );
+}
+
+function ControlButton({ url }: { url: string }) {
+  return (
+    <Button asChild variant="outline" size="sm">
+      {/* Tailnet-only URL: opens on devices signed into Tailscale. */}
+      <a href={url} target="_blank" rel="noreferrer">
+        <MonitorSmartphone />
+        Control phone
+      </a>
+    </Button>
+  );
+}
+
+function BatteryBar({ value }: { value: number | null }) {
+  const v = value ?? 0;
+  const fill = v <= 1 ? "bg-red-500" : v === 2 ? "bg-amber-500" : "bg-emerald-500";
+  return (
+    <span aria-hidden className="inline-flex items-center gap-[2px] rounded-sm border border-border p-[2px]">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span key={n} className={cn("h-2.5 w-1.5 rounded-[1px]", value != null && n <= v ? fill : "bg-muted")} />
+      ))}
+    </span>
+  );
+}
+
+function SignalBars({ value }: { value: number | null }) {
+  const v = value ?? 0;
+  return (
+    <span aria-hidden className="inline-flex items-end gap-[2px]">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span
+          key={n}
+          className={cn("w-1 rounded-[1px]", value != null && n <= v ? "bg-foreground" : "bg-muted")}
+          style={{ height: `${3 + n * 2}px` }}
+        />
+      ))}
+    </span>
   );
 }
 
@@ -164,75 +466,59 @@ function HostCard({ host, now }: { host: ServerStatus["host"]; now: number }) {
       <Card className="p-4 gap-2">
         <div className="flex items-center gap-2">
           <Laptop className="size-4 text-muted-foreground" />
-          <span className="font-medium text-foreground">MacBook</span>
+          <span className="font-medium text-foreground">Bridge Mac</span>
         </div>
-        <p className="text-sm text-muted-foreground">
-          No host telemetry yet — the Mac bridge reports this after it&apos;s updated to v1.4.0. Bridge heartbeat
-          times below still work.
-        </p>
+        <p className="text-sm text-muted-foreground">No host telemetry reported yet.</p>
       </Card>
     );
   }
 
-  const disk = pickDisk(host.disks);
   const memUsed = Math.max(0, host.memTotalBytes - host.memFreeBytes);
   const memPct = host.memTotalBytes > 0 ? (memUsed / host.memTotalBytes) * 100 : 0;
-  const diskUsed = disk ? Math.max(0, disk.totalBytes - disk.freeBytes) : 0;
-  const diskPct = disk && disk.totalBytes > 0 ? (diskUsed / disk.totalBytes) * 100 : 0;
-  const loads: [string, number][] = [
-    ["1m", host.loadavg[0]],
-    ["5m", host.loadavg[1]],
-    ["15m", host.loadavg[2]],
-  ];
-  // No core count in the payload, so the bars are relative to the busiest
-  // average (and to 1.0, so an idle Mac doesn't look full).
-  const loadRef = Math.max(1, ...host.loadavg);
+  const tone = heartbeatTone(host.reportedAt, now);
 
   return (
     <Card className="p-4 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Laptop className="size-4 text-muted-foreground" />
-          <span className="font-medium text-foreground">MacBook · {host.hostname}</span>
+          <span className="font-medium text-foreground">{host.hostname}</span>
         </div>
-        <span className="text-xs text-muted-foreground" title={fmtAbsolute(host.collectedAt)}>
+        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title={fmtAbsolute(host.collectedAt)}>
+          <Dot tone={tone} />
           reported {fmtRelative(host.reportedAt ?? host.collectedAt, now)}
         </span>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-3">
         <div className="flex flex-col gap-1">
           <p className="text-xs text-muted-foreground">Uptime</p>
           <p className="text-sm font-medium tabular-nums text-foreground">{fmtDurationSec(host.uptimeSec)}</p>
         </div>
-
         <div className="flex flex-col gap-1">
-          <p className="text-xs text-muted-foreground">Load average</p>
-          <div className="flex flex-col gap-1">
-            {loads.map(([label, value]) => (
-              <div key={label} className="flex items-center gap-2">
-                <span className="w-6 text-[10px] uppercase tracking-wide text-muted-foreground">{label}</span>
-                <Bar pct={(value / loadRef) * 100} className="h-1 flex-1" />
-                <span className="w-10 text-right text-[11px] tabular-nums text-foreground">
-                  {Number.isFinite(value) ? value.toFixed(2) : "—"}
-                </span>
-              </div>
-            ))}
-          </div>
+          <p className="text-xs text-muted-foreground">Load (1m / 5m / 15m)</p>
+          <p className="text-sm font-medium tabular-nums text-foreground">
+            {host.loadavg.map((v) => (Number.isFinite(v) ? v.toFixed(2) : "—")).join(" / ")}
+          </p>
         </div>
-
-        <Gauge
-          label="Memory"
-          pct={memPct}
-          detail={`${fmtBytes(memUsed)} of ${fmtBytes(host.memTotalBytes)} used`}
-        />
-
-        <Gauge
-          label={disk ? `Disk ${disk.mount}` : "Disk"}
-          pct={diskPct}
-          detail={disk ? `${fmtBytes(diskUsed)} of ${fmtBytes(disk.totalBytes)} used` : "not reported"}
-        />
+        <Gauge label="Memory" pct={memPct} detail={`${fmtBytes(memUsed)} of ${fmtBytes(host.memTotalBytes)} used`} />
       </div>
+
+      {host.disks.length > 0 && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {host.disks.map((d) => {
+            const used = Math.max(0, d.totalBytes - d.freeBytes);
+            return (
+              <Gauge
+                key={d.mount}
+                label={`Disk ${d.mount}`}
+                pct={d.totalBytes > 0 ? (used / d.totalBytes) * 100 : 0}
+                detail={`${fmtBytes(used)} of ${fmtBytes(d.totalBytes)} used`}
+              />
+            );
+          })}
+        </div>
+      )}
 
       <div className="flex flex-col gap-2 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-5">
         <span className="flex flex-wrap items-center gap-1.5">
@@ -250,9 +536,7 @@ function HostCard({ host, now }: { host: ServerStatus["host"]; now: number }) {
           {host.tailscale ? (
             <>
               <span className="font-medium text-foreground">{host.tailscale.selfName ?? "—"}</span>
-              {host.tailscale.selfIp && (
-                <span className="tabular-nums text-muted-foreground">{host.tailscale.selfIp}</span>
-              )}
+              {host.tailscale.selfIp && <span className="tabular-nums text-muted-foreground">{host.tailscale.selfIp}</span>}
             </>
           ) : (
             <span className="text-muted-foreground">not reported</span>
@@ -263,290 +547,104 @@ function HostCard({ host, now }: { host: ServerStatus["host"]; now: number }) {
   );
 }
 
-/** The data volume if macOS reports it, else the biggest disk. */
-function pickDisk(disks: HostInfo["disks"]): HostInfo["disks"][number] | null {
-  if (disks.length === 0) return null;
-  const data = disks.find((d) => d.mount === "/System/Volumes/Data");
-  if (data) return data;
-  return disks.reduce((biggest, d) => (d.totalBytes > biggest.totalBytes ? d : biggest));
-}
-
-/* --------------------------------------------------------------- bridges */
-
-function BridgeCard({ line, now }: { line: LineStatus; now: number }) {
-  const tone = heartbeatTone(line.lastSeenAt, now);
-  const aliasCount = line.bridge.aliasCount ?? line.bridge.aliases.length;
-
-  return (
-    <Card className="p-4 gap-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate font-medium text-foreground">{line.macUser ?? line.deviceLabel ?? line.phone}</p>
-          <p className="truncate text-xs text-muted-foreground">
-            {line.phone}
-            {line.marketLabel && ` · ${line.marketLabel}`}
-          </p>
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <Dot tone={tone} />
-          {line.lastSeenAt ? TONE_LABEL[tone] : "never"}
-        </span>
-      </div>
-
-      {line.pausedReason && (
-        <div className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-          <span>{line.pausedReason}</span>
-        </div>
-      )}
-
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
-        <Row label="Heartbeat" title={line.lastSeenAt ? fmtAbsolute(line.lastSeenAt) : undefined}>
-          {fmtRelative(line.lastSeenAt, now)}
-        </Row>
-        <Row label="Bridge version">{line.bridge.version ?? "—"}</Row>
-        <Row label="Node">{line.bridge.node ?? "—"}</Row>
-        <Row label="Account">
-          <Ok value={line.bridge.accountOk} yes="OK" no="Failed" />
-        </Row>
-        <Row
-          label="Aliases"
-          title={line.bridge.aliases.length > 0 ? line.bridge.aliases.join(", ") : undefined}
-        >
-          {aliasCount}
-          {line.bridge.aliases.length > 0 && (
-            <span className="text-muted-foreground"> · {line.bridge.aliases.slice(0, 2).join(", ")}
-              {line.bridge.aliases.length > 2 ? ` +${line.bridge.aliases.length - 2}` : ""}
-            </span>
-          )}
-        </Row>
-        <Row label="chat.db" title="Whether the bridge can read Messages' database">
-          <Ok value={line.bridge.chatDbReadable} yes="Readable" no="Not readable" />
-        </Row>
-        <Row label="Max ROWID">
-          {line.bridge.maxRowId != null ? line.bridge.maxRowId.toLocaleString("en-US") : "—"}
-        </Row>
-        <Row label="Apple ID">{line.appleId ?? "—"}</Row>
-        <Row label="Auto-send">
-          <Badge
-            variant="secondary"
-            className={cn(
-              line.autoSend
-                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                : "bg-muted text-muted-foreground",
-            )}
-          >
-            {line.autoSend ? "On" : "Off"}
-          </Badge>
-        </Row>
-        <Row
-          label="Window"
-          ddClassName="whitespace-normal"
-          title={`${fmtMinuteOfDay(line.sendStartMinute)}–${fmtMinuteOfDay(line.sendEndMinute)} ${line.timeZone}`}
-        >
-          {daysLabel(line.sendDays)} · {fmtMinuteOfDay(line.sendStartMinute)}–{fmtMinuteOfDay(line.sendEndMinute)}{" "}
-          <span className="text-muted-foreground">{line.timeZone}</span>
-        </Row>
-        <Row label="Gaps" title="Minimum and maximum wait between texts">
-          {fmtDurationSec(line.minGapSeconds)}–{fmtDurationSec(line.maxGapSeconds)}
-        </Row>
-        <Row label="Cap" title="Today's effective cap / the configured daily cap">
-          {line.effectiveCapNow} / {line.dailyCap}
-        </Row>
-        <Row label="Sent today / 7d">
-          {line.sentToday} / {line.sent7d}
-        </Row>
-        <Row label="Failed 7d">
-          <span
-            className={cn(
-              line.failed7d > 0 ? "font-medium text-red-600 dark:text-red-400" : "text-muted-foreground",
-            )}
-          >
-            {line.failed7d}
-          </span>
-        </Row>
-        <Row label="Pending">{line.pendingCount}</Row>
-        <Row label="Queue" title="Queued texts · how old the queue snapshot is">
-          {line.queueLen} <span className="text-muted-foreground">· snapshot {fmtRelative(line.queueAt, now)}</span>
-        </Row>
-        <Row label="Next send">{fmtNextSend(line.nextSendAt, now)}</Row>
-      </dl>
-    </Card>
-  );
-}
-
-/* ------------------------------------------------------------------ macs */
-
-function MacCard({ mac, now }: { mac: MacServer; now: number }) {
+function MacRow({ mac, now }: { mac: MacServer; now: number }) {
   const tone: Tone = mac.tailscaleOnline === true ? "online" : mac.tailscaleOnline === false ? "offline" : "unknown";
   const Icon = mac.id.includes("imac") ? Monitor : Laptop;
+  const n = mac.linePhones.length;
   return (
-    <Card className="p-4 gap-3">
+    <Card className="p-3 gap-1.5">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <Icon className="size-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0">
-            <p className="truncate font-medium text-foreground">{mac.label}</p>
-            <p className="truncate text-xs text-muted-foreground">
-              {mac.tailscaleName} · {mac.tailscaleIp}
-            </p>
-          </div>
+          <span className="truncate text-sm font-medium text-foreground">{mac.label}</span>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <span
+          className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+          title={mac.tailscaleLastSeenAt ? fmtAbsolute(mac.tailscaleLastSeenAt) : undefined}
+        >
           <Dot tone={tone} />
-          {TONE_LABEL[tone]}
+          {tone === "online" ? "online" : `seen ${fmtRelative(mac.tailscaleLastSeenAt, now)}`}
         </span>
       </div>
-
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
-        <Row label="Last seen" title={mac.tailscaleLastSeenAt ? fmtAbsolute(mac.tailscaleLastSeenAt) : undefined}>
-          {mac.tailscaleLastSeenAt ? fmtRelative(mac.tailscaleLastSeenAt, now) : "unknown"}
-        </Row>
-        <Row label="Runs" ddClassName="whitespace-normal">
-          {mac.role}
-        </Row>
-        <Row label="Bridge users">{mac.bridgeUsers.length > 0 ? mac.bridgeUsers.join(", ") : "none"}</Row>
-      </dl>
+      <p className="text-xs text-muted-foreground">{mac.role}</p>
+      <p className="text-[11px] text-muted-foreground">
+        <span className="tabular-nums">
+          {mac.tailscaleName} · {mac.tailscaleIp}
+        </span>{" "}
+        · {n} line{n === 1 ? "" : "s"}
+        {n > 0 && `: ${mac.linePhones.map(fmtPhone).join(", ")}`}
+      </p>
     </Card>
   );
 }
 
-/* ---------------------------------------------------------------- phones */
+/* ---------------------------------------------------------- other phones */
 
-function PhoneCard({ device, now }: { device: PhoneDevice; now: number }) {
-  const tone: Tone =
-    device.tailscaleOnline === true ? "online" : device.tailscaleOnline === false ? "offline" : "unknown";
-
-  const serialLast4 = device.usbSerial ? device.usbSerial.slice(-4) : null;
-  const usbConnected = device.usbConnected === true;
-  const usbText = usbConnected
-    ? `Connected to MacBook${device.usbName ? ` (${device.usbName}${serialLast4 ? `, serial …${serialLast4}` : ""})` : ""}`
-    : device.usbConnected === false
-      ? "Not connected to MacBook"
-      : "Unknown";
-  const usbTone: Tone = usbConnected ? "online" : device.usbConnected === false ? "offline" : "unknown";
-
+function OtherPhoneRow({ device, now }: { device: PhoneDevice; now: number }) {
   return (
-    <Card className="p-4 gap-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Smartphone className="size-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0">
-            <p className="truncate font-medium text-foreground">{device.label}</p>
-            <p className="truncate text-xs text-muted-foreground">
-              {device.tailscaleName}
-              {device.tailscaleIp && ` · ${device.tailscaleIp}`}
-            </p>
-          </div>
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <Dot tone={tone} />
-          {TONE_LABEL[tone]}
-        </span>
-      </div>
-
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
-        <Row label="Last seen" title={device.tailscaleLastSeenAt ? fmtAbsolute(device.tailscaleLastSeenAt) : undefined}>
-          {device.tailscaleLastSeenAt ? fmtRelative(device.tailscaleLastSeenAt, now) : "unknown"}
-        </Row>
-        <Row label="OS">{device.tailscaleOs ?? "unknown"}</Row>
-        <Row label="USB" ddClassName="whitespace-normal">
-          <span
-            className={cn(
-              usbTone === "online"
-                ? "font-medium text-emerald-600 dark:text-emerald-400"
-                : "text-muted-foreground",
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 last:border-0">
+      <div className="flex min-w-0 items-start gap-2">
+        <Smartphone className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-foreground">{device.label}</p>
+          <p className="text-xs text-muted-foreground">
+            {device.numbers.length > 0
+              ? device.numbers.map((n) => `${n.label} ${n.phone ? fmtPhone(n.phone) : (n.note ?? "")}`.trim()).join(" · ")
+              : "No numbers assigned"}
+          </p>
+          <p className="flex flex-wrap gap-x-3 text-[11px] text-muted-foreground">
+            <TailscaleInline device={device} />
+            {device.tailscaleOnline === false && device.tailscaleLastSeenAt && (
+              <span>seen {fmtRelative(device.tailscaleLastSeenAt, now)}</span>
             )}
-          >
-            {usbText}
-          </span>
-        </Row>
-      </dl>
-
-      <div className="flex flex-col gap-1">
-        <p className="text-xs font-medium text-foreground">Assigned numbers</p>
-        {device.numbers.length === 0 ? (
-          <p className="text-xs text-muted-foreground">None assigned.</p>
-        ) : (
-          <ul className="flex flex-col gap-1 text-xs">
-            {device.numbers.map((number, i) => (
-              <li key={`${number.label}-${i}`} className="flex flex-wrap items-baseline gap-x-2">
-                <span className="font-medium text-foreground">{number.label}</span>
-                <span className="tabular-nums text-foreground">{number.phone ?? number.note ?? "—"}</span>
-                {number.phone && number.note && (
-                  <span className="text-muted-foreground">{number.note}</span>
-                )}
-                {number.appleId && <span className="truncate text-muted-foreground">{number.appleId}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
+            <span>USB {device.usbConnected == null ? "unknown" : device.usbConnected ? "connected" : "no"}</span>
+          </p>
+        </div>
       </div>
-
-      {device.controlUrl && (
-        <Button asChild variant="outline" size="sm" className="self-start">
-          {/* Tailnet-only URL: opens on devices signed into Tailscale. */}
-          <a href={device.controlUrl} target="_blank" rel="noreferrer">
-            <MonitorSmartphone />
-            Control phone
-          </a>
-        </Button>
-      )}
-    </Card>
+      {device.controlUrl && <ControlButton url={device.controlUrl} />}
+    </div>
   );
 }
 
 /* --------------------------------------------------------------- tailnet */
 
-function TailnetTable({ peers, now }: { peers: ServerStatus["tailnet"]; now: number }) {
-  if (peers.length === 0) {
-    return (
-      <Card className="p-4">
-        <p className="text-sm text-muted-foreground">No Tailscale data reported by the Mac yet.</p>
-      </Card>
-    );
-  }
-
+function TailnetSection({ peers, now }: { peers: TailscalePeer[]; now: number }) {
+  const online = peers.filter((p) => p.online).length;
   return (
-    <Card className="p-0 gap-0 overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="text-xs text-muted-foreground">
-          <tr className="border-b">
-            <th className="px-4 py-2 text-left font-medium">Device</th>
-            <th className="px-2 py-2 text-left font-medium">IP</th>
-            <th className="px-2 py-2 text-left font-medium">OS</th>
-            <th className="px-2 py-2 text-left font-medium">Status</th>
-            <th className="px-4 py-2 text-right font-medium">Last seen</th>
-          </tr>
-        </thead>
-        <tbody>
+    <details className="group flex flex-col gap-2">
+      <summary className="flex cursor-pointer list-none items-baseline gap-2 select-none">
+        <h2 className="text-sm font-medium text-foreground">Tailnet</h2>
+        <span className="text-xs text-muted-foreground">
+          {peers.length} peer{peers.length === 1 ? "" : "s"} · {online} online
+        </span>
+        <span className="text-xs text-muted-foreground group-open:hidden">show</span>
+        <span className="hidden text-xs text-muted-foreground group-open:inline">hide</span>
+      </summary>
+      {peers.length === 0 ? (
+        <Card className="mt-2 p-4">
+          <p className="text-sm text-muted-foreground">No Tailscale data reported by the Mac yet.</p>
+        </Card>
+      ) : (
+        <Card className="mt-2 p-0 gap-0">
           {peers.map((peer) => (
-            <tr key={peer.name} className="border-b last:border-0">
-              <td className="px-4 py-2 font-medium text-foreground">{peer.name}</td>
-              <td className="px-2 py-2 text-xs tabular-nums text-muted-foreground">
-                {peer.ips.length > 0 ? peer.ips.join(", ") : "—"}
-              </td>
-              <td className="px-2 py-2 text-xs text-muted-foreground">{peer.os ?? "—"}</td>
-              <td className="px-2 py-2">
-                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Dot tone={peer.online ? "online" : "offline"} />
-                  {peer.online ? "online" : "offline"}
-                </span>
-              </td>
-              <td className="px-4 py-2 text-right text-xs text-muted-foreground">
-                {peer.lastSeenAt ? (
-                  <>
-                    {fmtAbsolute(peer.lastSeenAt)} <span className="opacity-70">· {fmtRelative(peer.lastSeenAt, now)}</span>
-                  </>
-                ) : (
-                  "never"
-                )}
-              </td>
-            </tr>
+            <div
+              key={peer.name}
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 border-b px-4 py-2 text-xs last:border-0"
+            >
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <Dot tone={peer.online ? "online" : "offline"} />
+                <span className="truncate font-medium text-foreground">{peer.name}</span>
+                <span className="tabular-nums text-muted-foreground">{peer.ips[0] ?? "—"}</span>
+                {peer.os && <span className="text-muted-foreground">{peer.os}</span>}
+              </span>
+              <span className="text-muted-foreground" title={peer.lastSeenAt ? fmtAbsolute(peer.lastSeenAt) : undefined}>
+                {peer.online ? "online" : peer.lastSeenAt ? `seen ${fmtRelative(peer.lastSeenAt, now)}` : "never seen"}
+              </span>
+            </div>
           ))}
-        </tbody>
-      </table>
-    </Card>
+        </Card>
+      )}
+    </details>
   );
 }
 
@@ -633,16 +731,6 @@ function Chip({ children }: { children: ReactNode }) {
   return (
     <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-foreground">
       {children}
-    </span>
-  );
-}
-
-/** Tri-state OK: green when true, red when false, "unknown" when null. */
-function Ok({ value, yes, no }: { value: boolean | null; yes: string; no: string }) {
-  if (value == null) return <span className="text-muted-foreground">unknown</span>;
-  return (
-    <span className={cn("font-medium", value ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400")}>
-      {value ? yes : no}
     </span>
   );
 }
@@ -735,7 +823,22 @@ function daysLabel(days: number[]): string {
   return unique.map((d) => DAY_LABELS[d]).join(", ");
 }
 
-/** How a bridge's heartbeat reads right now. */
+/** "+19168204640" → "+1 916-820-4640"; anything else is returned as-is. */
+function fmtPhone(phone: string): string {
+  const d = phone.replace(/\D/g, "");
+  const ten = d.length === 11 && d.startsWith("1") ? d.slice(1) : d.length === 10 ? d : null;
+  if (!ten) return phone;
+  return `+1 ${ten.slice(0, 3)}-${ten.slice(3, 6)}-${ten.slice(6)}`;
+}
+
+/** "6:22 PM" — for the link timeline. */
+function fmtClock(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "—";
+  return new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+/** How a heartbeat reads right now. */
 function heartbeatTone(iso: string | null, now: number): Tone {
   if (!iso) return "offline";
   const t = Date.parse(iso);
