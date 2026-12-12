@@ -245,7 +245,14 @@ final class InboxStore {
             // answer; keep it on screen until its outbox row arrives.
             if let current = thread, current.lineId == line, current.handle == handle {
                 for bubble in current.messages where bubble.id.hasPrefix("optimistic-") {
-                    let queued = loaded.messages.contains { $0.pending && $0.body == bubble.body }
+                    // Taken over by the server's pending row — or already sent:
+                    // the Bluetooth bridge often sends within seconds, before
+                    // this refresh ever sees the row pending (2026-12-11).
+                    let typedAt = bubble.sentDate ?? Date()
+                    let queued = loaded.messages.contains {
+                        $0.direction == "out" && $0.body == bubble.body
+                            && ($0.pending || ($0.sentDate ?? .distantPast) >= typedAt.addingTimeInterval(-60))
+                    }
                     if !queued, !loaded.messages.contains(where: { $0.id == bubble.id }) {
                         loaded.messages.append(bubble)
                     }
