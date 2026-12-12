@@ -539,3 +539,36 @@ which never counts toward the auto-pause). Inbound messages and delivered
 outbound rows count; an undelivered outbound attempt (error 22 / SMS code 4)
 does not, so a transport failure the line can now retry isn't mistaken for a
 previous conversation.
+
+---
+
+## Bluetooth MAP bridge (`map-bridge.mjs` + `mapd/`)
+
+Since 2026-12-11 the lines run on Bluetooth instead of Messages: the Mac
+drives each line's iPhone over Bluetooth MAP, so texts leave from the phone
+and no Apple ID is needed on the Mac. One `map-bridge.mjs` per line, each
+spawning one `mapd` (Swift, IOBluetooth) for its phone. Same server API as
+`bridge.mjs`. See docs/AGENT-GUIDE.md ("Bluetooth MAP bridge") for the
+behaviour and limits.
+
+Install on the phone-control user (e.g. `phonectl`):
+
+```bash
+mkdir -p ~/leadfinder-bridge/mapd
+# copy map-bridge.mjs, lib/, mapd/ there, plus Node 22 at ~/leadfinder-bridge/node
+cd ~/leadfinder-bridge/mapd && swiftc -O mapd.swift -o mapd
+cat > ~/.leadfinder-map-sac.json <<'JSON'
+{
+  "url": "https://gallery.lukashahn.art",
+  "token": "LINE_TOKEN",
+  "expectedPhone": "+19168204640",
+  "btAddress": "E8-A7-30-12-CF-D3",
+  "mapdPath": "/Users/phonectl/leadfinder-bridge/mapd/mapd",
+  "historySince": "2026-12-12T02:14:30Z"
+}
+JSON
+./install-map-line.sh sac      # LaunchAgent com.leadfinder.map-bridge.sac
+```
+
+`node map-bridge.mjs --config <file> --once --dry-run` connects, heartbeats
+and logs without fetching jobs or sending. Tests: `node --test 'test/*.test.mjs'`.

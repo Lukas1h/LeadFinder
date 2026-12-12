@@ -1048,6 +1048,40 @@ or test-send to an agent without his explicit ask).
   once when a switched-on line's Mac is quiet for 15 min in sending hours. `paused_reason` stops it
   until cleared: 3 failed sends in a row with a Mac-side error, 8 undelivered
   in a row, or the Mac signed into the wrong account.
+- **Bluetooth MAP bridge — what runs the 916 and 971 since 2026-12-11.** The
+  Mac no longer sends through Messages: it drives each line's **iPhone over
+  Bluetooth MAP** (the car-kit message profile), so texts leave from the
+  phone itself and no Apple ID is signed in on the Mac. All of it runs as the
+  macOS user `phonectl` on `macbook-server` (sac01/pdx01 are retired and logged
+  out; their tokens were rotated, so they get 401s). Per line: a LaunchAgent
+  `com.leadfinder.map-bridge.<sac|pdx>` runs `node map-bridge.mjs --config
+  ~/.leadfinder-map-<line>.json` (`bridge/imessage/map-bridge.mjs`, version
+  `map-1.x`, same `/api/bridge/v1/*` contract and token auth as below), which
+  spawns `mapd` (`bridge/imessage/mapd/mapd.swift`, IOBluetooth) for that
+  phone: 916 → iPhone 12 Pro `E8-A7-30-12-CF-D3`, 971 → iPhone SE 2
+  `60-7E-C9-C0-A1-48`, MAP on RFCOMM channel 2. Install/reload with
+  `~/leadfinder-bridge/mapd/install-map-line.sh <line>`; logs in
+  `~/Library/Logs/leadfinder-map-<line>.log`. Behaviour and limits:
+  heartbeat always says `accountOk: true` (a Bluetooth drop must not pause the
+  line) and reports `info.transport = "bluetooth-map"` and
+  `info.phoneConnected`; `next` is only polled while the phone is connected;
+  the phone only acknowledges *accepting* a text, not delivery (the SE 2 once
+  accepted texts it never sent); MAP cannot tell iMessage from SMS
+  (`service` is null on these rows); attachments are refused ("attachments not
+  supported over Bluetooth"); there is no Messages-history check before cold
+  texts. Inbound is live (mapd checks the inbox every 3 s); on connect some
+  iPhones also hand over recent inbox history (`initial` events), which is
+  uploaded only if newer than the bridge's last heartbeat (first run:
+  `historySince` in the config), so nothing already ingested is duplicated.
+  Guids are `map-out:<outboxId>:<i>` / `map-in:<sha1>`. Pairing a new phone:
+  pair it with the Mac (the system pairing popup must be accepted on the Mac's
+  screen, or by `IOBluetoothDevicePair` from a logged-in session), make one MAP
+  connect attempt (iOS answers Forbidden), then turn on **Show Notifications**
+  for the Mac under the phone's Bluetooth settings — the toggle only appears
+  after that first attempt. Classic Bluetooth allows ~7 links per Mac, so plan
+  3–5 phones per Mac. The Mac must auto-login `phonectl` (the LaunchAgents and
+  the Tailscale app live in that session). The older Messages-based bridge
+  below is kept for reference.
 - **Bridge** (`bridge/imessage/`, Node, no deps, LaunchAgent): runs as the
   line's macOS user, only calls out to `/api/bridge/v1/*` with the line's
   token (`imessage_lines.token_hash` = sha256; `lib/autoOutreach/bridgeAuth.ts`).
