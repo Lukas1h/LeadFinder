@@ -1072,7 +1072,11 @@ or test-send to an agent without his explicit ask).
   iPhone SE 2 (Red Pocket eSIM, Apple ID lukas@lukashahn.art); the 16e keeps
   only the personal 541 and must not forward SMS to pdx01. The phones and
   their numbers are listed in `PHONE_REGISTRY` (`lib/serverStatus/data.ts`)
-  for the /server page. A phone's `controlUrl` adds a "Control phone" button
+  for the /server page, and the Mac servers in `MAC_REGISTRY` (MacBook Pro
+  `macbook-server` 100.71.58.44 with the bridges; iMac `imac-server`
+  100.113.63.78, nothing running yet as of 2026-12-11). Only a Mac running a
+  bridge sends telemetry; the others show their Tailscale status from the
+  peer list the MacBook reports. A phone's `controlUrl` adds a "Control phone" button
   there: a WebDriverAgent page (live screen, tap/swipe/type) served on the
   MacBook by the macOS user `phonectl` (root LaunchDaemon
   `com.leadfinder.phonectl`, `~/wda/control/run.sh`), Tailscale IP only. The

@@ -108,11 +108,26 @@ export interface PhoneDevice {
   controlUrl: string | null;
 }
 
+export interface MacServer {
+  id: string;
+  label: string;
+  tailscaleName: string;
+  tailscaleIp: string;
+  /** What runs on it, in plain words. */
+  role: string;
+  /** Bridge users (macOS users) running a line on it, from the heartbeats. */
+  bridgeUsers: string[];
+  tailscaleOnline: boolean | null;
+  tailscaleLastSeenAt: string | null;
+  tailscaleOs: string | null;
+}
+
 export interface ServerStatus {
   generatedAt: string;
   host: (HostInfo & { reportedAt: string | null }) | null;
   lines: LineStatus[];
   phones: PhoneDevice[];
+  macs: MacServer[];
   tailnet: TailscalePeer[];
 }
 
@@ -148,6 +163,29 @@ function sameUsbSerial(a: string, b: string): boolean {
   const norm = (s: string) => s.replace(/[^0-9a-z]/gi, "").toUpperCase();
   return norm(a) === norm(b);
 }
+
+/**
+ * The Hahn Media Mac servers. Only a Mac running a bridge reports telemetry,
+ * so the others are known from the tailnet peer list the MacBook reports.
+ */
+const MAC_REGISTRY: { id: string; label: string; tailscaleName: string; tailscaleIp: string; role: string; hostname: string | null }[] = [
+  {
+    id: "macbook-server",
+    label: "MacBook Pro",
+    tailscaleName: "macbook-server",
+    tailscaleIp: "100.71.58.44",
+    role: "iMessage bridges (sac01, pdx01) and phone control (phonectl)",
+    hostname: "Lukass-MacBook-Pro.local",
+  },
+  {
+    id: "imac-server",
+    label: "iMac",
+    tailscaleName: "imac-server",
+    tailscaleIp: "100.113.63.78",
+    role: "Nothing running yet",
+    hostname: null,
+  },
+];
 
 const PHONE_REGISTRY: PhoneRegistryEntry[] = [
   {
@@ -456,11 +494,33 @@ export async function getServerStatus(): Promise<ServerStatus> {
     };
   });
 
+  const macs: MacServer[] = MAC_REGISTRY.map((entry) => {
+    const isSelf = host?.tailscale?.selfName === entry.tailscaleName;
+    const peer = tailnet.find((p) => p.name === entry.tailscaleName || p.ips.includes(entry.tailscaleIp));
+    const bridgeUsers = lines
+      .filter((line) => entry.hostname != null && line.bridge.host?.hostname === entry.hostname)
+      .map((line) => line.macUser)
+      .filter((user): user is string => user != null);
+    return {
+      id: entry.id,
+      label: entry.label,
+      tailscaleName: entry.tailscaleName,
+      tailscaleIp: entry.tailscaleIp,
+      role: entry.role,
+      bridgeUsers,
+      // The reporting Mac isn't in its own peer list; it's online if it reported.
+      tailscaleOnline: isSelf ? true : peer ? peer.online : null,
+      tailscaleLastSeenAt: isSelf ? (host?.reportedAt ?? null) : (peer?.lastSeenAt ?? null),
+      tailscaleOs: isSelf ? "macOS" : (peer?.os ?? null),
+    };
+  });
+
   return {
     generatedAt: now.toISOString(),
     host,
     lines,
     phones,
+    macs,
     tailnet,
   };
 }

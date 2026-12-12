@@ -2,8 +2,8 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Laptop, MonitorSmartphone, Smartphone, Users, Wifi } from "lucide-react";
-import type { HostInfo, LineStatus, PhoneDevice, ServerStatus } from "@/lib/serverStatus/data";
+import { AlertTriangle, Laptop, Monitor, MonitorSmartphone, Smartphone, Users, Wifi } from "lucide-react";
+import type { HostInfo, LineStatus, MacServer, PhoneDevice, ServerStatus } from "@/lib/serverStatus/data";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -110,6 +110,14 @@ export function ServerDashboard({ status }: { status: ServerStatus }) {
           )}
         </div>
       </header>
+
+      <Section title="Mac servers" hint={`${status.macs.length} ${status.macs.length === 1 ? "Mac" : "Macs"}`}>
+        <div className="grid gap-4 md:grid-cols-2">
+          {status.macs.map((mac) => (
+            <MacCard key={mac.id} mac={mac} now={nowMs} />
+          ))}
+        </div>
+      </Section>
 
       <HostCard host={status.host} now={nowMs} />
 
@@ -362,6 +370,42 @@ function BridgeCard({ line, now }: { line: LineStatus; now: number }) {
           {line.queueLen} <span className="text-muted-foreground">· snapshot {fmtRelative(line.queueAt, now)}</span>
         </Row>
         <Row label="Next send">{fmtNextSend(line.nextSendAt, now)}</Row>
+      </dl>
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ macs */
+
+function MacCard({ mac, now }: { mac: MacServer; now: number }) {
+  const tone: Tone = mac.tailscaleOnline === true ? "online" : mac.tailscaleOnline === false ? "offline" : "unknown";
+  const Icon = mac.id.includes("imac") ? Monitor : Laptop;
+  return (
+    <Card className="p-4 gap-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Icon className="size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0">
+            <p className="truncate font-medium text-foreground">{mac.label}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {mac.tailscaleName} · {mac.tailscaleIp}
+            </p>
+          </div>
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <Dot tone={tone} />
+          {TONE_LABEL[tone]}
+        </span>
+      </div>
+
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
+        <Row label="Last seen" title={mac.tailscaleLastSeenAt ? fmtAbsolute(mac.tailscaleLastSeenAt) : undefined}>
+          {mac.tailscaleLastSeenAt ? fmtRelative(mac.tailscaleLastSeenAt, now) : "unknown"}
+        </Row>
+        <Row label="Runs" ddClassName="whitespace-normal">
+          {mac.role}
+        </Row>
+        <Row label="Bridge users">{mac.bridgeUsers.length > 0 ? mac.bridgeUsers.join(", ") : "none"}</Row>
       </dl>
     </Card>
   );
