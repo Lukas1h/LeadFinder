@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { imessageLines } from "@/db/schema";
 import { dispatchDueRuns } from "@/lib/autoReply/dispatch";
 import { isInWindow } from "@/lib/autoOutreach/pacing";
-import { notifyLineOffline } from "@/lib/push";
+import { isBluetoothLine, phoneAlertsFor } from "@/lib/autoOutreach/phoneAlerts";
+import { notifyLineOffline, notifyLinePhone } from "@/lib/push";
 
 /** A Mac quiet this long is offline (it heartbeats every 60 s). */
 const OFFLINE_AFTER_MS = 15 * 60 * 1000;
@@ -33,14 +33,30 @@ export async function GET(request: NextRequest) {
     console.error("auto-reply dispatch failed", err);
   }
 
-  const lines = await db.select().from(imessageLines).where(eq(imessageLines.autoSend, true));
+  // Bluetooth (MAP) lines: phone/bridge alerts for every line, paused or not
+  // (lib/autoOutreach/phoneAlerts.ts). They replace the Mac-offline push below.
+  const allLines = await db.select().from(imessageLines);
+  const phoneAlerts: string[] = [];
+  for (const line of allLines) {
+    for (const alert of phoneAlertsFor(line, now)) {
+      try {
+        await notifyLinePhone(alert.title, alert.body);
+        phoneAlerts.push(`${line.phone}: ${alert.title}`);
+      } catch (err) {
+        console.error("line phone alert failed", line.phone, err);
+      }
+    }
+  }
+
+  const lines = allLines.filter((line) => line.autoSend);
   const notified: string[] = [];
   for (const line of lines) {
+    if (isBluetoothLine(line.lastSeenInfo)) continue;
     if (line.pausedReason || !line.lastSeenAt || !isInWindow(line, now)) continue;
     const quietMs = now.getTime() - line.lastSeenAt.getTime();
     if (quietMs < OFFLINE_AFTER_MS || quietMs >= OFFLINE_AFTER_MS + NOTIFY_BAND_MS) continue;
     await notifyLineOffline(line.phone, line.lastSeenAt, line.timeZone);
     notified.push(line.phone);
   }
-  return NextResponse.json({ checked: lines.length, notified, autoReplies });
+  return NextResponse.json({ checked: lines.length, notified, phoneAlerts, autoReplies });
 }

@@ -702,7 +702,7 @@ test("loadConfig validates a line and derives the default state path", async () 
     const configPath = writeConfig(dir);
     const config = await loadConfig(configPath);
 
-    assert.equal(MAP_BRIDGE_VERSION, "map-1.1.0");
+    assert.equal(MAP_BRIDGE_VERSION, "map-1.2.0");
     assert.equal(config.url, "https://example.test");
     assert.equal(config.expectedPhone, EXPECTED_PHONE);
     assert.equal(config.btAddress, "E8-A7-30-12-CF-D3");

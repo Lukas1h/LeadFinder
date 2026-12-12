@@ -31,7 +31,9 @@ export type PushKind =
   | "contact-saved"
   // Back on (Lukas, 2026-12-09): an agent tapped Book a shoot, and a sending Mac went offline.
   | "book-shoot"
-  | "line-offline";
+  | "line-offline"
+  // 2026-12-11: a Bluetooth line's phone dropped off, has the wrong number or a low battery.
+  | "line-phone";
 
 export interface PushPayload {
   title: string;
@@ -52,6 +54,7 @@ const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set([
   "contact-saved",
   "book-shoot",
   "line-offline",
+  "line-phone",
 ]);
 
 /**
@@ -292,6 +295,11 @@ export async function notifyAutoReplyGoingOut(args: AutoReplyGoingOutNotice): Pr
     body: `${args.agentName}: ${args.preview}`,
     url: args.url,
   });
+}
+
+/** A Bluetooth line's phone or bridge needs a look (lib/autoOutreach/phoneAlerts.ts). */
+export async function notifyLinePhone(title: string, body: string): Promise<void> {
+  await broadcast({ kind: "line-phone", title, body, url: "/server" });
 }
 
 /** An automated line's Mac stopped checking in during sending hours (cron/imessage-lines). */

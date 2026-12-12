@@ -1083,8 +1083,19 @@ or test-send to an agent without his explicit ask).
   iOS dropped both phones' links and the process never reconnected
   (2026-12-11). A watchdog restarts `mapd` after 3 min disconnected. The
   heartbeat carries `info.bluetooth` (connectedSince, lastDisconnectAt,
-  disconnects24h, last 20 events) and `info.phone`; `/server`
-  (`lib/serverStatus/data.ts`) shows one card per line built from them.
+  disconnects24h, last 20 events) and `info.phone` (plus
+  `numberMismatchSince` / `batteryLowSince`, when a wrong number or ≤1/5
+  battery began); `/server` (`lib/serverStatus/data.ts`) shows one card per
+  line built from them. **Alerts** (`lib/autoOutreach/phoneAlerts.ts`, run by
+  `/api/cron/imessage-lines` every 5 min, push kind `line-phone`, opens
+  /server): bridge heartbeat quiet 15 min, phone off Bluetooth 15 min, phone
+  reports a number that isn't the line, battery ≤1/5 — each once per
+  occurrence (the cron pushes only while the problem's age is inside one
+  5-minute band, so no alert state is stored), for every Bluetooth line,
+  paused or not, any hour. The old "Mac offline" push now skips Bluetooth
+  lines. **Delivery:** iOS moves a pushed text from the MAP `outbox` folder to
+  `sent` (`sent="yes"`) within ~3 s, but on 2026-12-11 it did so for an SE 2
+  text too, so "sent" may only mean Messages took it.
   Pairing a new phone:
   pair it with the Mac (the system pairing popup must be accepted on the Mac's
   screen, or by `IOBluetoothDevicePair` from a logged-in session), make one MAP

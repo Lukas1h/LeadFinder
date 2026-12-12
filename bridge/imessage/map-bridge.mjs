@@ -43,7 +43,7 @@ import {
   truncateBody,
 } from "./lib/map-messages.mjs";
 
-export const MAP_BRIDGE_VERSION = "map-1.1.0";
+export const MAP_BRIDGE_VERSION = "map-1.2.0";
 
 const HEARTBEAT_MS = 60_000;
 /** Hands-Free battery/signal read (`mapd --snapshot`), only while idle and connected. */
@@ -563,6 +563,10 @@ export async function runBridge({
   let lastDisconnectAt = null;
   const btEvents = [];
   let phoneSnapshot = null;
+  // When a problem the phone reports began (null = fine), so the server's
+  // 5-minute alert cron can push once per occurrence.
+  let numberMismatchSince = null;
+  let batteryLowSince = null;
 
   function recordBtEvent(connected, error) {
     btEvents.push({ at: new Date().toISOString(), connected, ...(error ? { error } : {}) });
@@ -886,6 +890,12 @@ export async function runBridge({
       number,
       numberMatches: number ? number === config.expectedPhone : null,
     };
+    const nowIso = phoneSnapshot.at;
+    numberMismatchSince = phoneSnapshot.numberMatches === false ? (numberMismatchSince ?? nowIso) : null;
+    batteryLowSince =
+      phoneSnapshot.battery !== null && phoneSnapshot.battery <= 1 ? (batteryLowSince ?? nowIso) : null;
+    phoneSnapshot.numberMismatchSince = numberMismatchSince;
+    phoneSnapshot.batteryLowSince = batteryLowSince;
     if (phoneSnapshot.numberMatches === false) {
       log.warn(`phone: reports number ${maskHandle(number)}, not the line's ${maskHandle(config.expectedPhone)}`);
     }
