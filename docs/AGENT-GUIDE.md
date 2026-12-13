@@ -1105,6 +1105,30 @@ or test-send to an agent without his explicit ask).
   3–5 phones per Mac. The Mac must auto-login `phonectl` (the LaunchAgents and
   the Tailscale app live in that session). The older Messages-based bridge
   below is kept for reference.
+- **Phone hub (`bridge/hub/`, since 2026-12-13) — the phone Mac's one
+  supervisor.** Spec: `bridge/hub/SPEC.md`. A Node LaunchAgent
+  `com.leadfinder.phonehub` on `imac-server` (user `lukashahn`, config
+  `~/.leadfinder-hub/config.json`) that, per USB iPhone: keeps WebDriverAgent
+  plus its usbmux forwards up (USB only, no Wi-Fi mode; restart with backoff),
+  re-signs and reinstalls free-Apple-ID WebDriverAgent builds nightly at 01:00
+  (plumesign + rcodesign), reads battery over USB, checks the Bluetooth link
+  (`btctl`) and each line's MAP link (map-bridge ≥ map-1.3.0 writes
+  `~/.leadfinder-map-<line>-status.json`), and can restart a line's
+  map-bridge. It never sends texts; the map-bridge LaunchAgents still do. It
+  serves a wall dashboard on port 8790 (localhost + Tailscale IP): one column
+  per phone with the live screen, controls, the line's queue and stats; an
+  unknown USB phone can be adopted there. Every 60 s it POSTs
+  `/api/hub/v1/report` (token per Mac: `phone_hosts.token_hash`), which stores
+  `last_report`, fills `phones.udid/model/ios_version/host_id`, and answers
+  with each phone's line/market (and, only while the dashboard is open, the
+  queue: outbox rows + the first 10 `queue_snapshot` entries sliced in SQL).
+  Alerts (re-sign failed, WDA down 10 min, bridge down, MAP down while
+  Bluetooth is up, profile expiring) go to `/api/hub/v1/alert` → push kind
+  `phone-hub`, once per occurrence (6 h per key). **Phones ↔ markets:**
+  `phones.line_id` is the number the phone carries and the line's
+  `market_key` its market; both are set from the phone cards on /server
+  (`app/server/actions.ts`). The card's Control phone button opens the hub
+  dashboard at `#<phone id>`.
 - **Bridge** (`bridge/imessage/`, Node, no deps, LaunchAgent): runs as the
   line's macOS user, only calls out to `/api/bridge/v1/*` with the line's
   token (`imessage_lines.token_hash` = sha256; `lib/autoOutreach/bridgeAuth.ts`).
@@ -1127,9 +1151,9 @@ or test-send to an agent without his explicit ask).
   from 971); each line's relay iPhone must carry only that line (the
   Sacramento 12 Pro pattern). Since 2026-12-10 the 971 is on its own
   iPhone SE 2 (Red Pocket eSIM, Apple ID lukas@lukashahn.art); the 16e keeps
-  only the personal 541 and must not forward SMS to pdx01. The phones and
-  their numbers are listed in `PHONE_REGISTRY` (`lib/serverStatus/data.ts`)
-  for the /server page, and the Mac servers in `MAC_REGISTRY` (MacBook Pro
+  only the personal 541 and must not forward SMS to pdx01. The phones are
+  rows in the `phones` table (since 2026-12-13; see "Phone hub" below), and
+  the Mac servers in `MAC_REGISTRY` (`lib/serverStatus/data.ts`) (MacBook Pro
   `macbook-server` 100.71.58.44 with the bridges; iMac `imac-server`
   100.113.63.78, nothing running yet as of 2026-12-11). Only a Mac running a
   bridge sends telemetry; the others show their Tailscale status from the

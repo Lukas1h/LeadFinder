@@ -2308,3 +2308,50 @@ export const replyRuns = pgTable("reply_runs", {
 });
 
 export type ReplyRun = typeof replyRuns.$inferSelect;
+
+// A Mac running the phone hub (bridge/hub/): the one process that keeps each
+// plugged-in iPhone's WebDriverAgent, USB forwards, Bluetooth/MAP bridges and
+// nightly re-sign healthy. It reports every minute to /api/hub/v1/report with
+// its own token (sha256 in token_hash). last_report is the whole report
+// (bridge/hub/SPEC.md "Report"), read defensively by lib/serverStatus.
+export const phoneHosts = pgTable("phone_hosts", {
+  // Tailscale machine name, e.g. "imac-server".
+  id: text("id").primaryKey(),
+  label: text("label").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  // The hub's web dashboard, e.g. "http://100.113.63.78:8790" (tailnet only).
+  dashboardUrl: text("dashboard_url"),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  lastReport: jsonb("last_report").$type<Record<string, unknown>>(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type PhoneHost = typeof phoneHosts.$inferSelect;
+
+// Every iPhone Hahn Media owns. line_id says which number (imessage_lines row)
+// the phone carries — the line's market_key is then the phone's market, which
+// is how /server assigns a phone to a market. Hardware fields (udid, model,
+// ios_version) are filled in by the hub when it sees the phone on USB.
+export const phones = pgTable("phones", {
+  // Slug, e.g. "iphone-12-pro"; also the hub's phone id.
+  id: text("id").primaryKey(),
+  label: text("label").notNull(),
+  hostId: text("host_id").references(() => phoneHosts.id, { onDelete: "set null" }),
+  lineId: uuid("line_id")
+    .unique()
+    .references(() => imessageLines.id, { onDelete: "set null" }),
+  udid: text("udid").unique(),
+  // Dashes, e.g. "E8-A7-30-12-CF-D3".
+  btAddress: text("bt_address"),
+  model: text("model"),
+  iosVersion: text("ios_version"),
+  tailscaleName: text("tailscale_name"),
+  tailscaleIp: text("tailscale_ip"),
+  // Lukas's own phone: shown, never automated.
+  personal: boolean("personal").notNull().default(false),
+  sort: integer("sort").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type Phone = typeof phones.$inferSelect;

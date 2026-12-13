@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -17,7 +17,7 @@ import {
   truncateBody,
 } from "../lib/map-messages.mjs";
 import { MapClient } from "../lib/map-client.mjs";
-import { loadConfig, MAP_BRIDGE_VERSION, runJob, waitForPart } from "../map-bridge.mjs";
+import { loadConfig, MAP_BRIDGE_VERSION, runBridge, runJob, waitForPart } from "../map-bridge.mjs";
 
 const FAKE_MAPD = fileURLToPath(new URL("./fake-mapd.mjs", import.meta.url));
 
@@ -676,11 +676,83 @@ test("runJob in dry-run never sends or posts", async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Status file (phone hub, SPEC appendix B)
+// ---------------------------------------------------------------------------
+
+test("runBridge writes the status file and rewrites it on disconnect", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lf-map-status-"));
+  const logger = silentLogger();
+  const client = new MapClient({
+    mapdPath: "fake-mapd",
+    address: "E8-A7-30-12-CF-D3",
+    logger,
+    spawnFn: fakeSpawn(),
+    respawnMs: 50,
+  });
+
+  try {
+    const configPath = writeConfig(dir, {}, ".leadfinder-map-sac.json");
+    const config = await loadConfig(configPath);
+    const statusPath = config.statusPath;
+
+    assert.equal(statusPath, join(dir, ".leadfinder-map-sac-status.json"));
+
+    const readStatus = () => JSON.parse(readFileSync(statusPath, "utf8"));
+
+    // once: connect to the fake mapd, one heartbeat/next pass, then exit.
+    const code = await runBridge({
+      config,
+      configPath,
+      statePath: config.statePath,
+      logger,
+      client,
+      api: stubApi(),
+      once: true,
+    });
+    assert.equal(code, 0);
+
+    // The fake mapd reports `connected: true` immediately.
+    await waitUntil(() => existsSync(statusPath) && readStatus().connected === true);
+
+    const connected = readStatus();
+    assert.equal(connected.connected, true);
+    assert.equal(connected.line, "sac");
+    assert.equal(connected.pid, process.pid);
+    assert.equal(connected.version, MAP_BRIDGE_VERSION);
+    assert.ok(connected.connectedSince);
+    assert.equal(connected.lastDisconnectAt, null);
+    assert.equal(connected.lastError, null);
+    assert.equal(connected.snapshot, null);
+    assert.ok(!Number.isNaN(Date.parse(connected.updatedAt)));
+    assert.equal(statSync(statusPath).mode & 0o777, 0o600);
+
+    // The phone drops: the bridge's status listener must rewrite the file.
+    client.emit("status", { connected: false, error: "channel closed by phone" });
+    await waitUntil(() => {
+      try {
+        return readStatus().connected === false;
+      } catch {
+        return false;
+      }
+    });
+
+    const dropped = readStatus();
+    assert.equal(dropped.connected, false);
+    assert.equal(dropped.connectedSince, null);
+    assert.ok(dropped.lastDisconnectAt);
+    assert.equal(dropped.lastError, "channel closed by phone");
+  } finally {
+    client.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------
 
-function writeConfig(dir, overrides = {}) {
-  const configPath = join(dir, "line.json");
+function writeConfig(dir, overrides = {}, fileName = "line.json") {
+  const configPath = join(dir, fileName);
   writeFileSync(
     configPath,
     JSON.stringify({
@@ -702,13 +774,16 @@ test("loadConfig validates a line and derives the default state path", async () 
     const configPath = writeConfig(dir);
     const config = await loadConfig(configPath);
 
-    assert.equal(MAP_BRIDGE_VERSION, "map-1.2.0");
+    assert.equal(MAP_BRIDGE_VERSION, "map-1.3.0");
     assert.equal(config.url, "https://example.test");
     assert.equal(config.expectedPhone, EXPECTED_PHONE);
     assert.equal(config.btAddress, "E8-A7-30-12-CF-D3");
     assert.equal(config.channel, 2);
     assert.equal(config.mapdPath, "/opt/leadfinder/mapd");
     assert.equal(config.statePath, join(dir, "line-state.json"));
+    // Not a `.leadfinder-map-<line>.json` file, so there is no line key.
+    assert.equal(config.statusPath, join(dir, "line-status.json"));
+    assert.equal(config.line, null);
     assert.deepEqual(config.ignoreRecipients, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -722,12 +797,14 @@ test("loadConfig honours channel, statePath and ignoreRecipients", async () => {
     const configPath = writeConfig(dir, {
       channel: 4,
       statePath: join(dir, "custom-state.json"),
+      statusPath: join(dir, "custom-status.json"),
       ignoreRecipients: ["e:lukas@x.com", " "],
     });
     const config = await loadConfig(configPath);
 
     assert.equal(config.channel, 4);
     assert.equal(config.statePath, join(dir, "custom-state.json"));
+    assert.equal(config.statusPath, join(dir, "custom-status.json"));
     assert.deepEqual(config.ignoreRecipients, ["e:lukas@x.com"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

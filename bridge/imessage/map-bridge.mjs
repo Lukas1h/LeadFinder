@@ -43,7 +43,7 @@ import {
   truncateBody,
 } from "./lib/map-messages.mjs";
 
-export const MAP_BRIDGE_VERSION = "map-1.2.0";
+export const MAP_BRIDGE_VERSION = "map-1.3.0";
 
 const HEARTBEAT_MS = 60_000;
 /** Hands-Free battery/signal read (`mapd --snapshot`), only while idle and connected. */
@@ -53,6 +53,8 @@ const PHONE_SNAPSHOT_TIMEOUT_MS = 25_000;
 const MAPD_WATCHDOG_MS = 3 * 60_000;
 const NEXT_MS = 3_000;
 const MESSAGES_FLUSH_MS = 2_000;
+/** The phone hub reads this file; refreshed on every link change and here. */
+const STATUS_WRITE_MS = 30_000;
 
 const MAX_JOB_PARTS = 20;
 const MAX_QUEUED_RESULTS = 20;
@@ -81,6 +83,19 @@ function shortId(id) {
 
 function betweenPartPauseMs(random = Math.random) {
   return BETWEEN_PART_MIN_MS + Math.floor(random() * (BETWEEN_PART_MAX_MS - BETWEEN_PART_MIN_MS + 1));
+}
+
+/** `/x/.leadfinder-map-sac.json` → `/x/.leadfinder-map-sac-status.json` */
+export function deriveStatusPath(configPath) {
+  return /\.json$/i.test(configPath)
+    ? configPath.replace(/\.json$/i, "-status.json")
+    : `${configPath}-status.json`;
+}
+
+/** `.leadfinder-map-sac.json` → "sac"; anything else → null (not a line config). */
+export function lineFromConfigPath(configPath) {
+  const match = /^\.leadfinder-map-(.+)\.json$/i.exec(path.basename(configPath));
+  return match ? match[1] : null;
 }
 
 /** JSON config for one line/phone. Clear messages, never a stack trace. */
@@ -148,6 +163,20 @@ export async function loadConfig(configPath) {
       : `${configPath}-state.json`;
   }
 
+  // Status file for the phone hub (SPEC appendix B). Default:
+  // ~/.leadfinder-map-sac.json → ~/.leadfinder-map-sac-status.json
+  let statusPath;
+  if (parsed.statusPath !== undefined) {
+    statusPath = typeof parsed.statusPath === "string" ? parsed.statusPath.trim() : "";
+    if (!statusPath) throw new Error("config.statusPath must be a non-empty string");
+  } else {
+    statusPath = deriveStatusPath(configPath);
+  }
+
+  // The line key also comes from the config filename; a differently named
+  // file has no line and the hub shows the status without one.
+  const line = lineFromConfigPath(configPath);
+
   const rawIgnore = parsed.ignoreRecipients === undefined ? [] : parsed.ignoreRecipients;
   if (!Array.isArray(rawIgnore) || rawIgnore.some((value) => typeof value !== "string")) {
     throw new Error("config.ignoreRecipients must be an array of strings");
@@ -171,6 +200,8 @@ export async function loadConfig(configPath) {
     channel,
     mapdPath,
     statePath,
+    statusPath,
+    line,
     ignoreRecipients,
     historySince,
   };
@@ -588,6 +619,49 @@ export async function runBridge({
   let lastMessageErrorAt = 0;
   let lastMessageError = null;
 
+  // Status file for the phone hub (SPEC appendix B). Rewritten atomically on
+  // every connect/disconnect change and every 30 s; a failed write is only a
+  // warning — the hub watches this bridge, it must never affect sending.
+  const statusPath = config.statusPath ?? (configPath ? deriveStatusPath(configPath) : null);
+  const statusLine = config.line ?? (configPath ? lineFromConfigPath(configPath) : null);
+  let statusWriting = false;
+  let statusDirty = false;
+
+  async function writeStatusFile() {
+    if (!statusPath) return;
+    if (statusWriting) {
+      // Coalesce: rewrite with the latest state once the current write ends.
+      statusDirty = true;
+      return;
+    }
+    statusWriting = true;
+    try {
+      const payload = {
+        pid: process.pid,
+        line: statusLine,
+        updatedAt: new Date().toISOString(),
+        connected: mapClient.connected,
+        connectedSince,
+        lastDisconnectAt,
+        lastError: lastDisconnectError,
+        snapshot: phoneSnapshot,
+        version: MAP_BRIDGE_VERSION,
+      };
+      await mkdir(path.dirname(statusPath), { recursive: true });
+      const tempPath = `${statusPath}.${process.pid}.tmp`;
+      await writeFile(tempPath, `${JSON.stringify(payload)}\n`, { encoding: "utf8", mode: 0o600 });
+      await rename(tempPath, statusPath);
+    } catch (err) {
+      log.warn(`status: cannot write ${statusPath} (${sanitizeMessage(err?.message || err)})`);
+    } finally {
+      statusWriting = false;
+      if (statusDirty) {
+        statusDirty = false;
+        void writeStatusFile();
+      }
+    }
+  }
+
   function rememberUploaded(guid) {
     if (!guid || uploadedGuids.has(guid)) return;
     uploadedGuids.add(guid);
@@ -860,6 +934,7 @@ export async function runBridge({
       lastDisconnectError = null;
       recordBtEvent(true);
       log.info("mapd: phone connected");
+      void writeStatusFile();
       return;
     }
     if (typeof status?.error === "string" && status.error) {
@@ -874,6 +949,7 @@ export async function runBridge({
     log.warn(
       `mapd: phone disconnected${status?.error ? ` (${sanitizeMessage(status.error, 200)})` : ""}`,
     );
+    void writeStatusFile();
   });
 
   function handlePhone(event) {
@@ -958,6 +1034,7 @@ export async function runBridge({
   });
 
   mapClient.start();
+  void writeStatusFile();
 
   if (once) {
     const connected = await waitForConnection(CONNECT_WAIT_MS);
@@ -982,6 +1059,7 @@ export async function runBridge({
   schedule("messages", flushMessages, MESSAGES_FLUSH_MS);
   schedule("phone", phoneSnapshotOnce, 15_000);
   schedule("watchdog", watchdogOnce, 15_000);
+  schedule("status", writeStatusFile, STATUS_WRITE_MS);
 
   await new Promise((resolve) => {
     const shutdown = (signal) => {
@@ -1033,7 +1111,7 @@ function printHelp() {
       "  -h, --help      show this help\n\n" +
       'Config: { "url": "https://...", "token": "...", "expectedPhone": "+1...",\n' +
       '          "btAddress": "E8-A7-30-12-CF-D3", "mapdPath": "/path/to/mapd" }\n' +
-      '        optional: "channel" (default 2), "statePath", "ignoreRecipients"\n',
+      '        optional: "channel" (default 2), "statePath", "statusPath", "ignoreRecipients"\n',
   );
 }
 

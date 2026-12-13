@@ -1,0 +1,288 @@
+# Phone hub — spec
+
+One long-running process on the phone Mac (the iMac `imac-server`, macOS user
+`phonectl`) that keeps every plugged-in iPhone controllable and reports to
+LeadFinder. It replaces the MacBook's `~/wda/control/run.sh` bash supervisor,
+the per-phone Python control pages (8780/8781) and `resign.sh`.
+
+**What it does NOT do: send texts.** Texts are sent by the per-line
+`map-bridge.mjs` LaunchAgents (`com.leadfinder.map-bridge.<line>`), which stay
+separate processes so a hub bug can never stop or double a send. The hub only
+watches them and can restart them (`launchctl kickstart -k`).
+
+Design rules:
+- **USB only.** Every phone is on a USB cable. No Wi-Fi / RemotePairing mode,
+  no `tcpfwd.py`, no remembered Wi-Fi IPs for control. (The phone's Wi-Fi IP is
+  still shown, read from WDA `/status`, for information only.)
+- Node ≥ 18, **no npm dependencies** (same as `bridge/imessage`), ESM `.mjs`.
+  Runs with the bundled node at `~/leadfinder-bridge/node/bin/node`.
+- Every external command goes through `lib/proc.mjs` (timeouts, no shell).
+- Never crash the process on one phone's error: catch per phone per tick.
+- Tests: `node --test bridge/hub/test/` must pass on a Mac with no phones,
+  no pymobiledevice3, no network (inject fake runners / fake fetch).
+
+## Layout
+
+```
+bridge/hub/
+  hub.mjs                 main: load config, build ctx, start loops + http
+  lib/config.mjs          load/save ~/.leadfinder-hub/config.json
+  lib/state.mjs           the shared in-memory state object + helpers
+  lib/proc.mjs            run(cmd,args,{timeoutMs}) and Supervised child processes
+  lib/usb.mjs             usbmux device list, lockdown info, battery over USB
+  lib/wda.mjs             per-phone WebDriverAgent supervisor (runner + forwards + health)
+  lib/resign.mjs          re-sign + reinstall WDA (free Apple ID), nightly scheduler
+  lib/bluetooth.mjs       paired/connected via `btctl list`; connect/pair
+  lib/bridges.mjs         map-bridge LaunchAgents: status file, running, kickstart
+  lib/alerts.mjs          raise/clear alerts, push to LeadFinder once per occurrence
+  lib/leadfinder.mjs      POST /api/hub/v1/report every 60 s; POST /api/hub/v1/alert
+  lib/http.mjs            dashboard + JSON API + WDA/MJPEG proxy
+  web/                    dashboard (index.html, app.js, style.css) — static
+  btctl/btctl.swift       tiny IOBluetooth CLI (list / connect / pair)
+  install.sh              installs on the Mac (LaunchAgent com.leadfinder.phonehub)
+  test/*.test.mjs
+```
+
+## Config — `~/.leadfinder-hub/config.json` (chmod 600)
+
+```json
+{
+  "url": "https://gallery.lukashahn.art",
+  "token": "<hub token>",
+  "hostId": "imac-server",
+  "bindIps": ["127.0.0.1", "100.113.63.78"],
+  "port": 8790,
+  "pmd": "/Users/phonectl/wda/venv/bin/pymobiledevice3",
+  "python": "/Users/phonectl/wda/venv/bin/python",
+  "plumesign": "/Users/phonectl/wda/bin/plumesign",
+  "rcodesign": "/Users/phonectl/.cargo/bin/rcodesign",
+  "plumeKeyGlob": "/Users/phonectl/.config/PlumeImpactor/keys",
+  "wdaApp": "/Users/phonectl/wda/wda-ci/WebDriverAgentRunner-Runner.app",
+  "btctl": "/Users/phonectl/phonehub/btctl/btctl",
+  "resignHour": 1,
+  "phones": [
+    {
+      "id": "iphone-12-pro", "label": "iPhone 12 Pro",
+      "udid": "00008101-0013554C3498801E",
+      "btAddress": "E8-A7-30-12-CF-D3",
+      "line": "sac",
+      "signing": "free-apple-id",
+      "bundleId": "com.lfphone.wda.xctrunner",
+      "wdaPort": 8101, "mjpegPort": 9101,
+      "paused": false
+    },
+    {
+      "id": "iphone-se-2", "label": "iPhone SE 2",
+      "udid": "00008030-000A454E2290402E",
+      "btAddress": "60-7E-C9-C0-A1-48",
+      "line": "pdx",
+      "signing": "trollstore",
+      "bundleId": "com.facebook.WebDriverAgentRunner.xctrunner",
+      "wdaPort": 8100, "mjpegPort": 9100,
+      "paused": false
+    }
+  ]
+}
+```
+
+- `line` = the map-bridge line key: its LaunchAgent is
+  `com.leadfinder.map-bridge.<line>`, config `~/.leadfinder-map-<line>.json`,
+  status file `~/.leadfinder-map-<line>-status.json`. null = no line.
+- `signing`: `"free-apple-id"` (re-signed nightly, 7-day profile),
+  `"trollstore"` (never expires, never re-signed), `"none"` (no WDA).
+- `paused: true` = the hub stops WDA for that phone and leaves it alone
+  (for testing by hand). Toggled from the dashboard, saved to config.
+- Defaults for missing keys live in `config.mjs`; `saveConfig()` writes
+  atomically (tmp + rename) with mode 600.
+- Unknown phone on USB (udid not in config) → listed in `state.unknownUsb`;
+  the dashboard's "Adopt" posts `{id,label,signing,bundleId}` and the hub
+  appends it with the next free ports (wdaPort from 8100 up, mjpegPort =
+  wdaPort + 1000).
+
+## Shared state (`lib/state.mjs`) — also the dashboard's `/api/state` body
+
+```js
+{
+  version: "hub-1.0.0",
+  startedAt, now,                         // ISO strings
+  host: { hostname, macos, uptimeSec, loadavg:[3], memTotalBytes, memFreeBytes,
+          diskFreeBytes, tailscaleIp },
+  phones: [ PhoneState ],                 // config order
+  unknownUsb: [ { udid, name, productType, iosVersion } ],
+  leadfinder: { lastReportAt, lastOk, lastError },
+  alerts: [ { key, phoneId|null, title, body, since } ],   // currently raised
+}
+
+PhoneState = {
+  id, label, udid, btAddress, line, signing, paused,
+  usb:  { connected, name, productType, iosVersion, since } ,
+  battery: { level /*0-100*/, charging, at } | null,       // over USB (lockdown)
+  wifiIp: string|null,                                     // from WDA /status
+  wda:  { state: "unplugged"|"paused"|"starting"|"ready"|"down"|"resigning"|"disabled",
+          since, lastError, restarts24h, lastReadyAt, wdaPort, mjpegPort },
+  resign: { lastAt, lastOk, lastError, nextAt, profileExpiresAt } | null,
+  bluetooth: { paired, connected, name } | null,           // from btctl list (ACL link)
+  map: { bridgeLoaded, bridgeRunning, pid, connected, connectedSince,
+         lastDisconnectAt, lastError, statusAt, snapshot } | null,
+  assignment: { lineId, linePhone, marketKey, marketLabel, autoSend, pausedReason } | null,
+                                                           // from LeadFinder's report response
+  queue: { pending: [QueueItem], upcoming: [QueueItem], sentToday, cap,
+           nextSendAt, at } | null,                        // from LeadFinder, see below
+}
+QueueItem = { id, kind /* "manual" | "auto_cold" | "cold_queue" */, name, to,
+              preview, status, createdAt }
+```
+
+## Module contracts
+
+Every module gets one `ctx`:
+`{ config, state, log, run, alert, clearAlert, saveConfig, now: () => Date }`.
+`log.info/warn/error(msg)` prints `ISO-time [module] msg`.
+
+### proc.mjs
+- `run(cmd, args, { timeoutMs = 30000, env, cwd }) → Promise<{ code, stdout, stderr, timedOut }>`
+  (never rejects for a non-zero exit; `execFile` style, no shell).
+- `class Supervised { constructor({ name, cmd, args, logFile, onExit }) start() stop() running pid startedAt }`
+  — spawns detached into its own process group, appends stdout/stderr to
+  `logFile`, `stop()` sends SIGTERM to the group then SIGKILL after 5 s.
+  On hub exit (SIGTERM/SIGINT) every Supervised child is stopped.
+
+### usb.mjs
+- `listUsb(ctx) → [{ udid, name, productType, iosVersion, connectionType }]`
+  from `pmd usbmux list` (JSON array; `[]` when none; keep only
+  `ConnectionType === "USB"`). Field names in pymobiledevice3 11.x output:
+  `Identifier`/`UniqueDeviceID`, `DeviceName`, `ProductType`, `ProductVersion`,
+  `ConnectionType` — parse defensively, accept either key.
+- `battery(ctx, udid) → { level, charging } | null` from
+  `pmd diagnostics battery single --udid <udid>` (JSON; keys
+  `CurrentCapacity`, `IsCharging`/`ExternalChargeCapable` — defensive).
+- Polled every 10 s (list) and 60 s (battery, only connected phones).
+
+### wda.mjs — `createWdaSupervisor(ctx, phoneId)` → `{ tick(), restart(reason), stop(), isBusy }`
+Called every 10 s. Per tick, for its phone:
+1. `paused` → stop children, state `paused`. `signing: "none"` → `disabled`.
+2. Not on USB → stop children, state `unplugged`.
+3. A re-sign is running → state `resigning`, do nothing else.
+4. Ensure children (each a `Supervised`, logs in `~/.leadfinder-hub/logs/<id>-*.log`):
+   - runner: `pmd developer dvt xcuitest <bundleId> --udid <udid>` plus
+     `--userspace` when iOS major ≥ 17. Before the first start on a USB
+     connect: `pmd mounter auto-mount --udid <udid>` (ignore failure for 17+).
+   - forwards: `pmd usbmux forward --udid <udid> <wdaPort> 8100` and
+     `... <mjpegPort> 9100`.
+5. Health: `GET http://127.0.0.1:<wdaPort>/status` (5 s timeout). `value.ready === true`
+   → `ready`, record `wifiIp` from `value.ios.ip`. Otherwise count failures; at
+   3 in a row (or a child exited) restart all three children, with backoff
+   30 s → 1 m → 2 m → 5 m (cap) between restarts; state `starting` for the first
+   90 s after a start, `down` after.
+6. Alerts: `wda-down:<id>` raised when on USB, not paused, and not ready for
+   10 min; cleared when ready. If the runner log's last 50 lines contain
+   any of `profile has not been explicitly trusted`, `expired`,
+   `ApplicationVerificationFailed`, `no code signature`, `Invalid code signature`
+   (case-insensitive) and the phone is `free-apple-id` → ask resign.mjs for an
+   immediate re-sign (at most once per 6 h).
+
+### resign.mjs
+- `resignPhone(ctx, phoneId, { reason }) → { ok, error }` — only for
+  `signing: "free-apple-id"`, phone must be on USB. Marks the phone
+  `resigning` (wda supervisor stops its children while it runs), then the same
+  steps as the MacBook's `resign.sh` (see SPEC appendix A), working in
+  `~/.leadfinder-hub/resign/<id>/` (fresh each time), each step with its own
+  timeout (plumesign 5 min). The usbmux numeric DeviceID for plumesign comes
+  from `pmd usbmux list` (`DeviceID`). Success requires "Installation complete"
+  in plumesign's output. Then reads `profileExpiresAt` from the signed app's
+  `embedded.mobileprovision` (`security cms -D -i <file>` → plist
+  `ExpirationDate`). Writes the result to `state.phones[i].resign` and persists
+  `{ lastAt, lastOk, lastError, profileExpiresAt }` per phone in
+  `~/.leadfinder-hub/resign-state.json` (survives restarts).
+  After it finishes, the wda supervisor restarts the runner; the re-sign only
+  counts as ok once WDA reports ready within 3 min (else `ok: false`,
+  `error: "installed but WebDriverAgent did not start"`).
+- Only one re-sign at a time across all phones (a queue).
+- **Scheduler**: every day at `resignHour`:00 local time, re-sign every
+  `free-apple-id` phone that is on USB and not paused, one after another.
+  `nextAt` = next 01:00. A phone not on USB at 01:00 → alert
+  `resign:<id>` "couldn't re-sign: not plugged in". Missed run (hub was down at
+  01:00) → run at start if `lastAt` is older than 24 h.
+- Failure → alert `resign:<id>` with the error (first 300 chars). Success clears it.
+- Extra alert `profile-expiring:<id>` when `profileExpiresAt` is under 48 h away.
+- Pure helper exported for tests: `nextRunAt(now, hour) → Date`.
+
+### bluetooth.mjs
+- `btctl list` prints JSON `[{ "address": "E8-A7-30-12-CF-D3", "name": "…", "connected": true, "paired": true }]`
+  (paired devices only). Polled every 15 s → `phone.bluetooth`
+  (match by address, case/separator-insensitive).
+- `connect(ctx, phoneId)` → `btctl connect <addr>`; `pair(ctx, addr)` → `btctl pair <addr>`.
+- Fallback when btctl is missing: `system_profiler -json SPBluetoothDataType`
+  (`device_connected` / `device_not_connected` arrays of `{ "<name>": { device_address: "E8:A7:…" } }`).
+
+### bridges.mjs
+- Per phone with a `line`: `launchctl print gui/<uid>/com.leadfinder.map-bridge.<line>`
+  → loaded? running? pid (parse `state = running`, `pid = 123`). Every 15 s.
+- Reads `~/.leadfinder-map-<line>-status.json` (written by map-bridge, see
+  appendix B) → `map.connected`, `connectedSince`, `lastDisconnectAt`,
+  `lastError`, `snapshot`, `statusAt`. Status older than 2 min while the
+  bridge runs → treat `connected` as null (unknown).
+- `restartBridge(ctx, phoneId)` → `launchctl kickstart -k gui/<uid>/<label>`.
+- Alerts: `bridge-down:<id>` when the LaunchAgent is not running for 3 min;
+  `map-down:<id>` when Bluetooth ACL is connected but MAP has been
+  disconnected for 10 min (LeadFinder already alerts "phone off Bluetooth",
+  so don't duplicate the plain BT-off case).
+
+### alerts.mjs
+- `alert(key, { phoneId, title, body })`: if not already raised → add to
+  `state.alerts` and POST it to LeadFinder (`/api/hub/v1/alert`, retried on the
+  next report tick until it succeeds). Raised again after clearing = new push.
+  Same key never pushes more than once per 6 h even if it flaps.
+- `clearAlert(key)`: removes it (no push).
+
+### leadfinder.mjs
+- Every 60 s: `POST {url}/api/hub/v1/report`, `Authorization: Bearer <token>`,
+  body = `{ version, host, phones: [PhoneState minus assignment/queue], unknownUsb, alerts, wantQueues }`.
+  `wantQueues` = the dashboard fetched `/api/state` in the last 2 min (keeps
+  Neon transfer low when nobody is looking).
+- Response `{ ok, phones: [{ id, label, assignment }], queues?: { [phoneId]: queue } }`
+  → copied onto `state.phones[i].assignment` / `.queue`. A label from
+  LeadFinder overrides the config label in state (not in the file).
+- Errors → `state.leadfinder.lastError`, retried next tick; never throws.
+- `POST /api/hub/v1/alert` body `{ key, phoneId, title, body }`.
+
+### http.mjs — listens on every `bindIps` entry, `port`
+- `GET /` → `web/index.html`; `GET /web/*` static (no directory traversal).
+- `GET /api/state` → state JSON (marks "dashboard active").
+- `POST /api/phones/:id/restart-wda` | `/resign` | `/restart-bridge` |
+  `/bt-connect` | `/pause` | `/resume` → `{ ok, error? }`.
+- `POST /api/adopt` `{ udid, id, label, signing, bundleId }`.
+- `ANY /p/:id/wda/*` → proxy to `127.0.0.1:<wdaPort>/*` (JSON, 60 s timeout, 502 on error).
+- `GET /p/:id/stream` → pipe the MJPEG stream from `127.0.0.1:<mjpegPort>/`
+  (same headers as the old `server.py`); client disconnect closes upstream.
+- No auth: it is bound to localhost and the Tailscale IP only.
+
+## LeadFinder side (`src/app/api/hub/v1/*`)
+- Auth: `Authorization: Bearer <token>` → `phone_hosts` row by sha256(token).
+- `report`: store `last_report` + `last_seen_at`; upsert hardware fields
+  (`udid`, `model`, `ios_version`, `bt_address`, `host_id`) onto `phones` rows
+  matched by id; reply with each phone's assignment (phone → line → market)
+  and, if `wantQueues`, per line: pending/sending `imessage_outbox` rows
+  (newest 10) + the first 10 `queue_snapshot` entries (sliced in SQL, never the
+  whole snapshot) + sentToday/cap/nextSendAt.
+- `alert`: push kind `phone-hub` (title, body, url `/server`).
+
+## Appendix A — resign steps (from the MacBook's resign.sh)
+```
+W = work dir; APP = config.wdaApp; KEY = first <plumeKeyGlob>/*/key.pem
+1. cp -R APP W/r1/Payload/ ; (cd W/r1 && zip -qr ../r1.ipa Payload)
+2. plumesign sign -p r1.ipa --apple-id --custom-identifier <bundleId> -o r1-signed.ipa
+3. unzip r1-signed.ipa into r1x; codesign -d --extract-certificates=cert r1x/Payload/*.app/WebDriverAgentRunner-Runner
+   (run with cwd r1x) ; openssl x509 -inform DER -in r1x/cert0 -out cert.pem
+4. cp -R APP W/work/Payload/ ;
+   rcodesign sign --pem-file KEY --pem-file cert.pem work/Payload/WebDriverAgentRunner-Runner.app/PlugIns/WebDriverAgentRunner.xctest
+5. (cd work && zip -qr ../wda-signed-in.ipa Payload)
+6. plumesign sign -p wda-signed-in.ipa --apple-id --custom-identifier <bundleId> --register-and-install --udid <usbmux DeviceID> -o final.ipa
+   → must print "Installation complete"
+```
+
+## Appendix B — map-bridge status file
+map-bridge.mjs writes `<config without .json>-status.json` (e.g.
+`~/.leadfinder-map-sac-status.json`) atomically whenever the MAP link changes
+and at least every 30 s:
+`{ pid, line, updatedAt, connected, connectedSince, lastDisconnectAt, lastError, snapshot, version }`.

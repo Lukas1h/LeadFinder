@@ -28,6 +28,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { fmtAbsolute, fmtPhone, fmtRelative } from "./format";
+import { HubCard, HubPhoneStatus, PhoneAssignment } from "./PhoneHub";
 
 /**
  * The Server page, organised around the phones: one Mac (macbook-server) runs
@@ -143,7 +145,7 @@ export function ServerDashboard({ status }: { status: ServerStatus }) {
           <>
             <div className="grid gap-4 md:grid-cols-2">
               {lines.map((line) => (
-                <LineCard key={line.id} line={line} now={nowMs} />
+                <LineCard key={line.id} line={line} now={nowMs} status={status} />
               ))}
             </div>
             <p className="text-[11px] text-muted-foreground">
@@ -165,11 +167,21 @@ export function ServerDashboard({ status }: { status: ServerStatus }) {
         )}
       </Section>
 
+      {status.hubs.length > 0 && (
+        <Section title="Phone hub" hint={`${status.hubs.length} ${status.hubs.length === 1 ? "hub" : "hubs"}`}>
+          <div className="grid gap-3 md:grid-cols-2">
+            {status.hubs.map((hub) => (
+              <HubCard key={hub.id} hub={hub} now={nowMs} />
+            ))}
+          </div>
+        </Section>
+      )}
+
       {status.otherPhones.length > 0 && (
         <Section title="Other phones" hint={`${status.otherPhones.length}`}>
           <Card className="p-0 gap-0">
             {status.otherPhones.map((device) => (
-              <OtherPhoneRow key={device.id} device={device} now={nowMs} />
+              <OtherPhoneRow key={device.id} device={device} now={nowMs} status={status} />
             ))}
           </Card>
         </Section>
@@ -182,7 +194,7 @@ export function ServerDashboard({ status }: { status: ServerStatus }) {
 
 /* ---------------------------------------------------------------- phones */
 
-function LineCard({ line, now }: { line: LineStatus; now: number }) {
+function LineCard({ line, now, status }: { line: LineStatus; now: number; status: ServerStatus }) {
   const device = line.device;
   const bridgeTone = heartbeatTone(line.lastSeenAt, now);
 
@@ -218,6 +230,17 @@ function LineCard({ line, now }: { line: LineStatus; now: number }) {
       {line.bluetooth && <LinkStability bt={line.bluetooth} now={now} />}
 
       <SendingBlock line={line} now={now} />
+
+      {device?.hub && <HubPhoneStatus hub={device.hub} now={now} />}
+
+      {device && !device.personal && (
+        <PhoneAssignment
+          device={device}
+          sendingLine
+          lineOptions={status.lineOptions}
+          marketOptions={status.marketOptions}
+        />
+      )}
 
       {/* Footer */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
@@ -580,7 +603,7 @@ function MacRow({ mac, now }: { mac: MacServer; now: number }) {
 
 /* ---------------------------------------------------------- other phones */
 
-function OtherPhoneRow({ device, now }: { device: PhoneDevice; now: number }) {
+function OtherPhoneRow({ device, now, status }: { device: PhoneDevice; now: number; status: ServerStatus }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 last:border-0">
       <div className="flex min-w-0 items-start gap-2">
@@ -602,6 +625,19 @@ function OtherPhoneRow({ device, now }: { device: PhoneDevice; now: number }) {
         </div>
       </div>
       {device.controlUrl && <ControlButton url={device.controlUrl} />}
+      {(device.hub || !device.personal) && (
+        <div className="flex w-full flex-col gap-3">
+          {device.hub && <HubPhoneStatus hub={device.hub} now={now} />}
+          {!device.personal && (
+            <PhoneAssignment
+              device={device}
+              sendingLine={false}
+              lineOptions={status.lineOptions}
+              marketOptions={status.marketOptions}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -737,40 +773,6 @@ function Chip({ children }: { children: ReactNode }) {
 
 /* ------------------------------------------------------------ formatting */
 
-/** "just now" / "12m ago" / "in 4m" / "3h ago" / "2d ago"; "never" for null. */
-function fmtRelative(iso: string | null, now: number): string {
-  if (!iso) return "never";
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return "never";
-  const diff = t - now; // positive = in the future
-  const s = Math.abs(diff) / 1000;
-  const wrap = (v: string) => (diff >= 0 ? `in ${v}` : `${v} ago`);
-
-  if (s < 45) return diff >= 0 ? "in a moment" : "just now";
-  const m = Math.round(s / 60);
-  if (m < 60) return wrap(`${m}m`);
-  const h = Math.floor(s / 3600);
-  if (h < 24) {
-    const rem = Math.round((s % 3600) / 60);
-    return wrap(rem > 0 ? `${h}h ${rem}m` : `${h}h`);
-  }
-  return wrap(`${Math.floor(s / 86_400)}d`);
-}
-
-/** "Thu, Dec 10, 6:22 PM" — absolute, for tooltips and the tailnet table. */
-function fmtAbsolute(iso: string | null): string {
-  if (!iso) return "never";
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return "never";
-  return new Date(t).toLocaleString("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
 /** "in 4m", or "due now" once it is within a minute of now. */
 function fmtNextSend(iso: string | null, now: number): string {
   if (!iso) return "—";
@@ -821,14 +823,6 @@ function daysLabel(days: number[]): string {
   if (unique.length === 0) return "no days";
   if (unique.length === 7) return "every day";
   return unique.map((d) => DAY_LABELS[d]).join(", ");
-}
-
-/** "+19168204640" → "+1 916-820-4640"; anything else is returned as-is. */
-function fmtPhone(phone: string): string {
-  const d = phone.replace(/\D/g, "");
-  const ten = d.length === 11 && d.startsWith("1") ? d.slice(1) : d.length === 10 ? d : null;
-  if (!ten) return phone;
-  return `+1 ${ten.slice(0, 3)}-${ten.slice(3, 6)}-${ten.slice(6)}`;
 }
 
 /** "6:22 PM" — for the link timeline. */

@@ -33,7 +33,9 @@ export type PushKind =
   | "book-shoot"
   | "line-offline"
   // 2026-12-11: a Bluetooth line's phone dropped off, has the wrong number or a low battery.
-  | "line-phone";
+  | "line-phone"
+  // 2026-12-13: the phone hub raised an alert (WDA down, re-sign failed, bridge stopped).
+  | "phone-hub";
 
 export interface PushPayload {
   title: string;
@@ -55,6 +57,7 @@ const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set([
   "book-shoot",
   "line-offline",
   "line-phone",
+  "phone-hub",
 ]);
 
 /**
@@ -300,6 +303,16 @@ export async function notifyAutoReplyGoingOut(args: AutoReplyGoingOutNotice): Pr
 /** A Bluetooth line's phone or bridge needs a look (lib/autoOutreach/phoneAlerts.ts). */
 export async function notifyLinePhone(title: string, body: string): Promise<void> {
   await broadcast({ kind: "line-phone", title, body, url: "/server" });
+}
+
+/**
+ * A phone hub raised an alert (bridge/hub/ lib/alerts.mjs, POSTed to
+ * /api/hub/v1/alert): WebDriverAgent down, a re-sign failed, a line's bridge
+ * stopped. The hub already dedupes and clears its own alerts, so this pushes
+ * once per occurrence; the Server page has the detail.
+ */
+export async function notifyPhoneHub(title: string, body: string): Promise<void> {
+  await broadcast({ kind: "phone-hub", title, body, url: "/server" });
 }
 
 /** An automated line's Mac stopped checking in during sending hours (cron/imessage-lines). */

@@ -1,0 +1,41 @@
+{
+  "url": "https://gallery.lukashahn.art",
+  "token": "CHANGE_ME",
+  "hostId": "imac-server",
+  "bindIps": ["127.0.0.1", "100.113.63.78"],
+  "port": 8790,
+  "pmd": "/Users/phonectl/wda/venv/bin/pymobiledevice3",
+  "python": "/Users/phonectl/wda/venv/bin/python",
+  "plumesign": "/Users/phonectl/wda/bin/plumesign",
+  "rcodesign": "/Users/phonectl/.cargo/bin/rcodesign",
+  "plumeKeyGlob": "/Users/phonectl/.config/PlumeImpactor/keys",
+  "wdaApp": "/Users/phonectl/wda/wda-ci/WebDriverAgentRunner-Runner.app",
+  "btctl": "/Users/phonectl/phonehub/btctl/btctl",
+  "resignHour": 1,
+  "phones": [
+    {
+      "id": "iphone-12-pro",
+      "label": "iPhone 12 Pro",
+      "udid": "00008101-0013554C3498801E",
+      "btAddress": "E8-A7-30-12-CF-D3",
+      "line": "sac",
+      "signing": "free-apple-id",
+      "bundleId": "com.lfphone.wda.xctrunner",
+      "wdaPort": 8101,
+      "mjpegPort": 9101,
+      "paused": false
+    },
+    {
+      "id": "iphone-se-2",
+      "label": "iPhone SE 2",
+      "udid": "00008030-000A454E2290402E",
+      "btAddress": "60-7E-C9-C0-A1-48",
+      "line": "pdx",
+      "signing": "trollstore",
+      "bundleId": "com.facebook.WebDriverAgentRunner.xctrunner",
+      "wdaPort": 8100,
+      "mjpegPort": 9100,
+      "paused": false
+    }
+  ]
+}
