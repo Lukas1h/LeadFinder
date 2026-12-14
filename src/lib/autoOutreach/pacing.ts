@@ -7,7 +7,9 @@
  * `send_start_minute`..`send_end_minute`, `next_send_at` has passed, and fewer
  * than `effective_cap` auto cold texts have gone out today (local day). The cap
  * ramps from the day `ramp_started_at` was set: 5/day for week one, 15/day for
- * week two, then `daily_cap`.
+ * week two, then `daily_cap`. An optional mid-day break
+ * (`break_start_minute`..`break_end_minute`) holds cold texts only; replies
+ * and the bridge's "is it sending hours?" checks still use the plain window.
  *
  * Everything here works in the line's own `time_zone` (America/Los_Angeles by
  * default) — the server runs in UTC, and "9am" has to mean 9am where the Mac
@@ -26,6 +28,8 @@ export type PacingLine = Pick<
   | "sendDays"
   | "sendStartMinute"
   | "sendEndMinute"
+  | "breakStartMinute"
+  | "breakEndMinute"
   | "timeZone"
   | "minGapSeconds"
   | "maxGapSeconds"
@@ -149,14 +153,37 @@ export function isInWindow(line: PacingLine, now: Date): boolean {
   );
 }
 
+/** True while the line's mid-day break (cold texts only) is on, inside its send window. */
+export function isInBreak(line: PacingLine, now: Date): boolean {
+  if (line.breakStartMinute == null || line.breakEndMinute == null) return false;
+  if (line.breakEndMinute <= line.breakStartMinute) return false;
+  if (!isInWindow(line, now)) return false;
+  const { minuteOfDay } = localParts(now, line.timeZone);
+  return minuteOfDay >= line.breakStartMinute && minuteOfDay < line.breakEndMinute;
+}
+
+/** When today's break ends (only meaningful while `isInBreak`). */
+function breakEnd(line: PacingLine, now: Date): Date {
+  const w = wallClock(now, line.timeZone);
+  const end = line.breakEndMinute ?? 0;
+  return wallTimeToDate(w.year, w.month, w.day, Math.floor(end / 60), end % 60, line.timeZone);
+}
+
 /**
- * The next time a send window opens strictly after `now` — what "Sending
- * tomorrow at 9:00" shows. Null only when `send_days` allows no day at all.
- * When the window is open right now this returns the next allowed day's start,
- * not `now`; callers that are already inside the window shouldn't display a
- * "next window" as if they were waiting for one.
+ * The next time cold texts may resume strictly after `now` — what "Sending
+ * tomorrow at 9:00" (or "today at 2:00 PM" during the break) shows. Null only
+ * when `send_days` allows no day at all. When the window is open right now
+ * (and not on break) this returns the next allowed day's start, not `now`;
+ * callers that are already inside the window shouldn't display a "next
+ * window" as if they were waiting for one.
  */
 export function nextWindowStart(line: PacingLine, now: Date): Date | null {
+  if (isInBreak(line, now)) return breakEnd(line, now);
+  return nextDayWindowStart(line, now);
+}
+
+/** The next window start strictly after `now`, ignoring the break. */
+function nextDayWindowStart(line: PacingLine, now: Date): Date | null {
   if (line.sendDays.length === 0) return null;
   const w = wallClock(now, line.timeZone);
   for (let delta = 0; delta <= 14; delta++) {
@@ -206,7 +233,12 @@ export function coldSendDue(line: PacingLine, sentToday: number, now: Date): Col
   }
   if (sentToday >= effectiveCap(line, now)) {
     // The cap resets at local midnight, and the next window opens afterwards.
-    return { due: false, reason: "cap_reached", nextAt: nextWindowStart(line, now) };
+    return { due: false, reason: "cap_reached", nextAt: nextDayWindowStart(line, now) };
+  }
+  if (isInBreak(line, now)) {
+    // Reported as outside_window: the apps (iOS decodes a fixed set) already
+    // show "Sending today at …" from nextAt.
+    return { due: false, reason: "outside_window", nextAt: breakEnd(line, now) };
   }
   if (line.nextSendAt && line.nextSendAt.getTime() > now.getTime()) {
     return { due: false, reason: "waiting_gap", nextAt: line.nextSendAt };

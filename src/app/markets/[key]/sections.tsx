@@ -827,7 +827,8 @@ export function PhonesSection({ market: m, lines, allLines }: { market: MarketRe
               </div>
               <span className="text-xs text-muted-foreground">
                 {l.deviceLabel ?? "no device"}
-                {l.appleId && ` · ${l.appleId}`} · cap {l.dailyCap}/day · {hhmm(l.sendStartMinute)}–{hhmm(l.sendEndMinute)}{" "}
+                {l.appleId && ` · ${l.appleId}`} · cap {l.dailyCap}/day · {hhmm(l.sendStartMinute)}–{hhmm(l.sendEndMinute)}
+                {l.breakStartMinute != null && l.breakEndMinute != null && ` (break ${hhmm(l.breakStartMinute)}–${hhmm(l.breakEndMinute)})`}{" "}
                 {l.sendDays.map((d) => DAYS[d]).join(" ")} · {l.timeZone} · last seen {fmtDateTime(l.lastSeenAt) ?? "never"}
               </span>
             </div>
@@ -873,6 +874,8 @@ export function LineDialog({ line: l, markets }: { line: LineRow; markets?: { ke
     dailyCap: String(l.dailyCap),
     start: hhmm(l.sendStartMinute),
     end: hhmm(l.sendEndMinute),
+    breakStart: l.breakStartMinute != null ? hhmm(l.breakStartMinute) : "",
+    breakEnd: l.breakEndMinute != null ? hhmm(l.breakEndMinute) : "",
     days: l.sendDays,
     timeZone: l.timeZone,
     clearPause: false,
@@ -889,6 +892,10 @@ export function LineDialog({ line: l, markets }: { line: LineRow; markets?: { ke
         const start = toMin(f.start);
         const end = toMin(f.end);
         if (start == null || end == null) return Promise.resolve({ error: "Send window times are HH:MM" });
+        const breakStart = f.breakStart ? toMin(f.breakStart) : null;
+        const breakEnd = f.breakEnd ? toMin(f.breakEnd) : null;
+        if ((f.breakStart && breakStart == null) || (f.breakEnd && breakEnd == null))
+          return Promise.resolve({ error: "Break times are HH:MM" });
         const patch: LinePatch = {
           label: f.label,
           kind: f.kind as LinePatch["kind"],
@@ -898,6 +905,8 @@ export function LineDialog({ line: l, markets }: { line: LineRow; markets?: { ke
           dailyCap: num(f.dailyCap) ?? l.dailyCap,
           sendStartMinute: start,
           sendEndMinute: end,
+          breakStartMinute: breakStart,
+          breakEndMinute: breakEnd,
           sendDays: [...f.days].sort(),
           timeZone: f.timeZone,
         };
@@ -944,6 +953,12 @@ export function LineDialog({ line: l, markets }: { line: LineRow; markets?: { ke
         </Field>
         <Field label="Window end">
           <Input type="time" value={f.end} onChange={(e) => set("end", e.target.value)} />
+        </Field>
+        <Field label="Break start (cold texts pause)">
+          <Input type="time" value={f.breakStart} onChange={(e) => set("breakStart", e.target.value)} />
+        </Field>
+        <Field label="Break end">
+          <Input type="time" value={f.breakEnd} onChange={(e) => set("breakEnd", e.target.value)} />
         </Field>
         <Field label="Send days" className="sm:col-span-2">
           <div className="flex flex-wrap gap-1">

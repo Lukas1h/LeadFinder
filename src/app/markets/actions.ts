@@ -509,6 +509,9 @@ const linePatchSchema = z.object({
   sendDays: z.array(z.number().int().min(0).max(6)).optional(),
   sendStartMinute: z.number().int().min(0).max(1440).optional(),
   sendEndMinute: z.number().int().min(0).max(1440).optional(),
+  /** Both null clears the break. */
+  breakStartMinute: z.number().int().min(0).max(1440).nullable().optional(),
+  breakEndMinute: z.number().int().min(0).max(1440).nullable().optional(),
   timeZone: timeZoneSchema.optional(),
   /** Only clearing is allowed here; the bridge sets it. */
   pausedReason: z.null().optional(),
@@ -523,6 +526,12 @@ export async function updateLine(id: string, patch: LinePatch): Promise<{ error?
   const p = parsed.data;
   if (p.sendStartMinute != null && p.sendEndMinute != null && p.sendEndMinute <= p.sendStartMinute) {
     return { error: "The send window must end after it starts" };
+  }
+  if ((p.breakStartMinute == null) !== (p.breakEndMinute == null) && p.breakStartMinute !== undefined && p.breakEndMinute !== undefined) {
+    return { error: "Set both break times, or clear both" };
+  }
+  if (p.breakStartMinute != null && p.breakEndMinute != null && p.breakEndMinute <= p.breakStartMinute) {
+    return { error: "The break must end after it starts" };
   }
   if (p.marketKey) {
     const [m] = await db.select({ key: markets.key }).from(markets).where(eq(markets.key, p.marketKey));
@@ -542,6 +551,8 @@ export async function updateLine(id: string, patch: LinePatch): Promise<{ error?
         sendDays: p.sendDays,
         sendStartMinute: p.sendStartMinute,
         sendEndMinute: p.sendEndMinute,
+        breakStartMinute: p.breakStartMinute,
+        breakEndMinute: p.breakEndMinute,
         timeZone: p.timeZone,
         pausedReason: p.pausedReason,
       })

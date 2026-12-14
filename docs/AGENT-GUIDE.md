@@ -1038,7 +1038,15 @@ or test-send to an agent without his explicit ask).
   set the caps to his recent daily volume instead, with no ramp: Portland 53,
   Sacramento 88 (median of Nov 30–Dec 7; `exports/send-timing/daily-by-market.mts`).
   Switching a line on no longer starts a ramp; set `ramp_started_at` by hand
-  for one.
+  for one. Since 2026-12-14 the lines send plain SMS from iPhones over
+  Bluetooth, so caps are 50 (Inland Empire 25 for its first week), gaps
+  300–660 s (50 texts spread across the day), and an optional mid-day
+  **break** `break_start_minute`/`break_end_minute` (set to 13:00–14:00, the
+  hour with the lowest first-touch reply rate in both the Dec 7 report and the
+  Dec 8–10 automated sends) holds cold texts only — replies and auto-replies
+  still use the plain window. During the break `coldSendDue` reports
+  `outside_window` with `nextAt` = the break's end (the iOS app decodes a
+  fixed set of states). Edited in the same line dialog.
 - **Mac offline** (asleep, off the hotspot): nothing sends and nothing piles
   up; the bridge backs off and resumes alone, one text then normal gaps. A
   text in flight when it dropped is failed as "bridge timeout" after 10 min,

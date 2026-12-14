@@ -316,6 +316,8 @@ export interface LineRow {
   sendDays: number[];
   sendStartMinute: number;
   sendEndMinute: number;
+  breakStartMinute: number | null;
+  breakEndMinute: number | null;
   timeZone: string;
   pausedReason: string | null;
   lastSeenAt: string | null;
@@ -336,6 +338,8 @@ export async function loadLines(): Promise<LineRow[]> {
       sendDays: imessageLines.sendDays,
       sendStartMinute: imessageLines.sendStartMinute,
       sendEndMinute: imessageLines.sendEndMinute,
+      breakStartMinute: imessageLines.breakStartMinute,
+      breakEndMinute: imessageLines.breakEndMinute,
       timeZone: imessageLines.timeZone,
       pausedReason: imessageLines.pausedReason,
       lastSeenAt: imessageLines.lastSeenAt,

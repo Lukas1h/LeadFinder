@@ -2079,6 +2079,10 @@ export const imessageLines = pgTable("imessage_lines", {
   sendDays: integer("send_days").array().notNull().default(sql`'{1,2,3,4,5}'::integer[]`),
   sendStartMinute: integer("send_start_minute").notNull().default(540),
   sendEndMinute: integer("send_end_minute").notNull().default(1020),
+  // A mid-day pause for cold texts only (replies still go out), e.g. 780–840 =
+  // 1–2pm, the hour with the lowest first-touch reply rate. Both null = none.
+  breakStartMinute: integer("break_start_minute"),
+  breakEndMinute: integer("break_end_minute"),
   timeZone: text("time_zone").notNull().default("America/Los_Angeles"),
   minGapSeconds: integer("min_gap_seconds").notNull().default(60),
   maxGapSeconds: integer("max_gap_seconds").notNull().default(300),

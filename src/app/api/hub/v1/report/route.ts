@@ -81,6 +81,8 @@ interface HubLine {
   sendDays: number[];
   sendStartMinute: number;
   sendEndMinute: number;
+  breakStartMinute: number | null;
+  breakEndMinute: number | null;
   minGapSeconds: number;
   maxGapSeconds: number;
   nextSendAt: Date | null;
@@ -274,6 +276,8 @@ export async function POST(req: Request) {
             sendDays: imessageLines.sendDays,
             sendStartMinute: imessageLines.sendStartMinute,
             sendEndMinute: imessageLines.sendEndMinute,
+            breakStartMinute: imessageLines.breakStartMinute,
+            breakEndMinute: imessageLines.breakEndMinute,
             minGapSeconds: imessageLines.minGapSeconds,
             maxGapSeconds: imessageLines.maxGapSeconds,
             nextSendAt: imessageLines.nextSendAt,

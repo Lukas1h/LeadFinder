@@ -106,7 +106,9 @@ export async function getAutoOutreachStatus(marketKey: string): Promise<AutoOutr
     cap: effectiveCap(line, now),
     nextSendAt: due.reason === "waiting_gap" ? due.nextAt : null,
     state: due.reason,
-    nextWindowStart: nextWindowStart(line, now),
+    // Paused on cap or the mid-day break, coldSendDue knows the real resume time.
+    nextWindowStart:
+      due.reason === "outside_window" || due.reason === "cap_reached" ? due.nextAt : nextWindowStart(line, now),
     queue,
   };
 }

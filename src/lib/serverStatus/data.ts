@@ -670,6 +670,8 @@ export async function getServerStatus(): Promise<ServerStatus> {
         sendDays: imessageLines.sendDays,
         sendStartMinute: imessageLines.sendStartMinute,
         sendEndMinute: imessageLines.sendEndMinute,
+        breakStartMinute: imessageLines.breakStartMinute,
+        breakEndMinute: imessageLines.breakEndMinute,
         timeZone: imessageLines.timeZone,
         minGapSeconds: imessageLines.minGapSeconds,
         maxGapSeconds: imessageLines.maxGapSeconds,
