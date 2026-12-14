@@ -37,6 +37,8 @@ const ACTION_METHODS = {
   resign: "resign",
   "restart-bridge": "restartBridge",
   "bt-connect": "btConnect",
+  "pair-bluetooth": "pairBluetooth",
+  "show-notifications": "showNotifications",
   pause: "pause",
   resume: "resume",
 };

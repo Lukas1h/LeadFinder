@@ -314,7 +314,19 @@ async function installWda(ctx, cfgPhone, paths) {
   );
 
   // 4. rcodesign signs the embedded xctest with the Plume key + certificate.
-  const key = await findKey(ctx);
+  // plumesign keeps one key per account under keys/<team id>/; the account
+  // that just signed is the certificate's OU (several accounts may be saved).
+  let teamId = null;
+  try {
+    const subject = await ctx.run("openssl", ["x509", "-in", "cert.pem", "-noout", "-subject"], {
+      cwd: paths.w,
+      timeoutMs: TOOL_TIMEOUT_MS,
+    });
+    teamId = /OU\s*=\s*([A-Z0-9]{10})/.exec(String(subject?.stdout ?? ""))?.[1] ?? null;
+  } catch {
+    teamId = null;
+  }
+  const key = await findKey(ctx, teamId);
   await mkdir(path.join(paths.work, "Payload"), { recursive: true });
   await step(ctx, "copy app for rcodesign", "cp", ["-R", app, path.join(paths.work, "Payload")], {
     timeoutMs: COPY_TIMEOUT_MS,
@@ -415,8 +427,17 @@ async def main():
 asyncio.run(main())
 `;
 
-async function findKey(ctx) {
+async function findKey(ctx, teamId = null) {
   const base = requireConfig(ctx, "plumeKeyGlob");
+  if (teamId) {
+    const exact = path.join(base, teamId, "key.pem");
+    try {
+      await stat(exact);
+      return exact;
+    } catch {
+      // fall back to the first key directory
+    }
+  }
   let entries = [];
   try {
     entries = await readdir(base, { withFileTypes: true });
@@ -448,12 +469,25 @@ async function step(ctx, label, cmd, args, { cwd, timeoutMs } = {}) {
   }
   if (result.timedOut) throw new ResignError(`${label} timed out`);
   if (result.code !== 0) {
-    const detail = String(result.stderr || result.stdout || "").trim();
+    const detail = failureDetail(`${result.stderr ?? ""}\n${result.stdout ?? ""}`);
     throw new ResignError(
       `${label} failed (exit ${result.code ?? "?"})${detail ? `: ${short(detail, 200)}` : ""}`,
     );
   }
   return result;
+}
+
+/**
+ * The useful part of a failed tool's output. plumesign logs INFO/DEBUG lines
+ * (whole HTTP bodies) before its one "Error: ..." line, so prefer that line,
+ * then any line that isn't a log line.
+ */
+function failureDetail(output) {
+  const lines = String(output).split("\n").map((line) => line.trim()).filter(Boolean);
+  const errorLine = lines.find((line) => /^error\b/i.test(line));
+  if (errorLine) return errorLine;
+  const plain = lines.filter((line) => !/^\[\d{4}-\d\d-\d\dT[^\]]*\s(DEBUG|INFO|TRACE)\s/.test(line));
+  return (plain.length ? plain : lines).slice(-3).join(" | ");
 }
 
 // ---------------------------------------------------------------------------

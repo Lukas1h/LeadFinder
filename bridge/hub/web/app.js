@@ -128,6 +128,8 @@ const ACTIONS = [
   ['resign', 'Re-sign now', 'warn', 'Re-sign WebDriverAgent now? WDA will be down for a few minutes.'],
   ['restart-bridge', 'Restart bridge', 'warn', 'Restart the MAP bridge for this line? A text being sent could be interrupted.'],
   ['bt-connect', 'Reconnect BT', ''],
+  ['pair-bluetooth', 'Pair Bluetooth', 'warn', 'Pair Bluetooth? The iPhone shows a pairing alert for about 20 s; the hub taps Pair for you.'],
+  ['show-notifications', 'Show Notifications', ''],
 ];
 
 class Column {
@@ -258,7 +260,7 @@ class Column {
     try {
       const j = await postJson(`/api/phones/${encodeURIComponent(this.id)}/${action}`);
       if (j.ok === false || j.error) toast(`${this.label()}: ${action} — ${j.error || 'failed'}`, 'err');
-      else toast(`${this.label()}: ${action} ok`, 'ok');
+      else toast(`${this.label()}: ${action} ok${j.code ? ` (code ${j.code})` : ''}`, 'ok');
       if (action === 'restart-wda' || action === 'resign') this.wda.reset();
       schedulePoll(300);
     } catch (e) {
@@ -351,6 +353,11 @@ function renderFoot(p) {
     }
   } else row('Re-sign', `<span class="muted">${esc(p.signing || 'n/a')}</span>`);
   row('Bluetooth', bt ? `${bt.connected ? 'connected' : 'not connected'}${bt.name ? ' · ' + esc(bt.name) : ''}` : '—');
+  if (p.pairing) {
+    const pr = p.pairing;
+    const cls = pr.state === 'ok' ? 'ok' : pr.state === 'failed' ? 'bad' : 'warnc';
+    row('Pairing', `<span class="${cls}">${esc(pr.state || '?')}</span>${pr.at ? ' ' + esc(ago(pr.at)) : ''}${pr.error ? ' — ' + esc(pr.error) : ''}`);
+  }
   if (m) {
     row('MAP', `${m.connected ? 'up since ' + esc(ago(m.connectedSince)) : m.connected === false ? 'down' : 'unknown'}${m.lastDisconnectAt ? ' · last drop ' + esc(ago(m.lastDisconnectAt)) : ''}`);
     if (m.lastError) row('MAP error', `<span class="bad" title="${esc(m.lastError)}">${esc(m.lastError)}</span>`);

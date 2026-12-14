@@ -22,6 +22,7 @@ import { pollBridges, restartBridge } from "./lib/bridges.mjs";
 import { adoptPhone, defaultConfigPath, loadConfig, saveConfig } from "./lib/config.mjs";
 import { createServer } from "./lib/http.mjs";
 import { createReporter } from "./lib/leadfinder.mjs";
+import { pairPhone, showNotifications } from "./lib/pairing.mjs";
 import { run } from "./lib/proc.mjs";
 import {
   createResignController,
@@ -384,6 +385,8 @@ async function main() {
     resign: requestResign,
     restartBridge: (phoneId) => restartBridge(ctx, phoneId),
     btConnect: (phoneId) => btConnect(ctx, phoneId),
+    pairBluetooth: (phoneId) => pairPhone(ctx, phoneId),
+    showNotifications: (phoneId) => showNotifications(ctx, phoneId),
     pause: (phoneId) => setPaused(phoneId, true),
     resume: (phoneId) => setPaused(phoneId, false),
     adopt,

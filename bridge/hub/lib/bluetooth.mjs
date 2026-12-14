@@ -105,6 +105,35 @@ export function parseSystemProfiler(input) {
   return devices;
 }
 
+/**
+ * Parse btctl's `{ "ok": true }` / `{ "ok": false, "error": "…" }` result from
+ * the last JSON line of stdout. Returns null when stdout has no such object.
+ */
+export function parseBtctlPairResult(text) {
+  const lines = String(text ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    if (!line.startsWith("{")) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (parsed && typeof parsed === "object" && typeof parsed.ok === "boolean") {
+      return {
+        ok: parsed.ok,
+        error: typeof parsed.error === "string" && parsed.error ? parsed.error : null,
+      };
+    }
+  }
+  return null;
+}
+
 function findConfigPhone(config, phoneId) {
   return (config?.phones ?? []).find((phone) => phone.id === phoneId) ?? null;
 }
@@ -214,7 +243,13 @@ export async function connect(ctx, phoneId) {
   return { ok: true };
 }
 
-/** Pair a Bluetooth address: `btctl pair <addr>`. */
+/**
+ * Pair a Bluetooth address: `btctl pair <addr>`.
+ *
+ * This only confirms the Mac side. Pairing a phone also needs the iPhone's
+ * "Pair" alert tapped, which `pairing.mjs` (`pairPhone`) does through WDA; the
+ * dashboard uses that instead of this raw call.
+ */
 export async function pair(ctx, address) {
   const addr = String(address ?? "").trim();
   if (!addr) return { ok: false, error: "address is required" };
@@ -222,6 +257,17 @@ export async function pair(ctx, address) {
   if (!btctl) return { ok: false, error: "btctl is not configured" };
 
   const result = await runOr(ctx, btctl, ["pair", addr], 60_000);
+  const parsed = parseBtctlPairResult(result?.stdout);
+  if (parsed) {
+    if (parsed.ok) {
+      (ctx.log ?? silent).info(`bt: pair requested for ${addr}`);
+      return { ok: true };
+    }
+    const error = parsed.error || "pairing failed";
+    (ctx.log ?? silent).warn(`bt: pair ${addr} failed (${error})`);
+    return { ok: false, error };
+  }
+
   if (!result || result.code !== 0 || result.timedOut) {
     const error = runError(result);
     (ctx.log ?? silent).warn(`bt: pair ${addr} failed (${error})`);

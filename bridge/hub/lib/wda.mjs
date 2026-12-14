@@ -405,6 +405,19 @@ class WdaSupervisor {
   }
 
   async #clearDown() {
+    // A re-sign that installed fine but timed out waiting for WDA (e.g. the
+    // developer wasn't trusted on the phone yet) is resolved once WDA is up.
+    const resignKey = `resign:${this.phoneId}`;
+    const stale = (this.ctx.state?.alerts ?? []).find(
+      (alert) => alert?.key === resignKey && /did not start/.test(alert?.body ?? ""),
+    );
+    if (stale && this.ctx.state?.phones?.find((p) => p.id === this.phoneId)?.wda?.state === "ready") {
+      try {
+        await this.ctx.clearAlert?.(resignKey);
+      } catch (err) {
+        this.#warn(`clearAlert failed: ${err?.message ?? err}`);
+      }
+    }
     const key = `wda-down:${this.phoneId}`;
     const stillListed = (this.ctx.state?.alerts ?? []).some((alert) => alert?.key === key);
     if (!this.downAlertRaised && !stillListed) return;

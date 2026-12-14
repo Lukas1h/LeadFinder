@@ -126,6 +126,17 @@ final class PairDelegate: NSObject, IOBluetoothDevicePairDelegate {
   }
 
   func devicePairingStarted(_ sender: Any!) {}
+
+  // Secure Simple Pairing: the iPhone shows the same number and asks to
+  // confirm on its screen; the Mac side accepts here (no popup needed).
+  func devicePairingUserConfirmationRequest(_ sender: Any!, numericValue: BluetoothNumericValue) {
+    FileHandle.standardError.write("confirming pairing code \(numericValue)\n".data(using: .utf8)!)
+    (sender as? IOBluetoothDevicePair)?.replyUserConfirmation(true)
+  }
+
+  func devicePairingPINCodeRequest(_ sender: Any!) {
+    FileHandle.standardError.write("device asked for a PIN code (not supported)\n".data(using: .utf8)!)
+  }
 }
 
 func pair(_ address: String) -> Never {

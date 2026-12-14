@@ -33,6 +33,7 @@ bridge/hub/
   lib/wda.mjs             per-phone WebDriverAgent supervisor (runner + forwards + health)
   lib/resign.mjs          re-sign + reinstall WDA (free Apple ID), nightly scheduler
   lib/bluetooth.mjs       paired/connected via `btctl list`; connect/pair
+  lib/pairing.mjs         pair via btctl + WDA taps the iPhone's alert; Show Notifications
   lib/bridges.mjs         map-bridge LaunchAgents: status file, running, kickstart
   lib/alerts.mjs          raise/clear alerts, push to LeadFinder once per occurrence
   lib/leadfinder.mjs      POST /api/hub/v1/report every 60 s; POST /api/hub/v1/alert
@@ -122,6 +123,7 @@ PhoneState = {
           since, lastError, restarts24h, lastReadyAt, wdaPort, mjpegPort },
   resign: { lastAt, lastOk, lastError, nextAt, profileExpiresAt } | null,
   bluetooth: { paired, connected, name } | null,           // from btctl list (ACL link)
+  pairing: { state: "pairing"|"ok"|"failed", at, error } | null,  // last BT pairing run
   map: { bridgeLoaded, bridgeRunning, pid, connected, connectedSince,
          lastDisconnectAt, lastError, statusAt, snapshot } | null,
   assignment: { lineId, linePhone, marketKey, marketLabel, autoSend, pausedReason } | null,
@@ -211,9 +213,40 @@ Called every 10 s. Per tick, for its phone:
 - `btctl list` prints JSON `[{ "address": "E8-A7-30-12-CF-D3", "name": "…", "connected": true, "paired": true }]`
   (paired devices only). Polled every 15 s → `phone.bluetooth`
   (match by address, case/separator-insensitive).
-- `connect(ctx, phoneId)` → `btctl connect <addr>`; `pair(ctx, addr)` → `btctl pair <addr>`.
+- `connect(ctx, phoneId)` → `btctl connect <addr>`; `pair(ctx, addr)` → `btctl pair <addr>`
+  (Mac side only — the dashboard's pairing button goes through pairing.mjs,
+  because the iPhone's alert also needs a tap). Results are btctl's last JSON
+  line (`parseBtctlPairResult`).
 - Fallback when btctl is missing: `system_profiler -json SPBluetoothDataType`
   (`device_connected` / `device_not_connected` arrays of `{ "<name>": { device_address: "E8:A7:…" } }`).
+
+### pairing.mjs — `pairPhone(ctx, phoneId, { btAddress })` → `{ ok, error, code }`
+`btctl pair` only works as a child of the hub (its LaunchAgent is inside the
+logged-in GUI session). The iPhone then shows a springboard alert ("… would
+like to pair …" plus a numeric code); the phone only completes the pairing when
+that alert's "Pair" is tapped within ~20 s, which WebDriverAgent does.
+- Requires `phone.wda.state === "ready"`, else
+  `WebDriverAgent not ready — pairing needs it to tap Pair on the phone`.
+- Address: the `btAddress` argument, the phone's configured `btAddress`, or —
+  when both are missing — `pmd lockdown info --udid <udid>` key
+  `BluetoothAddress`, normalized to `7C-24-99-DE-73-56` and saved to the config
+  (`saveConfig`).
+- Steps: WDA session on `com.apple.Preferences`, tap the "Bluetooth" cell, start
+  `btctl pair <addr>` (`ctx.run`, 90 s, not awaited), poll `GET /alert/text`
+  every 500 ms for up to 40 s, accept `{"name":"Pair"}`; a leftover "Pairing
+  Unsuccessful" alert is dismissed with `{}`; a "Forget this device" alert is
+  accepted with `{"name":"Forget Device"}` and the whole pairing retried once.
+  Then await btctl's last JSON line on stdout, press home
+  (`POST /wda/homescreen`) and delete the WDA session.
+- One pairing at a time across the hub (a second call gets
+  `another pairing is already running`); per phone it writes
+  `state.phones[i].pairing = { state, at, error }`.
+- `showNotifications(ctx, phoneId, { name })` → `{ ok, error, alreadyOn }`: the
+  same Settings > Bluetooth screen, taps the (i) button of the row whose label
+  contains this Mac's name (`os.hostname()` without `.local`, plus
+  "Lukas’s iMac"; override with `name` / `names`), and turns on the switch
+  labelled "Show Notifications" when it is off.
+- Injectable for tests: `ctx.run`, `ctx.fetch`, `ctx.now`, `ctx.sleep`.
 
 ### bridges.mjs
 - Per phone with a `line`: `launchctl print gui/<uid>/com.leadfinder.map-bridge.<line>`
@@ -250,7 +283,9 @@ Called every 10 s. Per tick, for its phone:
 - `GET /` → `web/index.html`; `GET /web/*` static (no directory traversal).
 - `GET /api/state` → state JSON (marks "dashboard active").
 - `POST /api/phones/:id/restart-wda` | `/resign` | `/restart-bridge` |
-  `/bt-connect` | `/pause` | `/resume` → `{ ok, error? }`.
+  `/bt-connect` | `/pair-bluetooth` | `/show-notifications` | `/pause` |
+  `/resume` → `{ ok, error? }` (`pair-bluetooth` also returns `code`,
+  `show-notifications` `alreadyOn`).
 - `POST /api/adopt` `{ udid, id, label, signing, bundleId }`.
 - `ANY /p/:id/wda/*` → proxy to `127.0.0.1:<wdaPort>/*` (JSON, 60 s timeout, 502 on error).
 - `GET /p/:id/stream` → pipe the MJPEG stream from `127.0.0.1:<mjpegPort>/`
