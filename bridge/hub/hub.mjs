@@ -402,6 +402,13 @@ async function main() {
       `${config.phones.length} phone(s), config=${configPath})`,
   );
 
+  // The first USB scan must finish before anything that decides a phone is
+  // "not plugged in" (the re-sign catch-up pushed false alerts at startup).
+  try {
+    await pollUsbOnce();
+  } catch (err) {
+    log.error(`usb: ${errorText(err)}`);
+  }
   startLoop("usb", 10_000, pollUsbOnce);
   startLoop("battery", 60_000, pollBatteryOnce);
   startLoop("wda", 10_000, tickWdaOnce);

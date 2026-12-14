@@ -392,9 +392,28 @@ async function usbmuxDeviceId(ctx, udid) {
   });
   const entry = parseUsbmuxEntries(result.stdout).find((item) => item.udid === udid);
   if (!entry) throw new ResignError("phone not found on usbmux");
-  if (!Number.isFinite(entry.deviceId)) throw new ResignError("usbmux entry has no DeviceID");
-  return entry.deviceId;
+  if (Number.isFinite(entry.deviceId)) return entry.deviceId;
+  // `pmd usbmux list` (11.x) prints no DeviceID; ask usbmuxd through
+  // pymobiledevice3's Python API, as the MacBook's resign.sh did.
+  const python = ctx.config?.python;
+  if (!python) throw new ResignError("usbmux entry has no DeviceID (config.python not set)");
+  const found = await step(ctx, "usbmux devid", python, ["-c", USBMUX_DEVID_PY, udid], {
+    timeoutMs: TOOL_TIMEOUT_MS,
+  });
+  const devid = Number(String(found.stdout ?? "").trim());
+  if (!Number.isInteger(devid) || devid <= 0) throw new ResignError("phone not on USB (no usbmux DeviceID)");
+  return devid;
 }
+
+const USBMUX_DEVID_PY = `
+import asyncio, sys
+from pymobiledevice3 import usbmux
+async def main():
+    m = await usbmux.create_mux(); await m.get_device_list(0.5)
+    for d in m.devices:
+        if d.serial == sys.argv[1] and d.connection_type == "USB": print(d.devid); return
+asyncio.run(main())
+`;
 
 async function findKey(ctx) {
   const base = requireConfig(ctx, "plumeKeyGlob");
