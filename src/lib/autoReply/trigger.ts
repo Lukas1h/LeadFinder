@@ -19,7 +19,7 @@ import { isBigBrokerage } from "@/lib/bigBrokerages";
 import { markThreadSeenThrough } from "@/lib/imessageInbox";
 import { notifyAutoReplyScheduled, notifyNeedsAttention } from "@/lib/push";
 import { localTime } from "./modes";
-import { isLowConfidence, shouldDoNotContact } from "./intents";
+import { isLowConfidence, isSilentDecline, shouldDoNotContact } from "./intents";
 import { decideRun, type SendWindow } from "./modes";
 import { pickCandidate } from "./pick";
 import { readReply } from "./read";
@@ -398,7 +398,8 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
     // inbox's auto-decline uses. Shadow mode only logs: it never marks the
     // agent. (In an off/shadow market ingest's own rule-based auto-decline
     // still runs; in approve/live the flow — this path — owns the status.)
-    const doNotContact = !!read && shouldDoNotContact(read);
+    // A confident plain no takes the same path: declined, no text back.
+    const doNotContact = !!read && (shouldDoNotContact(read) || isSilentDecline(read));
     if (read && doNotContact && market.mode !== "shadow") {
       await markDoNotContact({
         agentId: agent.id,

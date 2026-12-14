@@ -1379,6 +1379,11 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
   inbox's existing auto-decline (`autoDeclineInboundReply` in
   `lib/imessageInbox.ts`) and the run is `do_not_contact` — no push (only the
   auto-reply scheduled/sending notices reach devices now).
+  Since 2026-12-14 a confident plain no (`has_photographer_no`,
+  `not_interested`, read confidence ≥ 0.7; `isSilentDecline`) takes the same
+  path: declined, no "thanks anyway" text (Lukas: it wastes a text). The old
+  "Has a photographer / not interested → thanks" rule is disabled. An unsure
+  no is still flagged for Lukas.
 - **Rules** (`lib/autoReply/rules.ts`): enabled `reply_rules` with
   `flow_step = 'first_reply'`, walked by `position`. Conditions cover intent,
   market, line, the cold preset/variant, big brokerage

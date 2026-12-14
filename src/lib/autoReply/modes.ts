@@ -1,5 +1,5 @@
 import type { AutoReplyMode, ReplyRunStatus } from "@/db/schema";
-import { isLowConfidence, shouldDoNotContact, type ReplyRead } from "./intents";
+import { isLowConfidence, isSilentDecline, shouldDoNotContact, type ReplyRead } from "./intents";
 import type { PickResult } from "./pick";
 
 /**
@@ -194,6 +194,10 @@ export function decideRun(input: DecideRunInput): RunDecision {
         input.read.confidence * 100
       )}% confidence.`,
     };
+  }
+  // A confident plain no is declined silently, before any rule can answer it.
+  if (isSilentDecline(input.read)) {
+    return { status: "do_not_contact" };
   }
   if (input.handoff) {
     return { status: "flagged", flagReason: "A reply rule hands this one to Lukas." };

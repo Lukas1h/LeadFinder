@@ -322,6 +322,23 @@ await t("pick none / no candidates / low confidence / handoff all flag", () => {
   );
 });
 
+await t("a confident plain no is declined silently; an unsure one is flagged", () => {
+  const base = {
+    mode: "live",
+    candidateCount: 1,
+    handoff: false,
+    now: new Date("2026-12-08T18:00:00Z"),
+    window: WINDOW,
+    random: () => 0,
+    pick: { choice: 0, natural: true, reason: "" },
+  };
+  for (const intent of ["has_photographer_no", "not_interested"] as const) {
+    assert.equal(decideRun({ ...base, read: { ...GOOD_READ, intent } }).status, "do_not_contact");
+    assert.equal(decideRun({ ...base, read: { ...GOOD_READ, intent, confidence: 0.4 } }).status, "flagged");
+  }
+  assert.equal(decideRun({ ...base, read: GOOD_READ }).status, "scheduled");
+});
+
 await t("modes map to shadow / approval / scheduled, and live waits for the line window", () => {
   assert.equal(statusForMode("off"), null);
   assert.equal(statusForMode("shadow"), "shadow");

@@ -42,12 +42,22 @@ export function isReplyIntent(value: unknown): value is ReplyIntent {
 }
 
 /**
- * Never answer these. A plain "not interested" without a stop flag is still
- * read by the rules (it may get a polite close), but an explicit stop, a
- * hostile message, or `not_interested` with `stop: true` is a do-not-contact.
+ * Never answer these: an explicit stop, a hostile message, or
+ * `not_interested` with `stop: true`. (A plain no is `isSilentDecline`.)
  */
 export function shouldDoNotContact(read: Pick<ReplyRead, "intent" | "stop" | "hostile">): boolean {
   return read.stop || read.hostile || read.intent === "stop" || read.intent === "hostile";
+}
+
+/**
+ * A confident plain no ("I have a photographer", "not interested"): marked
+ * declined like a stop, with no text back — Lukas 2026-12-14: a polite
+ * "thanks anyway" just spends a text. An unsure read still goes to Lukas.
+ */
+export const SILENT_DECLINE_INTENTS: readonly string[] = ["has_photographer_no", "not_interested"];
+
+export function isSilentDecline(read: Pick<ReplyRead, "intent" | "confidence">): boolean {
+  return SILENT_DECLINE_INTENTS.includes(read.intent) && !isLowConfidence(read);
 }
 
 /** Gemini's read wasn't sure enough to answer on its own. */
