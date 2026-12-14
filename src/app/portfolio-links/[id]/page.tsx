@@ -31,6 +31,7 @@ const EVENT_LABELS: Record<PortfolioEvent, { label: string; icon: React.Componen
   listing_prev: { label: "Previous photo", icon: ChevronLeft },
   listing_next: { label: "Next photo", icon: ChevronRight },
   reviews: { label: "Opened your Google reviews", icon: Star },
+  reviews_scroll: { label: "Swiped through the reviews", icon: Star },
 };
 
 const when = (d: Date) => d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" });

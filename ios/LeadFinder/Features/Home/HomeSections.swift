@@ -268,6 +268,7 @@ struct PortfolioEventRow: View {
         case "sound_on": ("Turned the sound on", "speaker.wave.2", false)
         case "sound_off": ("Turned the sound off", "speaker.slash", false)
         case "reviews": ("Opened your reviews", "star", false)
+        case "reviews_scroll": ("Swiped through the reviews", "star", false)
         default: (event.event, "circle", false)
         }
     }

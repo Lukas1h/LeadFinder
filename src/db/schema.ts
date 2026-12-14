@@ -831,7 +831,7 @@ export type PortfolioSession = typeof portfolioSessions.$inferSelect;
 // Every tap on an agent page: Save contact, Book a shoot, Sound on, a listing
 // carousel arrow… event is the PORTFOLIO_EVENTS key, detail says which one
 // (where on the page, which listing).
-export const PORTFOLIO_EVENTS = ["save_contact", "book_shoot", "sound_on", "sound_off", "listing_prev", "listing_next", "reviews"] as const;
+export const PORTFOLIO_EVENTS = ["save_contact", "book_shoot", "sound_on", "sound_off", "listing_prev", "listing_next", "reviews", "reviews_scroll"] as const;
 export type PortfolioEvent = (typeof PORTFOLIO_EVENTS)[number];
 
 export const portfolioEvents = pgTable("portfolio_events", {

@@ -1847,8 +1847,9 @@ next listing comes up (usually 1–4 weeks after first contact).
   `recordPortfolioLinkText` (replyActions.ts): one send in message history
   with both texts, and the agent's last message marked replied.
 - `portfolio_sessions` / `portfolio_events`: visits (active seconds, scroll
-  depth) and actions (`save_contact`, `book_shoot`, …). Each action sends him
-  a push notification.
+  depth) and actions (`save_contact`, `book_shoot`, `reviews` = opened Google
+  reviews, `reviews_scroll` = swiped the review cards on a phone, detail
+  "2 of 3", …). Only a first `save_contact` and `book_shoot` send him a push.
 - `portfolio_images`: stored page images (link previews and town photos). `portfolio_town_images`:
   per-town hero images.
 - `portfolio_templates`: area defaults for the builder (`name`, `towns` text[]

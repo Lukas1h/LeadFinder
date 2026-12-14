@@ -240,3 +240,25 @@ function StatusBadge({ status, newStyle }: { status: string; newStyle: boolean }
       : `${small} text-[#181A1C] bg-white`;
   return <span className={`absolute uppercase ${newStyle ? "top-2 left-2 sm:top-3 sm:left-3" : "top-3 left-3"} ${cls}`}>{status}</span>;
 }
+
+/**
+ * A div that gets data-running once it's mostly on screen (and keeps it), so a
+ * CSS animation inside can start where it begins instead of mid-loop — the
+ * brokerage logo strip opens on the big names.
+ */
+export function StartInView({ className, children }: { className?: string; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [running, setRunning] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || running) return;
+    const io = new IntersectionObserver(([e]) => e.isIntersecting && setRunning(true), { threshold: 0.6 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [running]);
+  return (
+    <div ref={ref} className={className} data-running={running ? "" : undefined}>
+      {children}
+    </div>
+  );
+}

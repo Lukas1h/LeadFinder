@@ -73,12 +73,28 @@ export function PageTracker({ slug }: { slug: string }) {
       pending.push({ event: el.dataset.track, detail: el.dataset.trackDetail });
       send();
     };
+    // A sideways row marked data-track-scroll (the reviews on a phone): one event
+    // the first time each further card comes into view, detail "2 of 3".
+    const reached = new Map<HTMLElement, number>();
+    const onRowScroll = (e: Event) => {
+      const row = e.target instanceof HTMLElement ? e.target : null;
+      const name = row?.dataset.trackScroll;
+      if (!row || !name) return;
+      const cards = Array.from(row.children) as HTMLElement[];
+      const right = row.getBoundingClientRect().right;
+      const seen = cards.filter((c) => c.getBoundingClientRect().left + c.offsetWidth / 2 <= right).length;
+      if (seen <= (reached.get(row) ?? 1)) return;
+      reached.set(row, seen);
+      pending.push({ event: name, detail: `${seen} of ${cards.length}` });
+      dirty = true;
+    };
     const onHide = () => document.visibilityState === "hidden" && beacon();
 
     measureScroll();
     send();
     window.addEventListener("scroll", measureScroll, { passive: true });
     document.addEventListener("click", onClick, true);
+    document.addEventListener("scroll", onRowScroll, { capture: true, passive: true });
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", beacon);
     return () => {
@@ -87,6 +103,7 @@ export function PageTracker({ slug }: { slug: string }) {
       window.clearInterval(flush);
       window.removeEventListener("scroll", measureScroll);
       document.removeEventListener("click", onClick, true);
+      document.removeEventListener("scroll", onRowScroll, true);
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", beacon);
     };

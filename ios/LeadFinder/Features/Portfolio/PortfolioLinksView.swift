@@ -233,6 +233,7 @@ struct PortfolioActivityView: View {
         "listing_prev": ("Previous photo", "chevron.left"),
         "listing_next": ("Next photo", "chevron.right"),
         "reviews": ("Opened your Google reviews", "star"),
+        "reviews_scroll": ("Swiped through the reviews", "star"),
     ]
 
     var body: some View {
