@@ -551,6 +551,8 @@ export class MarketIndex {
       this.shooterMarkets.find(
         (m) =>
           (m.portfolioArea != null && text === m.portfolioArea.toLowerCase()) ||
+          // A town's own portfolio area ("the Victorville area", from townPhrases).
+          Object.values(m.townPhrases ?? {}).some((phrase) => portfolioAreaFromPhrase(phrase).toLowerCase() === text) ||
           text.includes(m.base.name.toLowerCase()) ||
           text.includes(m.label.toLowerCase()) ||
           Object.keys(m.cities).some((town) => text === town || text.startsWith(`${town},`))
@@ -633,6 +635,22 @@ export class MarketIndex {
 export function marketAreaPhrase(m: MarketDef, city: string | null | undefined): string | null {
   const key = normalizeCity(city);
   return (key && m.townPhrases?.[key]) || m.areaPhrase;
+}
+
+/** "in the Victorville area" → "the Victorville area": a text's {{area}} as a portfolio page's area. */
+function portfolioAreaFromPhrase(phrase: string): string {
+  return phrase.trim().replace(/^in\s+/i, "");
+}
+
+/**
+ * A market agent's portfolio area: their town's own phrase when the market
+ * has one (the same wording their cold text used — Inland Empire's "the
+ * Victorville area", Lukas 2026-12-14), else the market's portfolioArea.
+ */
+export function marketPortfolioArea(m: MarketDef, city: string | null | undefined): string | null {
+  const key = normalizeCity(city);
+  const own = key ? m.townPhrases?.[key] : undefined;
+  return own ? portfolioAreaFromPhrase(own) : m.portfolioArea;
 }
 
 /** A market's place in its lifecycle, as words for a badge. */

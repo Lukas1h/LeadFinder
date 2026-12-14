@@ -1860,7 +1860,14 @@ next listing comes up (usually 1–4 weeks after first contact).
   agent's area matches a town, `getPortfolioPrefill` returns it as `template`
   and its listings replace the nearest jobs. A shooter-market agent's area
   prefills as the market's `portfolioArea` ("the Portland area", "the central
-  Oregon coast"), not their town. The "Central Coast (Lincoln County)"
+  Oregon coast"), not their town — unless the market has a `town_phrases`
+  entry for that town, then the page uses the same wording the cold text did
+  minus "in" (`marketPortfolioArea`; Inland Empire: "the Victorville area",
+  "the Temecula area"; since 2026-12-14). `shooterMarketForArea` recognizes
+  those phrase areas, so the market's template and prices still apply. The
+  "Inland Empire" template (2026-12-14) copies Sacramento's (street only, no
+  offer or tour, Oregon showcase); towns = every IE market city plus
+  "southern california" and "inland empire". The "Central Coast (Lincoln County)"
   template (2026-11-16) copies the Eugene one, default prices. The "Portland
   metro" template (2026-11-12; towns = every Portland-market city from
   `shooterMarketTowns("portland")`, Vancouver-area WA cities and "the portland area") starts

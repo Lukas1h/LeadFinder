@@ -3,6 +3,7 @@
 import { brokerageForAgent } from "@/lib/agentBrokerage";
 import { cleanPortfolioPrices } from "@/lib/portfolioPrices";
 import { getMarkets } from "@/lib/marketsData";
+import { marketPortfolioArea } from "@/lib/markets";
 import { and, asc, count, desc, eq, ilike, isNotNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -150,7 +151,9 @@ export async function getPortfolioPrefill(agentId: string): Promise<PortfolioPre
   const city0 = (await agentArea(agent.id)) ?? agent.homeCity?.trim() ?? "";
   // Shooter-market agents get the market's portfolioArea ("the Portland
   // area"), not their suburb ("Wilsonville"): the photographer covers the
-  // whole market. The template is still matched on the city itself.
+  // whole market — unless the market words that town its own way for texts
+  // (townPhrases: "the Victorville area"), which the page then matches. The
+  // template is still matched on the city itself.
   const mk = await getMarkets();
   // A newly licensed agent's state is known (agents.licenseState), and a town
   // name alone can be in two markets: Woodland, CA (Sacramento) is also
@@ -159,7 +162,7 @@ export async function getPortfolioPrefill(agentId: string): Promise<PortfolioPre
   // and its template (templateForLinkArea) rather than the bare town name.
   const state = agent.licenseState?.trim() || null;
   const shooter = mk.shooterMarket(mk.marketFor({ city: city0, state }));
-  const area = shooter?.portfolioArea ?? city0;
+  const area = (shooter ? marketPortfolioArea(shooter, city0) : null) ?? city0;
   const template = state && shooter ? await templateForLinkArea(area) : await templateForArea(city0);
   const jobs = await finishedJobs();
   const city = city0.toLowerCase();
