@@ -17,6 +17,27 @@ struct LeadFinderMacApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-skeuo-gallery") {
+                    SkeuoGallery()
+                        .task { DebugSnapshot.scheduleIfRequested() }
+                } else {
+                    content
+                }
+                #else
+                content
+                #endif
+            }
+            .preferredColorScheme(.dark)
+            .frame(minWidth: 980, minHeight: 620)
+        }
+        .defaultSize(width: 1240, height: 860)
+        .commands { MacCommands(appState: appState, navigator: navigator) }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+            Group {
                 if AppConfig.isConfigured {
                     RootView()
                         .environment(appState)
@@ -32,11 +53,6 @@ struct LeadFinderMacApp: App {
                     SetupRequiredView(error: nil)
                 }
             }
-            .preferredColorScheme(.dark)
-            .frame(minWidth: 980, minHeight: 620)
-        }
-        .defaultSize(width: 1240, height: 860)
-        .commands { MacCommands(appState: appState, navigator: navigator) }
     }
 }
 

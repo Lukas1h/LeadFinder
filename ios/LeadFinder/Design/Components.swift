@@ -1,44 +1,49 @@
 import SwiftUI
 
-/// Small pill used for lead badges and relationship statuses.
+/// Small pill used for lead badges and relationship statuses. Monochrome:
+/// ink text in a recessed capsule, with the badge's colour only as a small
+/// status light in front (Design/STYLE-GUIDE.md). `filled` raises the pill
+/// instead, for the one badge on a row that matters most.
 struct BadgeChip: View {
     let text: String
     var tint: Color = Theme.secondaryText
     var filled: Bool = false
     /// SF Symbol before the wording, for badges that warn about something — the
-    /// booking card's "Class D airspace" tag.
+    /// booking card's "Class D airspace" tag. Replaces the light.
     var icon: String?
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(tint)
+            } else {
+                StatusLight(tint: tint, size: 6)
             }
             Text(text)
                 .font(.caption2.weight(.semibold))
+                .foregroundStyle(Skeuo.ink)
                 .lineLimit(1)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(filled ? tint.opacity(0.22) : tint.opacity(0.13), in: Capsule())
-        .overlay(Capsule().strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
-        .foregroundStyle(tint)
+        .background {
+            if filled {
+                RaisedGloss(shape: Capsule())
+            } else {
+                RecessedWell(shape: Capsule())
+            }
+        }
     }
 }
 
-/// The app's card container.
+/// The app's card container: a raised panel on the linen (Skeuo.swift).
 struct CardBackground: ViewModifier {
     var padding: CGFloat = 12
 
     func body(content: Content) -> some View {
-        content
-            .padding(padding)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Theme.border, lineWidth: 0.5)
-            )
+        content.skeuoPanel(padding: padding, cornerRadius: 10)
     }
 }
 

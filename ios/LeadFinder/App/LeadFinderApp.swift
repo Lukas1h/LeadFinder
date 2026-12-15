@@ -12,6 +12,12 @@ struct LeadFinderApp: App {
     @State private var appState = AppState()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        // Nav/tab bars, segmented pickers and titles in the iOS 6 look
+        // (Design/STYLE-GUIDE.md) — the parts SwiftUI can't style itself.
+        Skeuo.installAppearance()
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {

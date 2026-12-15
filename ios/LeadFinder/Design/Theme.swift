@@ -1,22 +1,24 @@
 import SwiftUI
 
-/// Dark theme close to the web app. Big rows and one-handed reach, per the plan.
+/// The app's colour tokens. Since 2026-12-14 these point at the monochrome,
+/// iOS 6-style palette in Design/Skeuo (see Design/STYLE-GUIDE.md): graphite
+/// surfaces, off-white ink, and colour only for status. Screens keep using
+/// `Theme.*`; the look changes here.
 ///
-/// The accent hues are the Tailwind 400 steps the web uses in dark mode, so a
-/// badge that is green on the Leads page is the same green here. The ramp the
-/// web builds for relationship status (badges.tsx, RELATIONSHIP_BADGE_STYLES)
-/// is reproduced exactly rather than invented, for the same reason.
+/// The named hues (emerald, violet, …) are still the Tailwind 400 steps the
+/// web uses, because lead badges and relationship statuses must agree with the
+/// web — but in this look they only ever colour a small StatusLight, never
+/// text or fills.
 enum Theme {
-    /// The web app's background.
-    static let background = Color(red: 0x11 / 255, green: 0x11 / 255, blue: 0x16 / 255)
-    static let card = Color(red: 0x1a / 255, green: 0x1a / 255, blue: 0x21 / 255)
-    static let cardRaised = Color(red: 0x21 / 255, green: 0x21 / 255, blue: 0x2a / 255)
-    static let border = Color.white.opacity(0.10)
+    static let background = Skeuo.linen
+    static let card = Skeuo.panel
+    static let cardRaised = Color(white: 0.22)
+    static let border = Color.black.opacity(0.6)
     static let hairline = Color.white.opacity(0.06)
 
-    static let primaryText = Color(white: 0.96)
-    static let secondaryText = Color(white: 0.62)
-    static let tertiaryText = Color(white: 0.42)
+    static let primaryText = Skeuo.ink
+    static let secondaryText = Skeuo.inkSecondary
+    static let tertiaryText = Skeuo.inkTertiary
 
     // Tailwind 400 steps, the dark-mode badge text colour on the web.
     static let emerald = Color(red: 0x34 / 255, green: 0xd3 / 255, blue: 0x99 / 255)
@@ -28,10 +30,13 @@ enum Theme {
     static let slate = Color(red: 0x94 / 255, green: 0xa3 / 255, blue: 0xb8 / 255)
     static let sky = Color(red: 0x38 / 255, green: 0xbd / 255, blue: 0xf8 / 255)
 
-    static let accent = emerald
-    static let positive = emerald
-    static let warning = amber
-    static let danger = red
+    /// Links, selection, toggles' tint: pale ink, not a hue. Never use it as a
+    /// fill behind white text (`.borderedProminent` + this tint is unreadable —
+    /// use `.buttonStyle(.skeuo(prominent: true))`).
+    static let accent = Color(white: 0.80)
+    static let positive = Skeuo.ledGreen
+    static let warning = Skeuo.ledAmber
+    static let danger = Skeuo.ledRed
 }
 
 /// Badge tint by kind, matching the badges on the web Leads page
