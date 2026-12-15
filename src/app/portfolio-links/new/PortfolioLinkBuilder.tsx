@@ -333,8 +333,8 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
           ))}
         </select>
         <p className="text-xs text-muted-foreground">
-          Used for &quot;Save my contact&quot; and &quot;Book a shoot&quot;. Auto: 541 agents get the 541 number, 503/971 get
-          (971) 480-3552, California gets (916) 820-4640; otherwise the area&apos;s market decides.
+          Used for &quot;Save my contact&quot; and &quot;Book a shoot&quot;. Auto: Oregon agents (541 and 503/971) get the 541 number
+          (the 971 line is down), California gets (916) 820-4640; otherwise the area&apos;s market decides.
         </p>
       </section>
 

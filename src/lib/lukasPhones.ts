@@ -10,14 +10,18 @@
  *
  * Old rule (Lukas, 2026-11-27): the agent's own area code decides.
  * - 541 (and its 458 overlay) → his 541 number
- * - 503 / 971 (Portland) → (971) 480-3552
+ * - 503 / 971 (Portland) → (971) 480-3552 (541 since 2026-12-15, see below)
  * - any California area code → (916) 820-4640 (until there are more CA numbers)
  * An agent with no phone, or another area code, falls back to the page's
  * market: Portland → 971, a California market → 916, else 541.
  *
  * The website (lukashahn.media, its area pages, /book and their contact
- * cards) never shows the 541 number, his personal one (Lukas, 2026-12-07):
- * a California market → 916, anything else → 971.
+ * cards): a California market → 916, anything else → 541.
+ *
+ * The 971 (Portland) line can't send since 2026-12-15 (likely carrier spam
+ * flag; it still receives), so nothing hands it out any more: Portland area
+ * codes and the Portland market fall back to 541 like the rest of Oregon, and
+ * the website shows 541 (it used to keep the personal 541 off the site).
  */
 
 import type { MarketDef, MarketIndex } from "@/lib/markets";
@@ -33,7 +37,7 @@ export const LUKAS_PHONE_916 = "+19168204640";
 
 export const LUKAS_PHONES: LukasPhone[] = [
   { e164: LUKAS_PHONE_541, label: "(541) 430-3372 · Eugene / rest of Oregon" },
-  { e164: LUKAS_PHONE_971, label: "(971) 480-3552 · Portland" },
+  { e164: LUKAS_PHONE_971, label: "(971) 480-3552 · Portland (can't send — don't use)" },
   { e164: LUKAS_PHONE_916, label: "(916) 820-4640 · California" },
 ];
 
@@ -64,7 +68,7 @@ export function lukasPhoneForAgentPhone(
   const m = markets?.all.find((x) => x.areaCodes.includes(code) && x.phone);
   if (m?.phone) return m.phone;
   if (code === "541" || code === "458") return LUKAS_PHONE_541;
-  if (PORTLAND_CODES.has(code)) return LUKAS_PHONE_971;
+  if (PORTLAND_CODES.has(code)) return LUKAS_PHONE_541; // 971 line down (2026-12-15)
   if (CALIFORNIA_CODES.has(code)) return LUKAS_PHONE_916;
   return null;
 }
@@ -96,12 +100,11 @@ export function resolveLukasPhone(input: {
   const own = [m?.phone, m?.websitePhone].filter((p): p is string => !!p);
   if (input.myPhone && (isLukasPhone(input.myPhone) || own.includes(input.myPhone))) return input.myPhone;
   if (input.website) {
-    return m?.websitePhone ?? m?.phone ?? ((input.marketState ?? "").toUpperCase() === "CA" ? LUKAS_PHONE_916 : LUKAS_PHONE_971);
+    return m?.websitePhone ?? m?.phone ?? ((input.marketState ?? "").toUpperCase() === "CA" ? LUKAS_PHONE_916 : LUKAS_PHONE_541);
   }
   const byAgent = lukasPhoneForAgentPhone(input.agentPhone, input.markets);
   if (byAgent) return byAgent;
   if (m?.phone) return m.phone;
-  if (input.marketKey === "portland") return LUKAS_PHONE_971;
   if ((input.marketState ?? "").toUpperCase() === "CA") return LUKAS_PHONE_916;
   return LUKAS_PHONE_541;
 }

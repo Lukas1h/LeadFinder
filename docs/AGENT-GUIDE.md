@@ -197,8 +197,10 @@ edited in the market dialog), `portfolio_area`, `page_location`, `vcard_city` /
 `vcard_note`, `jobs_per_week`, `prices` (overrides only),
 `pricing_template` (a `pricing_templates` key, default `standard`),
 `phone` / `website_phone` (E.164: the number agents in this market see, and
-the one the public site shows; null = the old code rule: Portland 971, a
-California market 916, else 541; the website never shows 541), `area_slug` /
+the one the public site shows; null = the code rule: a California market
+916, else 541). Since 2026-12-15 every Oregon market (Portland included) has
+541 in both: the 971 line can't send (likely carrier spam flag), so nothing
+shows it; put 971 back on Portland once it works again), `area_slug` /
 `area_page` (the public `/area/<slug>` page: title, description, intro,
 region, towns), `portfolio` (`streetOnly`, `testimonialNameOnly`,
 `showTourOfHomes`, `showOffer`, `leadPhoto`, `video`: the starting defaults for
@@ -1967,11 +1969,13 @@ next listing comes up (usually 1–4 weeks after first contact).
   Create portfolio; the iPhone API takes `myPhone`, omitted on update = keep).
   Null = Auto (`resolveLukasPhone`, `src/lib/lukasPhones.ts`), worked out on
   every view so it applies to old links too: by the linked agent's area code
-  — 541/458 → (541) 430-3372, 503/971 → (971) 480-3552, any California code
-  → (916) 820-4640 — else the page's market (Portland → 971, a CA market →
-  916), else 541. The website never shows 541 (his personal number): area
+  — the market whose `area_codes` hold it → its `phone` (541/458 and, since
+  the 971 line went down 2026-12-15, 503/971 → (541) 430-3372; California →
+  its market's number) — else the page's market `phone`, else 541. Area
   pages, `/book` without a link, and their vCards (`/api/area/...`) use
-  `website: true` → 916 for a CA market, else (971) 480-3552.
+  `website: true` → the market's `website_phone` (Oregon: 541 since
+  2026-12-15, was 971), else 916 for CA, else 541. The lukashahn.media home
+  page (repo `lukashahnart`) hardcodes the same 541.
 - Agent page pricing (both styles, above the last section): a highlighted
   "Most booked" Interior & Exterior Photography $300 box with "Edited by
   hand, not AI" and "Next morning turnaround" as bullets under the name, and
