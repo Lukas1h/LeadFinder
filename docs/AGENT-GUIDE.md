@@ -1391,7 +1391,31 @@ or test-send to an agent without his explicit ask).
 - **Leads tab**: a market with a line shows its automation panel (sent today
   / cap, next send countdown or next window, on/off switch, pause banner, the
   queue) instead of the sections (`AutoOutreachPanel`,
-  `lib/autoOutreach/status.ts`). The Outreach tab (`/messaging`) opens with the
+  `lib/autoOutreach/status.ts`). Since 2026-12-15 the **Newly licensed**
+  section still shows under the panel (web `NewAgentsSection` in
+  `src/app/page.tsx`; iPhone passes it as the panel's `footer`), so new agents
+  can be texted by hand even while a line is off or paused (Portland's was).
+- **Early stop** (since 2026-12-15, `lib/autoOutreach/health.ts` pure rules,
+  `healthDb.ts` DB side): before each cold text the bridge's `next` route runs
+  `checkLineHealth`. Expected replies so far today = Σ market baseline ×
+  `replyLatencyCdf(age)` (median reply 9.5 min, 75% by 43 min, ~90% by 3 h);
+  hold when expected ≥ 2 and Poisson P(≤ observed) < 0.05, or 0.15 on a
+  **probe day** (the line's previous sending day had ≥ 20 texts and under
+  half the baseline rate). Also holds on ≥ 5 declines that are ≥ 12% of
+  texts and outnumber the other replies. Baseline = the market's cold
+  initial_outreach SMS reply rate over 60 days (≥ 12 h old, before today;
+  placed like `marketPerformance`), 0.15 under 60 texts, clamped 0.08–0.35,
+  cached 6 h in memory (the panel only `peekBaselineRate`s, never loads).
+  A hold sets `imessage_lines.held_until` (next day's window) and
+  `held_reason`, pushes `outreach-held` once, and `coldSendDue` reports
+  `cap_reached` with `nextAt` = `held_until`. It clears itself; **Keep
+  sending** (`resumeHeldAction`, `POST /auto-outreach/keep-sending {lineId}`)
+  clears it and sets `health_override_until` to local midnight so the check
+  stays quiet that day. Status carries `held {reason, until}` and `health
+  {observed, expected}`. A check error never blocks sending. Backtest:
+  `scripts/early-stop-backtest.mts` (read-only; results in
+  `exports/auto-outreach/early-stop-backtest.md`: caught Sacramento Dec 14
+  after 32 and Dec 15 after 23; 1 hold in 74 manual days). The Outreach tab (`/messaging`) opens with the
   same panel for every market that has a line.
 - Since 2026-12-07 the Leads page is cold agents only on every market:
   "Agents you know" is gone (web and the iPhone API's `known` is always

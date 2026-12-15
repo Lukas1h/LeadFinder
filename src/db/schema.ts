@@ -2090,6 +2090,14 @@ export const imessageLines = pgTable("imessage_lines", {
   nextSendAt: timestamp("next_send_at", { withTimezone: true }),
   // Set when sending stopped on its own (failures, wrong account); cleared by Lukas.
   pausedReason: text("paused_reason"),
+  // Early stop (lib/autoOutreach/health.ts, 2026-12-15): replies today are far
+  // below the market's usual rate, so cold texts hold until `held_until` (the
+  // next day's window) instead of burning leads. Unlike a pause it clears
+  // itself. "Keep sending" sets `health_override_until` (end of the local day)
+  // so the check stays quiet for the rest of that day.
+  heldUntil: timestamp("held_until", { withTimezone: true }),
+  heldReason: text("held_reason"),
+  healthOverrideUntil: timestamp("health_override_until", { withTimezone: true }),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   // What the bridge last reported: { version, aliases, accountOk, ... }.
   lastSeenInfo: jsonb("last_seen_info").$type<Record<string, unknown>>(),

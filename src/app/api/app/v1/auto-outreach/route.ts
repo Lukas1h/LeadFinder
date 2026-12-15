@@ -25,6 +25,10 @@ export async function GET(req: Request) {
     state: status.state,
     nextSendAt: status.nextSendAt?.toISOString() ?? null,
     nextWindowStart: status.nextWindowStart?.toISOString() ?? null,
+    held: status.held
+      ? { reason: status.held.reason, until: status.held.until.toISOString() }
+      : null,
+    health: status.health,
     queue: status.queue,
   });
 }

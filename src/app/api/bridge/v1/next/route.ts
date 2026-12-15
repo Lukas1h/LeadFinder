@@ -8,6 +8,8 @@ import { dispatchDueRuns } from "@/lib/autoReply/dispatch";
 import { coldSendDue, randomGapMs } from "@/lib/autoOutreach/pacing";
 import { claimNextCold } from "@/lib/autoOutreach/pick";
 import { countColdSentToday } from "@/lib/autoOutreach/status";
+import { checkLineHealth } from "@/lib/autoOutreach/healthDb";
+import type { HealthResult } from "@/lib/autoOutreach/health";
 
 /** A claimed row still "sending" after this long died with its bridge. */
 const BRIDGE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -136,6 +138,16 @@ export async function POST(req: Request) {
     const sentToday = await countColdSentToday(line, now);
     const due = coldSendDue(line, sentToday, now);
     if (!due.due) return NextResponse.json({ job: null });
+
+    // Early stop: a bad day (or texts not arriving) holds the line for today.
+    // A health-check failure must never block sending.
+    let health: HealthResult | null = null;
+    try {
+      health = await checkLineHealth(line, now);
+    } catch (err) {
+      console.error("line health check failed", line.id, err);
+    }
+    if (health?.hold) return NextResponse.json({ job: null });
 
     const claim = await claimNextCold(line);
     if (!claim) return NextResponse.json({ job: null });

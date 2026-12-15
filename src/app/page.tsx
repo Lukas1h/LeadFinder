@@ -66,6 +66,45 @@ function licensedLine(licensedOn: string | null): string | null {
 
 type LeadsSearchParams = Promise<{ show?: string | string[]; market?: string | string[] }>;
 
+/** Brand-new licensees, one card each. Shown on both the hand-texting board
+ *  and under an automated market's sending panel. */
+function NewAgentsSection({ newAgents }: { newAgents: Awaited<ReturnType<typeof getNewAgentLeads>> }) {
+  return (
+    <section>
+      <details className="group/details" open>
+        <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
+          <span className="flex items-center gap-1">
+            <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
+            {NEW_AGENT_SECTION_LABEL} ({newAgents.length})
+          </span>
+        </summary>
+        <div className="flex flex-col gap-4 mt-3">
+          {newAgents.map((a) => (
+            <AgentLeadCard
+              key={a.agent.id}
+              agent={a.agent}
+              agentName={a.agent.name}
+              brokerName={a.agent.brokerage}
+              contactLine={null}
+              badges={<Badge variant="outline">New license</Badge>}
+              facts={[licensedLine(a.licensedOn), a.place].filter((f): f is string => !!f)}
+              actions={
+                <LeadActions
+                  listingId=""
+                  agentLeadId={a.agent.id}
+                  agentName={a.agent.name}
+                  agentPhone={a.agent.phone}
+                  agentEmail={a.agent.email}
+                />
+              }
+            />
+          ))}
+        </div>
+      </details>
+    </section>
+  );
+}
+
 export default function LeadsPage({ searchParams }: { searchParams: LeadsSearchParams }) {
   return (
     <main className="max-w-3xl mx-auto w-full px-6 py-10">
@@ -253,6 +292,7 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
       {autoOutreach.line ? (
         <div className="flex flex-col gap-8">
           <AutoOutreachPanel status={autoOutreach} marketLabel={mk.label(market)} />
+          {newAgents.length > 0 && <NewAgentsSection newAgents={newAgents} />}
         </div>
       ) : (
         <>
@@ -277,41 +317,7 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
             </div>
           ) : (
             <div className="flex flex-col gap-8">
-              {newAgents.length > 0 && (
-                <section>
-                  
-                  <details className="group/details" open>
-                    <summary className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3 cursor-pointer select-none list-none">
-                      <span className="flex items-center gap-1">
-                        <ChevronRight className="size-4 transition-transform group-open/details:rotate-90" />
-                        {NEW_AGENT_SECTION_LABEL} ({newAgents.length})
-                      </span>
-                    </summary>
-                    <div className="flex flex-col gap-4 mt-3">
-                      {newAgents.map((a) => (
-                        <AgentLeadCard
-                          key={a.agent.id}
-                          agent={a.agent}
-                          agentName={a.agent.name}
-                          brokerName={a.agent.brokerage}
-                          contactLine={null}
-                          badges={<Badge variant="outline">New license</Badge>}
-                          facts={[licensedLine(a.licensedOn), a.place].filter((f): f is string => !!f)}
-                          actions={
-                            <LeadActions
-                              listingId=""
-                              agentLeadId={a.agent.id}
-                              agentName={a.agent.name}
-                              agentPhone={a.agent.phone}
-                              agentEmail={a.agent.email}
-                            />
-                          }
-                        />
-                      ))}
-                    </div>
-                  </details>
-                </section>
-              )}
+              {newAgents.length > 0 && <NewAgentsSection newAgents={newAgents} />}
               {nearGroups.length > 0 && (
                 <section>
                   {newAgents.length > 0 && <Separator className="mb-8" />}

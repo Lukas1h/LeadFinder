@@ -141,6 +141,28 @@ final class AutoOutreachStore {
         return false
     }
 
+    /// "Keep sending" on the held-for-today banner: resumes today and quiets
+    /// the health check for the rest of the local day.
+    @discardableResult
+    func keepSending() async -> Bool {
+        guard let market, let line = statuses[market]?.line else { return false }
+        let previous = statuses[market]?.held
+        statuses[market]?.held = nil
+        do {
+            try await client.keepSendingAutoOutreach(lineId: line.id)
+            await refresh(market: market)
+            return true
+        } catch let apiError as APIError {
+            let message = apiError.errorDescription
+            if errors[market] != message { errors[market] = message }
+        } catch {
+            let message = error.localizedDescription
+            if errors[market] != message { errors[market] = message }
+        }
+        statuses[market]?.held = previous
+        return false
+    }
+
     // MARK: - Polling
 
     /// Refreshes the panel every 30 s while it's visible.
@@ -185,6 +207,8 @@ private extension AutoOutreachStatus {
             && state == other.state
             && nextSendAt == other.nextSendAt
             && nextWindowStart == other.nextWindowStart
+            && held == other.held
+            && health == other.health
             && queue == other.queue
     }
 }

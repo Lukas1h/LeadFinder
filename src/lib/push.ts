@@ -39,7 +39,9 @@ export type PushKind =
   // 2026-12-13: the phone hub raised an alert (WDA down, re-sign failed, bridge stopped).
   | "phone-hub"
   // 2026-12-14: the nightly sms.db check found texts LeadFinder doesn't have, or failed.
-  | "sms-sync";
+  | "sms-sync"
+  // 2026-12-15: a line's cold texts stopped early for the day (replies far under normal).
+  | "outreach-held";
 
 export interface PushPayload {
   title: string;
@@ -63,6 +65,7 @@ const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set([
   "line-phone",
   "phone-hub",
   "sms-sync",
+  "outreach-held",
 ]);
 
 /**
@@ -326,6 +329,19 @@ export async function notifyPhoneHub(title: string, body: string): Promise<void>
  */
 export async function notifySmsSync(title: string, body: string): Promise<void> {
   await broadcast({ kind: "sms-sync", title, body, url: "/inbox" });
+}
+
+/**
+ * A line's automated cold texts stopped early for the day (lib/autoOutreach/
+ * healthDb.ts). Opens that market's Leads tab so Lukas can keep sending.
+ */
+export async function notifyOutreachHeld(title: string, body: string, marketKey: string): Promise<void> {
+  await broadcast({
+    kind: "outreach-held",
+    title,
+    body,
+    url: `/?market=${encodeURIComponent(marketKey)}`,
+  });
 }
 
 /** An automated line's Mac stopped checking in during sending hours (cron/imessage-lines). */

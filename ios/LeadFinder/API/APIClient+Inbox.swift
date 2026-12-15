@@ -53,6 +53,13 @@ extension APIClient {
         _ = try await send("POST", "api/app/v1/auto-outreach/resume", body: Body(lineId: lineId), as: OK.self)
     }
 
+    /// "Keep sending" on the held-for-today banner: resumes today and quiets
+    /// the health check for the rest of the local day.
+    func keepSendingAutoOutreach(lineId: String) async throws {
+        struct Body: Encodable, Sendable { let lineId: String }
+        _ = try await send("POST", "api/app/v1/auto-outreach/keep-sending", body: Body(lineId: lineId), as: OK.self)
+    }
+
     // MARK: - Inbox
 
     /// Both of the inbox's lists; `line` narrows it to one bridge line.

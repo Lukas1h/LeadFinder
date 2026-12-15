@@ -94,6 +94,53 @@ struct AutoOutreachStatus: Codable, Sendable {
     var nextSendAt: String?
     /// When a send window next opens, for "Sending tomorrow at 9:00 AM".
     var nextWindowStart: String?
+
+    /// Set while the early-stop health check has stopped cold texts for today.
+    struct Held: Codable, Sendable, Equatable {
+        var reason: String
+        /// When sending resumes on its own. On the wire an ISO-8601 string.
+        var until: Date
+
+        private enum CodingKeys: String, CodingKey {
+            case reason, until
+        }
+
+        init(reason: String, until: Date) {
+            self.reason = reason
+            self.until = until
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            reason = try container.decode(String.self, forKey: .reason)
+            let raw = try container.decode(String.self, forKey: .until)
+            guard let parsed = DateFormatting.parse(raw) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .until,
+                    in: container,
+                    debugDescription: "Invalid ISO-8601 date"
+                )
+            }
+            until = parsed
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(reason, forKey: .reason)
+            try container.encode(until.formatted(.iso8601), forKey: .until)
+        }
+    }
+
+    /// Today's replies against the market's expected reply volume, for display.
+    struct Health: Codable, Sendable, Equatable {
+        var observed: Int
+        var expected: Double
+    }
+
+    /// Set while the early-stop health check stopped cold texts for today.
+    var held: Held?
+    /// Today's observed/expected replies; nil without a line or from an older server.
+    var health: Health?
     /// Up to 40 leads.
     var queue: [QueueEntry]
 

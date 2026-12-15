@@ -50,7 +50,7 @@ export interface MarketPerformance {
   auto: AutoOutreachStatus | null;
 }
 
-interface SendRow {
+export interface ColdSmsSendRow {
   agent_id: string | null;
   sent_at: string | Date;
   responded_at: string | Date | null;
@@ -62,6 +62,66 @@ interface SendRow {
   geocode_source: string | null;
 }
 
+/** One cold initial_outreach SMS send placed in its market. */
+export interface MarketSend {
+  market: Market;
+  sentAt: number;
+  respondedAt: number | null;
+}
+
+/**
+ * Place cold SMS rows in markets the way the Home funnel does: by the listing
+ * they were about, else the agent's market (agentMarkets). Shared by the
+ * market performance card and the early-stop baseline (lib/autoOutreach/healthDb.ts).
+ */
+export async function placeColdSmsSends(rows: ColdSmsSendRow[]): Promise<MarketSend[]> {
+  const mk = await getMarkets();
+  const fallback = await agentMarkets([
+    ...new Set(rows.filter((r) => r.listing_id == null && r.agent_id).map((r) => r.agent_id as string)),
+  ]);
+  return rows.map((row) => ({
+    market:
+      row.listing_id == null
+        ? (row.agent_id ? fallback.get(row.agent_id) : null) ?? "regional"
+        : mk.marketFor({
+            city: row.city,
+            state: row.state,
+            lat: row.lat,
+            lng: row.lng,
+            geocodeSource: row.geocode_source,
+          }),
+    sentAt: new Date(row.sent_at).getTime(),
+    respondedAt: row.responded_at ? new Date(row.responded_at).getTime() : null,
+  }));
+}
+
+/**
+ * Every cold initial_outreach SMS send (newest first), optionally only those
+ * sent at or after `since`, placed in its market.
+ */
+export async function loadColdSmsSends(since?: Date): Promise<MarketSend[]> {
+  const sinceFilter = since ? sql`and s.sent_at >= ${since.toISOString()}::timestamptz` : sql``;
+  const sendResult = await db.execute(sql`
+    select
+      s.agent_id,
+      s.sent_at,
+      s.responded_at,
+      s.listing_id,
+      l.city,
+      l.state,
+      l.lat,
+      l.lng,
+      l.geocode_source
+    from message_sends s
+    join message_presets p on p.id = s.preset_id
+    left join listings l on l.id = s.listing_id
+    where s.channel = 'sms' and p.type = 'initial_outreach'
+    ${sinceFilter}
+    order by s.sent_at desc
+  `);
+  return placeColdSmsSends(sendResult.rows as unknown as ColdSmsSendRow[]);
+}
+
 /** The last REPLY_SAMPLE texts (newest first) as they stood at `asOf`: a reply only counts once it had arrived. */
 function rateOf(rows: { sentAt: number; respondedAt: number | null }[], asOf: number): ReplyRate {
   const settled = asOf - REPLY_SETTLE_HOURS * 60 * 60 * 1000;
@@ -71,53 +131,19 @@ function rateOf(rows: { sentAt: number; respondedAt: number | null }[], asOf: nu
 }
 
 export async function getMarketPerformance(now: Date = new Date()): Promise<MarketPerformance[]> {
-  const [mk, sendResult, lines] = await Promise.all([
+  const [mk, sends, lines] = await Promise.all([
     getMarkets(),
     // ~2k rows of a few short columns: cheap, and the whole history is needed
     // for the all-time count anyway.
-    db.execute(sql`
-      select
-        s.agent_id,
-        s.sent_at,
-        s.responded_at,
-        s.listing_id,
-        l.city,
-        l.state,
-        l.lat,
-        l.lng,
-        l.geocode_source
-      from message_sends s
-      join message_presets p on p.id = s.preset_id
-      left join listings l on l.id = s.listing_id
-      where s.channel = 'sms' and p.type = 'initial_outreach'
-      order by s.sent_at desc
-    `),
+    loadColdSmsSends(),
     db.select({ marketKey: imessageLines.marketKey }).from(imessageLines),
-  ]);
-  const rows = sendResult.rows as unknown as SendRow[];
-
-  const fallback = await agentMarkets([
-    ...new Set(rows.filter((r) => r.listing_id == null && r.agent_id).map((r) => r.agent_id as string)),
   ]);
 
   const byMarket = new Map<Market, { sentAt: number; respondedAt: number | null }[]>();
-  for (const row of rows) {
-    const market =
-      row.listing_id == null
-        ? (row.agent_id ? fallback.get(row.agent_id) : null) ?? "regional"
-        : mk.marketFor({
-            city: row.city,
-            state: row.state,
-            lat: row.lat,
-            lng: row.lng,
-            geocodeSource: row.geocode_source,
-          });
-    const list = byMarket.get(market) ?? [];
-    list.push({
-      sentAt: new Date(row.sent_at).getTime(),
-      respondedAt: row.responded_at ? new Date(row.responded_at).getTime() : null,
-    });
-    byMarket.set(market, list);
+  for (const send of sends) {
+    const list = byMarket.get(send.market) ?? [];
+    list.push({ sentAt: send.sentAt, respondedAt: send.respondedAt });
+    byMarket.set(send.market, list);
   }
 
   const automated = new Set(lines.map((line) => line.marketKey).filter((key): key is string => !!key));

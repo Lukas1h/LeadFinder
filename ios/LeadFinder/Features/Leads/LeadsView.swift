@@ -35,7 +35,9 @@ struct LeadsView: View {
                 if let auto = appState.autoOutreach.status(for: appState.leadsMarket), auto.isAutomated {
                     AutoOutreachPanel(
                         market: appState.leadsMarket,
-                        marketLabel: marketList.first { $0.key == appState.leadsMarket }?.label ?? appState.leadsMarket
+                        marketLabel: marketList.first { $0.key == appState.leadsMarket }?.label ?? appState.leadsMarket,
+                        footer: automatedNewAgents.isEmpty ? nil : AnyView(newAgentsSection(automatedNewAgents)),
+                        onRefresh: { await appState.leads.load(force: true) }
                     )
                     .id(appState.leadsMarket)
                 } else if let leads = appState.leads.value {
@@ -124,6 +126,12 @@ struct LeadsView: View {
             }
         }
         .navigationStackIfNeeded(embedded)
+    }
+
+    /// An automated market's new licensees, shown under its sending panel so
+    /// they can still be texted by hand.
+    private var automatedNewAgents: [LeadsResponse.NewAgentLead] {
+        appState.leads.value?.newAgents ?? []
     }
 
     private func leadsList(_ leads: LeadsResponse) -> some View {

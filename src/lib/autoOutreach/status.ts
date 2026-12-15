@@ -8,6 +8,7 @@ import { and, asc, count, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import { imessageLines, imessageOutbox, type ImessageLine } from "@/db/schema";
 import {
+  addLocalDays,
   coldSendDue,
   effectiveCap,
   nextWindowStart,
@@ -15,6 +16,8 @@ import {
   type ColdDueReason,
 } from "./pacing";
 import { getColdQueue, type ColdQueueEntry } from "./pick";
+import { evaluateHealth } from "./health";
+import { getLineDaySends, peekBaselineRate } from "./healthDb";
 
 /** A bridge that checked in within this long is shown as online. */
 export const ONLINE_WINDOW_MS = 3 * 60 * 1000;
@@ -41,6 +44,10 @@ export interface AutoOutreachStatus {
   state: ColdDueReason;
   /** Next time a send window opens (for "Sending tomorrow at 9:00"). */
   nextWindowStart: Date | null;
+  /** Set while the early-stop health check has stopped cold texts for today. */
+  held: { reason: string; until: Date } | null;
+  /** Today's replies vs expected, for display (null when the market has no line). */
+  health: { observed: number; expected: number } | null;
   queue: ColdQueueEntry[];
 }
 
@@ -83,14 +90,25 @@ export async function getAutoOutreachStatus(marketKey: string): Promise<AutoOutr
       nextSendAt: null,
       state: "off",
       nextWindowStart: null,
+      held: null,
+      health: null,
       queue: [],
     };
   }
 
-  const queue = (await getColdQueue(line, { now })).slice(0, 40);
-
-  const sentToday = await countColdSentToday(line, now);
+  const todayStart = startOfLocalDay(now, line.timeZone);
+  const tomorrowStart = addLocalDays(todayStart, 1, line.timeZone);
+  // The panel refreshes every 30 s: it only uses a baseline the send path
+  // already cached (healthDb.ts), never loads one, so it can't add Neon reads.
+  const baselineRate = peekBaselineRate(line.marketKey ?? "unassigned", now);
+  const [queue, sentToday, todaySends] = await Promise.all([
+    getColdQueue(line, { now }),
+    countColdSentToday(line, now),
+    baselineRate == null ? Promise.resolve([]) : getLineDaySends(line, todayStart, tomorrowStart),
+  ]);
   const due = coldSendDue(line, sentToday, now);
+  const evaluation =
+    baselineRate == null ? null : evaluateHealth({ today: todaySends, baselineRate, probe: false, now });
 
   return {
     line: {
@@ -109,7 +127,12 @@ export async function getAutoOutreachStatus(marketKey: string): Promise<AutoOutr
     // Paused on cap or the mid-day break, coldSendDue knows the real resume time.
     nextWindowStart:
       due.reason === "outside_window" || due.reason === "cap_reached" ? due.nextAt : nextWindowStart(line, now),
-    queue,
+    held:
+      line.heldUntil && line.heldUntil.getTime() > now.getTime()
+        ? { reason: line.heldReason ?? "", until: line.heldUntil }
+        : null,
+    health: evaluation ? { observed: evaluation.observed, expected: evaluation.expected } : null,
+    queue: queue.slice(0, 40),
   };
 }
 

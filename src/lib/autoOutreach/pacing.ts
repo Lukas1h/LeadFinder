@@ -34,7 +34,11 @@ export type PacingLine = Pick<
   | "minGapSeconds"
   | "maxGapSeconds"
   | "nextSendAt"
->;
+> & {
+  // Optional so older callers that build a pacing shape without the new
+  // column still typecheck; DB rows always carry it.
+  heldUntil?: Date | null;
+};
 
 export interface LocalParts {
   /** 0 = Sunday … 6 = Saturday, in the line's time zone. */
@@ -131,6 +135,20 @@ export function startOfLocalDay(now: Date, timeZone: string): Date {
   return wallTimeToDate(w.year, w.month, w.day, 0, 0, timeZone);
 }
 
+/** Midnight `days` calendar days after the local day containing `dayStart`. */
+export function addLocalDays(dayStart: Date, days: number, timeZone: string): Date {
+  const w = wallClock(dayStart, timeZone);
+  const target = new Date(Date.UTC(w.year, w.month - 1, w.day + days));
+  return wallTimeToDate(
+    target.getUTCFullYear(),
+    target.getUTCMonth() + 1,
+    target.getUTCDate(),
+    0,
+    0,
+    timeZone
+  );
+}
+
 /**
  * The day's cold-text allowance: 5/day for the first 7 days of the ramp,
  * 15/day for the next 7, then `dailyCap`. No ramp start = already at the cap.
@@ -183,7 +201,7 @@ export function nextWindowStart(line: PacingLine, now: Date): Date | null {
 }
 
 /** The next window start strictly after `now`, ignoring the break. */
-function nextDayWindowStart(line: PacingLine, now: Date): Date | null {
+export function nextDayWindowStart(line: PacingLine, now: Date): Date | null {
   if (line.sendDays.length === 0) return null;
   const w = wallClock(now, line.timeZone);
   for (let delta = 0; delta <= 14; delta++) {
@@ -228,6 +246,11 @@ export interface ColdDue {
 export function coldSendDue(line: PacingLine, sentToday: number, now: Date): ColdDue {
   if (!line.autoSend) return { due: false, reason: "off", nextAt: null };
   if (line.pausedReason) return { due: false, reason: "paused", nextAt: null };
+  if (line.heldUntil && line.heldUntil.getTime() > now.getTime()) {
+    // Early stop for the day. Reported as cap_reached (iOS decodes a fixed set
+    // of reasons) with the resume time in nextAt.
+    return { due: false, reason: "cap_reached", nextAt: line.heldUntil };
+  }
   if (!isInWindow(line, now)) {
     return { due: false, reason: "outside_window", nextAt: nextWindowStart(line, now) };
   }

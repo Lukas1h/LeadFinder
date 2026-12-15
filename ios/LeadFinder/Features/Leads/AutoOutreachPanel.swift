@@ -7,6 +7,11 @@ import SwiftUI
 struct AutoOutreachPanel: View {
     let market: String
     let marketLabel: String
+    /// Shown under the queue in the same scroll (LeadsView's "Newly licensed"
+    /// section, texted by hand). Brings its own 16pt side padding.
+    var footer: AnyView? = nil
+    /// Extra work on pull-to-refresh, alongside the status refresh.
+    var onRefresh: (() async -> Void)? = nil
 
     @Environment(AppState.self) private var appState
     @State private var confirmingOn = false
@@ -23,15 +28,26 @@ struct AutoOutreachPanel: View {
                     }
                     if let reason = status.line?.pausedReason?.nilIfBlank {
                         pausedBanner(reason)
+                    } else if let held = status.held {
+                        heldBanner(held)
                     }
                     headerCard(status)
                     queue(status.queue)
+                }
+                if let footer {
+                    // The footer pads itself; undo the stack's own inset.
+                    VStack(alignment: .leading, spacing: 14) { footer }
+                        .padding(.horizontal, -16)
+                        .padding(.top, 8)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .refreshable { await store.refresh(market: market) }
+        .refreshable {
+            await store.refresh(market: market)
+            await onRefresh?()
+        }
         .skeuoBackground()
         .alert("Turn on automatic texting?", isPresented: $confirmingOn) {
             Button("Cancel", role: .cancel) {}
@@ -82,6 +98,12 @@ struct AutoOutreachPanel: View {
             .skeuoWell(padding: 14)
 
             AutoOutreachStatusLine(status: status)
+
+            if let health = status.health, status.held == nil {
+                Text("\(health.observed) \(health.observed == 1 ? "reply" : "replies") · ~\(Int(health.expected.rounded())) expected")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Theme.tertiaryText)
+            }
 
             if let line = status.line {
                 lineRow(line)
@@ -151,6 +173,38 @@ struct AutoOutreachPanel: View {
         .skeuoWell(padding: 12)
     }
 
+    /// Stopped early for the day (e.g. replies running well under what's
+    /// expected); it picks up again on its own at `until`.
+    private func heldBanner(_ held: AutoOutreachStatus.Held) -> some View {
+        HStack(spacing: 10) {
+            StatusLight(.attention)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Stopped for today")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.primaryText)
+                Text(held.reason)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Resumes \(held.until.formatted(.dateTime.weekday(.wide).hour().minute()))")
+                    .font(.caption)
+                    .foregroundStyle(Theme.tertiaryText)
+            }
+            Spacer(minLength: 0)
+            Button("Keep sending") {
+                working = true
+                Task {
+                    await store.refresh(market: market)
+                    await store.keepSending()
+                    working = false
+                }
+            }
+            .buttonStyle(.skeuo(compact: true))
+            .disabled(working)
+        }
+        .skeuoWell(padding: 12)
+    }
+
     // MARK: - Queue
 
     @ViewBuilder
@@ -208,7 +262,7 @@ private struct AutoOutreachStatusLine: View {
     }
 
     private var lightState: StatusLight.State {
-        if status.line?.pausedReason?.nilIfBlank != nil || status.phase == .paused { return .attention }
+        if status.line?.pausedReason?.nilIfBlank != nil || status.phase == .paused || status.held != nil { return .attention }
         if status.line == nil || status.line?.autoSend == false || status.phase == .off || status.phase == nil { return .off }
         switch status.phase {
         case .due: return .ok
