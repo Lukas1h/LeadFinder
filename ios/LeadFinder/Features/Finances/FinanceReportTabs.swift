@@ -6,7 +6,9 @@ import SwiftUI
 private let twoColumns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
 /// A headline total: a flip-number stat with its context line underneath.
-struct HeadlineStat: View {
+/// Equatable so an unchanged tile skips its SkeuoStat/FlipTile subtree when
+/// the parent re-evaluates.
+struct HeadlineStat: View, Equatable {
     let label: String
     let value: String
     let sub: String
@@ -67,6 +69,7 @@ private func mpgText(_ value: Double) -> String {
 struct FinanceOverviewTab: View {
     let report: FinanceOverview
     var shooters: ShooterSummary?
+    @State private var monthsCache = DerivedCache<[FinanceOverview.Month], [FinanceOverview.Month]>()
 
     var body: some View {
         let month = report.thisMonth
@@ -74,17 +77,17 @@ struct FinanceOverviewTab: View {
 
         VStack(alignment: .leading, spacing: 14) {
             StatCard(title: "\(FinanceFormat.monthLabel(report.month, withYear: false)) so far") {
-                HeadlineStat("Revenue", FinanceFormat.dollars(month.revenue), "\(month.jobs) jobs")
-                HeadlineStat("Costs", FinanceFormat.dollars(month.costs), "\(FinanceFormat.dollars(month.gas)) of it gas")
-                HeadlineStat("Real profit", FinanceFormat.dollars(month.profit), "revenue − gas − expenses")
-                HeadlineStat("Per hour", FinanceFormat.perHour(month.perHour), "\(Int(month.hours.rounded())) h worked")
+                HeadlineStat("Revenue", FinanceFormat.dollars(month.revenue), "\(month.jobs) jobs").equatable()
+                HeadlineStat("Costs", FinanceFormat.dollars(month.costs), "\(FinanceFormat.dollars(month.gas)) of it gas").equatable()
+                HeadlineStat("Real profit", FinanceFormat.dollars(month.profit), "revenue − gas − expenses").equatable()
+                HeadlineStat("Per hour", FinanceFormat.perHour(month.perHour), "\(Int(month.hours.rounded())) h worked").equatable()
             }
 
             StatCard(title: "\(String(report.year)) so far") {
-                HeadlineStat("Revenue", FinanceFormat.dollars(year.revenue), "\(year.jobs) jobs")
-                HeadlineStat("Costs", FinanceFormat.dollars(year.costs), "\(FinanceFormat.dollars(year.gas)) of it gas")
-                HeadlineStat("Real profit", FinanceFormat.dollars(year.profit), year.perHour.map { FinanceFormat.perHour($0) } ?? "")
-                HeadlineStat("Tax on it (est.)", FinanceFormat.dollars(report.yearTaxOwed), "set aside, see Taxes")
+                HeadlineStat("Revenue", FinanceFormat.dollars(year.revenue), "\(year.jobs) jobs").equatable()
+                HeadlineStat("Costs", FinanceFormat.dollars(year.costs), "\(FinanceFormat.dollars(year.gas)) of it gas").equatable()
+                HeadlineStat("Real profit", FinanceFormat.dollars(year.profit), year.perHour.map { FinanceFormat.perHour($0) } ?? "").equatable()
+                HeadlineStat("Tax on it (est.)", FinanceFormat.dollars(report.yearTaxOwed), "set aside, see Taxes").equatable()
             }
 
             if let shooters, !shooters.owed.isEmpty || !shooters.byShooter.isEmpty {
@@ -100,7 +103,10 @@ struct FinanceOverviewTab: View {
     }
 
     private var months: some View {
-        let shown = report.months.filter { $0.revenue != 0 || $0.costs != 0 }
+        let allMonths = report.months
+        let shown = monthsCache.value(for: allMonths) {
+            allMonths.filter { $0.revenue != 0 || $0.costs != 0 }
+        }
         return VStack(alignment: .leading, spacing: 0) {
             Text("By month")
                 .font(.subheadline.weight(.medium))
@@ -357,21 +363,15 @@ struct FinanceJobsTab: View {
 struct FinanceTaxesTab: View {
     let report: TaxReport
 
-    @Environment(AppState.self) private var appState
-    @State private var mpg = ""
-    @State private var wages = ""
-    @State private var saving = false
-    @State private var error: String?
-
     var body: some View {
         let tax = report.tax
 
         VStack(alignment: .leading, spacing: 14) {
             StatCard(title: "\(String(report.year)) so far, the way the tax return sees it") {
-                HeadlineStat("Revenue", FinanceFormat.dollars(report.revenue), "")
-                HeadlineStat("Deductible expenses", "−\(FinanceFormat.dollars(report.deductibleExpenses))", "")
-                HeadlineStat("Mileage deduction", "−\(FinanceFormat.dollars(report.mileageDeduction))", FinanceFormat.miles(report.miles))
-                HeadlineStat("Taxable profit", FinanceFormat.dollars(report.taxableProfit), "")
+                HeadlineStat("Revenue", FinanceFormat.dollars(report.revenue), "").equatable()
+                HeadlineStat("Deductible expenses", "−\(FinanceFormat.dollars(report.deductibleExpenses))", "").equatable()
+                HeadlineStat("Mileage deduction", "−\(FinanceFormat.dollars(report.mileageDeduction))", FinanceFormat.miles(report.miles)).equatable()
+                HeadlineStat("Taxable profit", FinanceFormat.dollars(report.taxableProfit), "").equatable()
             }
 
             VStack(alignment: .leading, spacing: 12) {
@@ -379,33 +379,44 @@ struct FinanceTaxesTab: View {
                     .font(.subheadline.weight(.medium))
                     .embossed()
                 LazyVGrid(columns: twoColumns, spacing: 14) {
-                    StatTile("Self-employment", FinanceFormat.dollars(tax.selfEmployment), "")
-                    StatTile("Federal income", FinanceFormat.dollars(tax.federal), "")
-                    StatTile("Oregon", FinanceFormat.dollars(tax.oregon), "")
+                    StatTile("Self-employment", FinanceFormat.dollars(tax.selfEmployment), "").equatable()
+                    StatTile("Federal income", FinanceFormat.dollars(tax.federal), "").equatable()
+                    StatTile("Oregon", FinanceFormat.dollars(tax.oregon), "").equatable()
                     StatTile(
                         "Total to set aside",
                         FinanceFormat.dollars(tax.total),
                         report.effectiveRate.map { "\(FinanceFormat.percent($0)) of profit" } ?? ""
-                    )
+                    ).equatable()
                 }
                 Divider().overlay(Theme.cardRaised)
                 LazyVGrid(columns: twoColumns, spacing: 14) {
-                    StatTile("Deductions saved you", FinanceFormat.dollars(report.saved), "\(FinanceFormat.dollars(report.savedByMileage)) from mileage")
-                    StatTile("Next dollar of profit", FinanceFormat.percent(report.marginalRate), "goes to tax")
-                    StatTile("A $100 deduction", FinanceFormat.dollars(report.marginalRate * 100), "saved")
+                    StatTile("Deductions saved you", FinanceFormat.dollars(report.saved), "\(FinanceFormat.dollars(report.savedByMileage)) from mileage").equatable()
+                    StatTile("Next dollar of profit", FinanceFormat.percent(report.marginalRate), "goes to tax").equatable()
+                    StatTile("A $100 deduction", FinanceFormat.dollars(report.marginalRate * 100), "saved").equatable()
                 }
                 footnote("A planning estimate, not tax advice: single filer, standard deduction, \(FinanceFormat.dollars(report.otherWagesYearly)) a year of W-2 wages from other jobs, 2026 federal and Oregon brackets, self-employment tax and the 20% business income deduction. It counts what the business adds on top of the wages, whose tax is already withheld. If the business owes $1,000 or more for the year, the IRS expects quarterly estimated payments.")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card(padding: 14)
 
-            settings
+            FinanceTaxesSettings(settings: report.settings)
         }
-        .onAppear(perform: fill)
-        .onChange(of: report.settings) { fill() }
     }
+}
 
-    private var settings: some View {
+/// The taxes tab's editable settings live in their own view so typing a
+/// character only re-evaluates this small card, not the report's flip-number
+/// stat grids above it.
+private struct FinanceTaxesSettings: View {
+    let settings: FinanceSettings
+
+    @Environment(AppState.self) private var appState
+    @State private var mpg = ""
+    @State private var wages = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Settings")
                 .font(.subheadline.weight(.medium))
@@ -429,6 +440,8 @@ struct FinanceTaxesTab: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: 14)
+        .onAppear(perform: fill)
+        .onChange(of: settings) { fill() }
     }
 
     private func field(_ title: String, _ value: Binding<String>) -> some View {
@@ -446,12 +459,12 @@ struct FinanceTaxesTab: View {
     }
 
     private var changed: Bool {
-        ExpenseFormSheet.parse(mpg) != report.settings.mpg || ExpenseFormSheet.parse(wages) != report.settings.otherWagesMonthly
+        ExpenseFormSheet.parse(mpg) != settings.mpg || ExpenseFormSheet.parse(wages) != settings.otherWagesMonthly
     }
 
     private func fill() {
-        mpg = mpgText(report.settings.mpg)
-        wages = report.settings.otherWagesMonthly.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
+        mpg = mpgText(settings.mpg)
+        wages = settings.otherWagesMonthly.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
     }
 
     private func save() async {

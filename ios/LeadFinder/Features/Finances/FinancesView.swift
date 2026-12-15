@@ -221,8 +221,11 @@ struct FinanceExpensesTab: View {
     let options: FinanceLinkOptions?
     var onAdd: () -> Void
     var onOpen: (Expense) -> Void
+    @State private var groupsCache = DerivedCache<[Expense], [ExpenseMonthGroup]>()
 
     var body: some View {
+        let groups = groupsCache.value(for: expenses) { Self.groups(expenses) }
+
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("\(expenses.count) expenses · \(FinanceFormat.money(expenses.reduce(0) { $0 + $1.amount })) all time")
@@ -240,23 +243,28 @@ struct FinanceExpensesTab: View {
                 EmptyStateView(icon: "receipt", title: "No expenses yet", message: "Tap + and photograph a receipt.")
             }
 
-            ForEach(Self.byMonth(expenses), id: \.month) { group in
-                let business = group.rows.filter { $0.category != "personal" }
+            ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(FinanceFormat.monthLabel(group.month))
                             .font(.subheadline.weight(.medium))
                             .embossed()
                         Spacer()
-                        Text("\(FinanceFormat.money(business.reduce(0) { $0 + $1.amount })) · \(FinanceFormat.money(group.rows.reduce(0) { $0 + $1.deductibleAmount })) deductible")
+                        Text("\(FinanceFormat.money(group.businessTotal)) · \(FinanceFormat.money(group.deductibleTotal)) deductible")
                             .font(.caption)
                             .foregroundStyle(Theme.secondaryText)
                     }
                     VStack(spacing: 0) {
                         ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, expense in
                             if index > 0 { Divider().overlay(Theme.hairline) }
-                            Button { onOpen(expense) } label: { row(expense) }
-                                .buttonStyle(.plain)
+                            Button { onOpen(expense) } label: {
+                                FinanceExpenseRow(
+                                    expense: expense,
+                                    categoryLabel: options?.expenseCategory(expense.category)?.label ?? expense.category.capitalized
+                                )
+                                .equatable()
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .card(padding: 0)
@@ -265,33 +273,66 @@ struct FinanceExpensesTab: View {
         }
     }
 
-    private func row(_ e: Expense) -> some View {
+    private static func groups(_ expenses: [Expense]) -> [ExpenseMonthGroup] {
+        var order: [String] = []
+        var grouped: [String: [Expense]] = [:]
+        for e in expenses {
+            let month = String(e.date.prefix(7))
+            if grouped[month] == nil { order.append(month) }
+            grouped[month, default: []].append(e)
+        }
+        return order.map { month in
+            let rows = grouped[month] ?? []
+            let businessTotal = rows.reduce(0) { $0 + ($1.category != "personal" ? $1.amount : 0) }
+            let deductibleTotal = rows.reduce(0) { $0 + $1.deductibleAmount }
+            return ExpenseMonthGroup(month: month, rows: rows, businessTotal: businessTotal, deductibleTotal: deductibleTotal)
+        }
+    }
+}
+
+private struct ExpenseMonthGroup: Identifiable {
+    let month: String
+    let rows: [Expense]
+    let businessTotal: Double
+    let deductibleTotal: Double
+    var id: String { month }
+}
+
+private struct FinanceExpenseRow: View, Equatable {
+    let expense: Expense
+    let categoryLabel: String
+
+    nonisolated static func == (lhs: FinanceExpenseRow, rhs: FinanceExpenseRow) -> Bool {
+        lhs.expense == rhs.expense && lhs.categoryLabel == rhs.categoryLabel
+    }
+
+    var body: some View {
         HStack(spacing: 12) {
-            Text(FinanceFormat.dayLabel(e.date))
+            Text(FinanceFormat.dayLabel(expense.date))
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
                 .frame(width: 46, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Text(e.description)
+                Text(expense.description)
                     .font(.subheadline)
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
-                Text(detail(e))
+                Text(detail)
                     .font(.caption)
                     .foregroundStyle(Theme.tertiaryText)
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
-            if e.hasReceipt {
+            if expense.hasReceipt {
                 Image(systemName: "paperclip")
                     .font(.caption)
                     .foregroundStyle(Theme.tertiaryText)
             }
             VStack(alignment: .trailing, spacing: 2) {
-                Text(FinanceFormat.money(e.amount))
+                Text(FinanceFormat.money(expense.amount))
                     .font(.subheadline)
                     .foregroundStyle(Theme.primaryText)
-                Text(e.deductiblePercent == 100 ? "deductible" : e.deductiblePercent == 0 ? "not deductible" : "\(e.deductiblePercent)% deductible")
+                Text(expense.deductiblePercent == 100 ? "deductible" : expense.deductiblePercent == 0 ? "not deductible" : "\(expense.deductiblePercent)% deductible")
                     .font(.caption2)
                     .foregroundStyle(Theme.tertiaryText)
             }
@@ -301,23 +342,12 @@ struct FinanceExpensesTab: View {
         .contentShape(Rectangle())
     }
 
-    private func detail(_ e: Expense) -> String {
-        var parts = [options?.expenseCategory(e.category)?.label ?? e.category.capitalized]
-        if let vendor = e.vendor?.nilIfBlank { parts.append(vendor) }
-        if e.spreadMonths > 1 { parts.append("yearly") }
-        if e.paidPersonally { parts.append("personal card") }
+    private var detail: String {
+        var parts = [categoryLabel]
+        if let vendor = expense.vendor?.nilIfBlank { parts.append(vendor) }
+        if expense.spreadMonths > 1 { parts.append("yearly") }
+        if expense.paidPersonally { parts.append("personal card") }
         return parts.joined(separator: " · ")
-    }
-
-    private static func byMonth(_ expenses: [Expense]) -> [(month: String, rows: [Expense])] {
-        var order: [String] = []
-        var groups: [String: [Expense]] = [:]
-        for e in expenses {
-            let month = String(e.date.prefix(7))
-            if groups[month] == nil { order.append(month) }
-            groups[month, default: []].append(e)
-        }
-        return order.map { ($0, groups[$0] ?? []) }
     }
 }
 
@@ -329,8 +359,11 @@ struct FinanceMileageTab: View {
     let options: FinanceLinkOptions?
     var onAdd: () -> Void
     var onOpen: (Trip) -> Void
+    @State private var groupsCache = DerivedCache<[Trip], [TripMonthGroup]>()
 
     var body: some View {
+        let groups = groupsCache.value(for: report.trips) { Self.groups(report.trips) }
+
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -353,30 +386,36 @@ struct FinanceMileageTab: View {
                         Int(report.yearMiles.rounded()).formatted(.number.grouping(.automatic)),
                         "\(report.yearTrips) trips",
                         size: 20
-                    )
-                    HeadlineStat("Deduction", FinanceFormat.dollars(report.yearDeduction), "IRS rate", size: 20)
-                    HeadlineStat("Gas it burned", FinanceFormat.dollars(report.yearGas), "at \(Self.mpg(report.mpg)) mpg", size: 20)
+                    ).equatable()
+                    HeadlineStat("Deduction", FinanceFormat.dollars(report.yearDeduction), "IRS rate", size: 20).equatable()
+                    HeadlineStat("Gas it burned", FinanceFormat.dollars(report.yearGas), "at \(Self.mpg(report.mpg)) mpg", size: 20).equatable()
                 }
                 .skeuoWell(padding: 14)
             }
             .card(padding: 14)
 
-            ForEach(Self.byMonth(report.trips), id: \.month) { group in
+            ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(FinanceFormat.monthLabel(group.month))
                             .font(.subheadline.weight(.medium))
                             .embossed()
                         Spacer()
-                        Text("\(FinanceFormat.miles(group.rows.reduce(0) { $0 + $1.miles })) · \(FinanceFormat.dollars(group.rows.reduce(0) { $0 + $1.deduction })) deduction")
+                        Text("\(FinanceFormat.miles(group.milesTotal)) · \(FinanceFormat.dollars(group.deductionTotal)) deduction")
                             .font(.caption)
                             .foregroundStyle(Theme.secondaryText)
                     }
                     VStack(spacing: 0) {
                         ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, trip in
                             if index > 0 { Divider().overlay(Theme.hairline) }
-                            Button { onOpen(trip) } label: { row(trip) }
-                                .buttonStyle(.plain)
+                            Button { onOpen(trip) } label: {
+                                FinanceTripRow(
+                                    trip: trip,
+                                    categoryLabel: options?.tripCategoryLabel(trip.category) ?? trip.category.capitalized
+                                )
+                                .equatable()
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .card(padding: 0)
@@ -389,28 +428,65 @@ struct FinanceMileageTab: View {
         }
     }
 
-    private func row(_ t: Trip) -> some View {
+    private static func mpg(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...1)))
+    }
+
+    private static func groups(_ trips: [Trip]) -> [TripMonthGroup] {
+        var order: [String] = []
+        var grouped: [String: [Trip]] = [:]
+        for t in trips {
+            let month = String(t.date.prefix(7))
+            if grouped[month] == nil { order.append(month) }
+            grouped[month, default: []].append(t)
+        }
+        return order.map { month in
+            let rows = grouped[month] ?? []
+            let milesTotal = rows.reduce(0) { $0 + $1.miles }
+            let deductionTotal = rows.reduce(0) { $0 + $1.deduction }
+            return TripMonthGroup(month: month, rows: rows, milesTotal: milesTotal, deductionTotal: deductionTotal)
+        }
+    }
+}
+
+private struct TripMonthGroup: Identifiable {
+    let month: String
+    let rows: [Trip]
+    let milesTotal: Double
+    let deductionTotal: Double
+    var id: String { month }
+}
+
+private struct FinanceTripRow: View, Equatable {
+    let trip: Trip
+    let categoryLabel: String
+
+    nonisolated static func == (lhs: FinanceTripRow, rhs: FinanceTripRow) -> Bool {
+        lhs.trip == rhs.trip && lhs.categoryLabel == rhs.categoryLabel
+    }
+
+    var body: some View {
         HStack(spacing: 12) {
-            Text(FinanceFormat.dayLabel(t.date))
+            Text(FinanceFormat.dayLabel(trip.date))
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
                 .frame(width: 46, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Text(t.purpose)
+                Text(trip.purpose)
                     .font(.subheadline)
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1)
-                Text(detail(t))
+                Text(detail)
                     .font(.caption)
                     .foregroundStyle(Theme.tertiaryText)
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 2) {
-                Text("\(FinanceFormat.miles(t.miles))\(t.milesEstimated ? "*" : "")")
+                Text("\(FinanceFormat.miles(trip.miles))\(trip.milesEstimated ? "*" : "")")
                     .font(.subheadline)
                     .foregroundStyle(Theme.primaryText)
-                Text("\(FinanceFormat.money(t.gas)) gas · \(FinanceFormat.dollars(t.deduction))")
+                Text("\(FinanceFormat.money(trip.gas)) gas · \(FinanceFormat.dollars(trip.deduction))")
                     .font(.caption2)
                     .foregroundStyle(Theme.tertiaryText)
             }
@@ -420,25 +496,10 @@ struct FinanceMileageTab: View {
         .contentShape(Rectangle())
     }
 
-    private func detail(_ t: Trip) -> String {
-        var parts = [options?.tripCategoryLabel(t.category) ?? t.category.capitalized]
-        if let minutes = t.driveMinutes, minutes > 0 { parts.append("\(FinanceFormat.hours(minutes / 60)) driving") }
-        if !t.jobLabels.isEmpty { parts.append(t.jobLabels.joined(separator: " + ")) }
+    private var detail: String {
+        var parts = [categoryLabel]
+        if let minutes = trip.driveMinutes, minutes > 0 { parts.append("\(FinanceFormat.hours(minutes / 60)) driving") }
+        if !trip.jobLabels.isEmpty { parts.append(trip.jobLabels.joined(separator: " + ")) }
         return parts.joined(separator: " · ")
-    }
-
-    private static func mpg(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...1)))
-    }
-
-    private static func byMonth(_ trips: [Trip]) -> [(month: String, rows: [Trip])] {
-        var order: [String] = []
-        var groups: [String: [Trip]] = [:]
-        for t in trips {
-            let month = String(t.date.prefix(7))
-            if groups[month] == nil { order.append(month) }
-            groups[month, default: []].append(t)
-        }
-        return order.map { ($0, groups[$0] ?? []) }
     }
 }

@@ -42,6 +42,7 @@ struct TripFormSheet: View {
     @State private var estimateNote: String?
     @State private var error: String?
     @State private var confirmDelete = false
+    @State private var nearbyCache = DerivedCache<TripNearbyKey, [FinanceLinkOptions.BookingOption]>()
 
     private enum Busy { case estimating, saving, deleting }
 
@@ -200,16 +201,20 @@ struct TripFormSheet: View {
     private var nearbyBookings: [FinanceLinkOptions.BookingOption] {
         let day = FinanceFormat.day(date)
         let all = options?.bookings ?? []
-        var shown = all.filter { b in
-            if bookingIds.contains(b.id) { return true }
-            guard let d = b.date else { return false }
-            return (FinanceFormat.daysApart(d, day) ?? 99) <= 4
+        let linked = bookingIds
+        let key = TripNearbyKey(bookings: all, bookingIds: linked, day: day)
+        return nearbyCache.value(for: key) {
+            var shown = all.filter { b in
+                if linked.contains(b.id) { return true }
+                guard let d = b.date else { return false }
+                return (FinanceFormat.daysApart(d, day) ?? 99) <= 4
+            }
+            // Linked from a booking the options don't list (an old one): keep it visible.
+            for id in linked where !shown.contains(where: { $0.id == id }) {
+                shown.insert(FinanceLinkOptions.BookingOption(id: id, label: "This job", date: nil), at: 0)
+            }
+            return shown
         }
-        // Linked from a booking the options don't list (an old one): keep it visible.
-        for id in bookingIds where !shown.contains(where: { $0.id == id }) {
-            shown.insert(FinanceLinkOptions.BookingOption(id: id, label: "This job", date: nil), at: 0)
-        }
-        return shown
     }
 
     private func linked(_ id: String) -> Binding<Bool> {
@@ -302,4 +307,10 @@ struct TripFormSheet: View {
         guard let minutes else { return "" }
         return (minutes / 60).formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
     }
+}
+
+private struct TripNearbyKey: Equatable {
+    let bookings: [FinanceLinkOptions.BookingOption]
+    let bookingIds: [String]
+    let day: String
 }

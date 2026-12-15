@@ -12,6 +12,7 @@ struct BookingsView: View {
     @Environment(AppState.self) private var appState
     @State private var openBooking: Booking?
     @State private var newBooking = false
+    @State private var sectionsCache = DerivedCache<Date?, [BookingSection]>()
     /// "Jobs" when it is the Jobs tab's root; "Bookings" when pushed.
     var title = "Bookings"
 
@@ -49,7 +50,9 @@ struct BookingsView: View {
     }
 
     private func content(_ response: BookingsResponse) -> some View {
-        let sections = Self.sections(from: response)
+        let sections = sectionsCache.value(for: appState.bookings.fetchedAt) {
+            Self.sections(from: response)
+        }
 
         return VStack(alignment: .leading, spacing: 0) {
             ErrorBanner(
@@ -70,6 +73,7 @@ struct BookingsView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
                         BookingStatsView(completed: response.completed, outstanding: response.waitingForPayment)
+                            .equatable()
 
                         ForEach(sections) { section in
                             VStack(alignment: .leading, spacing: 10) {
@@ -83,6 +87,7 @@ struct BookingsView: View {
                                 }
                                 ForEach(section.bookings) { booking in
                                     BookingCard(booking: booking, openBooking: { openBooking = $0 })
+                                        .equatable()
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,7 +105,7 @@ struct BookingsView: View {
 
     /// One section per booking stage, in the order a job moves through
     /// them, with empty ones dropped. Every booking is in exactly one.
-    static func sections(from response: BookingsResponse) -> [BookingSection] {
+    nonisolated static func sections(from response: BookingsResponse) -> [BookingSection] {
         let scheduled = response.scheduled ?? response.upcoming.filter { $0.currentStage == .scheduled }
         return [
             BookingSection(stage: .tentative, bookings: response.tentative ?? response.upcoming.filter { $0.currentStage == .tentative }),
@@ -133,9 +138,13 @@ struct BookingsView: View {
 ///
 /// No photo: a booking is about a person and a place on a calendar, and the
 /// lead card is where a property photo earns its space.
-struct BookingCard: View {
+struct BookingCard: View, Equatable {
     let booking: Booking
     var openBooking: (Booking) -> Void = { _ in }
+
+    nonisolated static func == (lhs: BookingCard, rhs: BookingCard) -> Bool {
+        lhs.booking == rhs.booking
+    }
 
     var body: some View {
         Button { openBooking(booking) } label: {
@@ -230,7 +239,7 @@ struct BookingSection: Identifiable {
 /// "Last 30 days" goes by the job date rather than when it was paid, because
 /// older jobs entered after the fact were all completed on the day they were
 /// backfilled; a booking with no job date falls back to its paid date.
-struct BookingStatsView: View {
+struct BookingStatsView: View, Equatable {
     let completed: [Booking]
     var outstanding: [Booking] = []
 
@@ -248,14 +257,14 @@ struct BookingStatsView: View {
             columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
             spacing: 14
         ) {
-            StatTile("Last 30 days", recentRevenue.currencyString, Self.jobs(recent.count))
-            StatTile("All time", allTime.currencyString, Self.jobs(completed.count))
+            StatTile("Last 30 days", recentRevenue.currencyString, Self.jobs(recent.count)).equatable()
+            StatTile("All time", allTime.currencyString, Self.jobs(completed.count)).equatable()
             StatTile(
                 "Avg per job",
                 completed.isEmpty ? "\u{2014}" : (allTime / completed.count).currencyString,
                 "revenue"
-            )
-            StatTile("Outstanding", owed.currencyString, "\(outstanding.count) invoice\(outstanding.count == 1 ? "" : "s") out")
+            ).equatable()
+            StatTile("Outstanding", owed.currencyString, "\(outstanding.count) invoice\(outstanding.count == 1 ? "" : "s") out").equatable()
         }
         .skeuoWell(padding: 14)
     }

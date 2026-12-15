@@ -3,7 +3,9 @@ import SwiftUI
 // The goal and outreach cards: on the Messages page, and again on Home.
 
 /// One number with a label above and a line of context below.
-struct StatTile: View {
+/// Equatable so an unchanged tile skips its whole body (including SkeuoStat's
+/// nested FlipTiles) when the parent re-evaluates on a refresh.
+struct StatTile: View, Equatable {
     let label: String
     let value: String
     let sub: String
@@ -69,29 +71,29 @@ struct GoalCard: View {
                         "Text this week",
                         week.textsToGo == 0 ? "On pace" : "\(week.textsToGo) more",
                         "\(week.texts) of \(plan.textsPerWeek) sent"
-                    )
+                    ).equatable()
                     StatTile(
                         "Replies this week",
                         week.repliesToGo == 0 ? "On pace" : "\(week.repliesToGo) more",
                         "\(week.replies) of \(plan.repliesPerWeek)"
-                    )
+                    ).equatable()
                 } else {
-                    StatTile("Text this week", "\(week.textsToGo) more", "\(week.texts) sent so far")
-                    StatTile("Replies this week", "\(week.repliesToGo) more", "\(week.replies) so far")
+                    StatTile("Text this week", "\(week.textsToGo) more", "\(week.texts) sent so far").equatable()
+                    StatTile("Replies this week", "\(week.repliesToGo) more", "\(week.replies) so far").equatable()
                 }
-                StatTile("Follow-ups due", "\(week.followUpsDue)", "\(week.followUps) sent this week")
+                StatTile("Follow-ups due", "\(week.followUpsDue)", "\(week.followUps) sent this week").equatable()
                 if let plan = goal.plan {
                     StatTile(
                         "New clients",
                         "\(plan.newClientsThisMonth) this month",
                         "about \(Int(plan.newClientsPerMonth.rounded(.up))) a month needed"
-                    )
+                    ).equatable()
                 } else {
                     StatTile(
                         "Interested",
                         "\(goal.interested.live)",
                         "of the \(goal.interested.needed) it takes"
-                    )
+                    ).equatable()
                 }
             }
             .skeuoWell(padding: 14)
@@ -125,17 +127,17 @@ struct OutreachStatsCard: View {
                     columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
                     spacing: 14
                 ) {
-                    StatTile("Last 30 days", "\(stats.sms.sentRecent) sent", "texts")
+                    StatTile("Last 30 days", "\(stats.sms.sentRecent) sent", "texts").equatable()
                     StatTile(
                         "Text replies",
                         MessagesView.rate(stats.sms.replied, stats.sms.sent),
                         "\(stats.sms.replied) of \(stats.sms.sent) texts"
-                    )
+                    ).equatable()
                     StatTile(
                         "Booked",
                         "\(stats.sms.booked + stats.email.booked)",
                         "\(stats.revenue.currencyString) revenue"
-                    )
+                    ).equatable()
                 }
                 .skeuoWell(padding: 14)
 

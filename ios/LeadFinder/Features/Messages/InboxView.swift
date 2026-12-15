@@ -105,6 +105,7 @@ struct InboxView: View {
                                     unread: conversation.unread,
                                     status: conversation.agentId == nil ? nil : conversation.relationshipStatus
                                 )
+                                .equatable()
                             }
                             .buttonStyle(.plain)
                         }
@@ -150,6 +151,7 @@ struct ColdConversationsView: View {
                                     status: conversation.agentId == nil || conversation.relationshipStatus == "cold"
                                         ? nil : conversation.relationshipStatus
                                 )
+                                .equatable()
                             }
                             .buttonStyle(.plain)
                         }
@@ -176,7 +178,7 @@ struct ColdConversationsView: View {
 }
 
 /// One conversation in a list: initials, name, preview, time, unread count.
-struct ConversationRow: View {
+struct ConversationRow: View, @MainActor Equatable {
     let title: String
     let preview: String
     let date: String

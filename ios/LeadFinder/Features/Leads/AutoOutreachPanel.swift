@@ -81,23 +81,7 @@ struct AutoOutreachPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .skeuoWell(padding: 14)
 
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let line = status.statusLine(now: context.date)
-                HStack(spacing: 8) {
-                    StatusLight(statusLightState(status))
-                    if line.hasPrefix("Next text in ") {
-                        Text("Next text in")
-                            .font(.subheadline.weight(.medium).monospacedDigit())
-                            .foregroundStyle(Theme.primaryText)
-                        DotMatrixText(String(line.dropFirst("Next text in ".count)), size: 22)
-                            .dotMatrixPanel(padding: 8)
-                    } else {
-                        Text(line)
-                            .font(.subheadline.weight(.medium).monospacedDigit())
-                            .foregroundStyle(Theme.primaryText)
-                    }
-                }
-            }
+            AutoOutreachStatusLine(status: status)
 
             if let line = status.line {
                 lineRow(line)
@@ -117,16 +101,6 @@ struct AutoOutreachPanel: View {
             }
         }
         .card(padding: 14)
-    }
-
-    private func statusLightState(_ status: AutoOutreachStatus) -> StatusLight.State {
-        if status.line?.pausedReason?.nilIfBlank != nil || status.phase == .paused { return .attention }
-        if status.line == nil || status.line?.autoSend == false || status.phase == .off || status.phase == nil { return .off }
-        switch status.phase {
-        case .due: return .ok
-        case .waitingGap: return .attention
-        default: return .off
-        }
     }
 
     private func lineRow(_ line: AutoOutreachStatus.Line) -> some View {
@@ -199,7 +173,7 @@ struct AutoOutreachPanel: View {
             VStack(spacing: 0) {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { offset, entry in
                     if offset > 0 { SkeuoDivider().padding(.leading, 84) }
-                    QueueRow(number: offset + 1, entry: entry)
+                    QueueRow(number: offset + 1, entry: entry).equatable()
                 }
             }
             .card(padding: 0)
@@ -207,7 +181,44 @@ struct AutoOutreachPanel: View {
     }
 }
 
-private struct QueueRow: View {
+/// The live "next text in …" line. Its own view so TimelineView's one-second
+/// tick only re-evaluates this label and the dot-matrix readout, never the
+/// header card or the queue around it.
+private struct AutoOutreachStatusLine: View {
+    let status: AutoOutreachStatus
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let line = status.statusLine(now: context.date)
+            HStack(spacing: 8) {
+                StatusLight(lightState)
+                if line.hasPrefix("Next text in ") {
+                    Text("Next text in")
+                        .font(.subheadline.weight(.medium).monospacedDigit())
+                        .foregroundStyle(Theme.primaryText)
+                    DotMatrixText(String(line.dropFirst("Next text in ".count)), size: 22)
+                        .dotMatrixPanel(padding: 8)
+                } else {
+                    Text(line)
+                        .font(.subheadline.weight(.medium).monospacedDigit())
+                        .foregroundStyle(Theme.primaryText)
+                }
+            }
+        }
+    }
+
+    private var lightState: StatusLight.State {
+        if status.line?.pausedReason?.nilIfBlank != nil || status.phase == .paused { return .attention }
+        if status.line == nil || status.line?.autoSend == false || status.phase == .off || status.phase == nil { return .off }
+        switch status.phase {
+        case .due: return .ok
+        case .waitingGap: return .attention
+        default: return .off
+        }
+    }
+}
+
+private struct QueueRow: View, @MainActor Equatable {
     let number: Int
     let entry: AutoOutreachStatus.QueueEntry
 

@@ -583,7 +583,13 @@ final class FlambientLink: NSObject {
 
         case .status(let newStatus):
             didHandshake = true
-            status = newStatus
+            // The Mac re-pushes its status every few seconds and bumps `sent`
+            // each time, which alone would invalidate every view observing
+            // `status`. Publish only when something the UI shows changed;
+            // `lastStatusAt` still advances for the "Updated Ns ago" badge.
+            var comparable = newStatus
+            if let status { comparable.sent = status.sent }
+            if comparable != status { status = newStatus }
             lastStatusAt = Date()
             if pendingInvite?.mac == mac {
                 pendingInvite = nil

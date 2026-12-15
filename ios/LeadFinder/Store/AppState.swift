@@ -1,6 +1,14 @@
 import Foundation
 import Observation
 
+/// The text field's raw text, kept outside SwiftUI state so typing doesn't
+/// invalidate the screen that owns the list. The view's debounced `query`
+/// state is what redraws the filtered content after a short pause.
+final class SearchTextBuffer {
+    var text = ""
+    var task: Task<Void, Never>?
+}
+
 /// One cached-then-refreshed endpoint, shared by all four tabs.
 ///
 /// The point of the class: the cached copy is published before the network is
@@ -139,8 +147,14 @@ final class AppState {
             }
         }
         resource.onValueLoaded = { [weak self] response in
-            guard let markets = response.markets, !markets.isEmpty else { return }
-            self?.leadMarkets = markets
+            guard let self, let markets = response.markets, !markets.isEmpty else { return }
+            // Every market's board carries the same market list; don't
+            // republish an identical one on each background refresh.
+            let same = markets.count == self.leadMarkets.count && zip(markets, self.leadMarkets).allSatisfy { pair in
+                pair.0.key == pair.1.key && pair.0.label == pair.1.label
+                    && pair.0.count == pair.1.count && pair.0.newAgents == pair.1.newAgents
+            }
+            if !same { self.leadMarkets = markets }
         }
         leadResources[marketKey] = resource
         return resource

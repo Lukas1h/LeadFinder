@@ -14,20 +14,23 @@ import SwiftUI
 struct DashboardView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openRoute) private var openRoute
+    @Environment(\.isTabActive) private var tabActive
+    @Environment(\.scenePhase) private var scenePhase
     @State private var openBooking: Booking?
     @State private var showTextingLine = false
     @AppStorage(TextingLine.marketsKey) private var textingMarkets = ""
 
+    /// Poll while the tab is the selected one and the app is foregrounded.
+    private var shouldPoll: Bool { tabActive && scenePhase == .active }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                ErrorBanner(message: appState.dashboard.error, onRetry: { Task { await appState.dashboard.refresh() } })
+                DashboardErrorBanner()
 
-                marketsSection
+                MarketsSection()
 
-                if let overview = appState.portfolioOverview.value {
-                    PortfolioActivitySection(overview: overview)
-                }
+                PortfolioActivityLoader()
 
                 TodayToDoSection(
                     onTexts: { openRoute(LeadsRoute()) },
@@ -58,8 +61,17 @@ struct DashboardView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
-        .task {
+        // Refresh and poll only while this tab is visible and the app active.
+        // Checking cancellation before startPolling also fixes a leak: if the
+        // tab disappeared during refresh(), the old task still started a poll
+        // loop after onDisappear had already run.
+        .task(id: shouldPoll) {
+            guard shouldPoll else {
+                appState.dashboard.stopPolling()
+                return
+            }
             await appState.dashboard.refresh()
+            guard !Task.isCancelled, shouldPoll else { return }
             appState.dashboard.startPolling()
         }
         .onDisappear { appState.dashboard.stopPolling() }
@@ -83,9 +95,25 @@ struct DashboardView: View {
     }
 
     // MARK: - Markets
+}
 
-    @ViewBuilder
-    private var marketsSection: some View {
+/// Reads only the dashboard error, so the 45 s market poll doesn't invalidate
+/// the whole DashboardView tree.
+private struct DashboardErrorBanner: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        ErrorBanner(message: appState.dashboard.error, onRetry: { Task { await appState.dashboard.refresh() } })
+    }
+}
+
+/// Owns the dashboard store read, isolating the polled Markets card and its
+/// rows from the portfolio and to-do sections.
+private struct MarketsSection: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.openRoute) private var openRoute
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HomeSectionHeader(title: "Markets")
             Group {
@@ -98,8 +126,8 @@ struct DashboardView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         VStack(spacing: 0) {
-                            ForEach(Array(dashboard.markets.enumerated()), id: \.element.id) { index, market in
-                                if index > 0 {
+                            ForEach(dashboard.markets) { market in
+                                if market.id != dashboard.markets.first?.id {
                                     SkeuoDivider().padding(.leading, 14)
                                 }
                                 Button { openRoute(LeadsRoute(market: market.key)) } label: {
@@ -122,6 +150,17 @@ struct DashboardView: View {
                 }
             }
             .card(padding: 0)
+        }
+    }
+}
+
+/// Owns the portfolio overview read so its refresh only invalidates this card.
+private struct PortfolioActivityLoader: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        if let overview = appState.portfolioOverview.value {
+            PortfolioActivitySection(overview: overview)
         }
     }
 }
@@ -174,16 +213,7 @@ private struct MarketRow: View {
                 }
                 .frame(height: 3)
             }
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let line = auto.statusLine(now: context.date)
-                HStack(spacing: 5) {
-                    StatusLight(line.hasPrefix("Paused") ? .attention : .off, size: 7)
-                    Text(line)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Theme.tertiaryText)
-                        .lineLimit(1)
-                }
-            }
+            MarketStatusLine(auto: auto)
         }
     }
 
@@ -205,6 +235,36 @@ private struct MarketRow: View {
             Text("reply rate \u{00B7} last \(sample)")
                 .font(.caption2)
                 .foregroundStyle(Theme.tertiaryText)
+        }
+    }
+}
+
+/// The next-send countdown / window line. Ticks once a second only while this
+/// tab is visible and the app is active; otherwise it renders a static line
+/// and starts ticking again on return.
+private struct MarketStatusLine: View {
+    let auto: AutoOutreachStatus
+    @Environment(\.isTabActive) private var tabActive
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        if tabActive && scenePhase == .active {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                line(now: context.date)
+            }
+        } else {
+            line(now: Date())
+        }
+    }
+
+    private func line(now: Date) -> some View {
+        let line = auto.statusLine(now: now)
+        return HStack(spacing: 5) {
+            StatusLight(line.hasPrefix("Paused") ? .attention : .off, size: 7)
+            Text(line)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Theme.tertiaryText)
+                .lineLimit(1)
         }
     }
 }

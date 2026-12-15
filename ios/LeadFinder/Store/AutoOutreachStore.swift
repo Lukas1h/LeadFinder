@@ -69,25 +69,33 @@ final class AutoOutreachStore {
     /// Loads one market's panel. Keeps the last good status on screen while the
     /// request is in flight and if it fails.
     func refresh(market: String) async {
-        self.market = market
+        if self.market != market { self.market = market }
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
 
-        isLoading = statuses[market] == nil
+        let wantsLoading = statuses[market] == nil
+        if isLoading != wantsLoading { isLoading = wantsLoading }
         do {
-            statuses[market] = try await client.autoOutreach(market: market)
-            errors[market] = nil
+            let loaded = try await client.autoOutreach(market: market)
+            // Polling every 30 s usually returns the same status. Assigning it
+            // unconditionally republished the store and redrew the whole panel.
+            if statuses[market]?.sameContent(as: loaded) != true {
+                statuses[market] = loaded
+            }
+            if errors[market] != nil { errors[market] = nil }
         } catch is CancellationError {
             // The screen went away; not a failure.
         } catch let urlError as URLError where urlError.code == .cancelled {
             // Same.
         } catch let apiError as APIError {
-            errors[market] = apiError.errorDescription
+            let message = apiError.errorDescription
+            if errors[market] != message { errors[market] = message }
         } catch {
-            errors[market] = error.localizedDescription
+            let message = error.localizedDescription
+            if errors[market] != message { errors[market] = message }
         }
-        isLoading = false
+        if isLoading { isLoading = false }
     }
 
     // MARK: - Switches
@@ -103,9 +111,11 @@ final class AutoOutreachStore {
             await refresh(market: market)
             return true
         } catch let apiError as APIError {
-            errors[market] = apiError.errorDescription
+            let message = apiError.errorDescription
+            if errors[market] != message { errors[market] = message }
         } catch {
-            errors[market] = error.localizedDescription
+            let message = error.localizedDescription
+            if errors[market] != message { errors[market] = message }
         }
         statuses[market]?.line?.autoSend = !on
         return false
@@ -121,9 +131,11 @@ final class AutoOutreachStore {
             await refresh(market: market)
             return true
         } catch let apiError as APIError {
-            errors[market] = apiError.errorDescription
+            let message = apiError.errorDescription
+            if errors[market] != message { errors[market] = message }
         } catch {
-            errors[market] = error.localizedDescription
+            let message = error.localizedDescription
+            if errors[market] != message { errors[market] = message }
         }
         statuses[market]?.line?.pausedReason = line.pausedReason
         return false
@@ -151,5 +163,28 @@ final class AutoOutreachStore {
     func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+    }
+}
+
+private extension AutoOutreachStatus {
+    func sameContent(as other: AutoOutreachStatus) -> Bool {
+        let sameLine: Bool
+        switch (line, other.line) {
+        case (nil, nil):
+            sameLine = true
+        case let (a?, b?):
+            sameLine = a.id == b.id && a.phone == b.phone && a.label == b.label
+                && a.autoSend == b.autoSend && a.pausedReason == b.pausedReason
+                && a.online == b.online && a.lastSeenAt == b.lastSeenAt
+        default:
+            sameLine = false
+        }
+        return sameLine
+            && sentToday == other.sentToday
+            && cap == other.cap
+            && state == other.state
+            && nextSendAt == other.nextSendAt
+            && nextWindowStart == other.nextWindowStart
+            && queue == other.queue
     }
 }

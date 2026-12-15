@@ -6,12 +6,16 @@ import SwiftUI
 /// a backup photographer — so the agent leads the card and their best open
 /// listing sits under them as the reason to text. The photo strip is the
 /// web's five-photo sample, swipeable.
-struct LeadCard: View {
+struct LeadCard: View, @MainActor Equatable {
     let group: LeadsResponse.Group
     var onShowListing: (() -> Void)?
     /// Debug only: opens the contact sheet as soon as this card appears, so the
     /// sheet can be screenshotted without tapping through to it.
     var openContactOnAppear: Bool = false
+
+    static func == (lhs: LeadCard, rhs: LeadCard) -> Bool {
+        lhs.group == rhs.group && lhs.openContactOnAppear == rhs.openContactOnAppear
+    }
 
     @State private var showOthers = false
     @State private var showContact = false

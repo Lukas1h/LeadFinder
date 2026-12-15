@@ -56,6 +56,8 @@ struct ExpenseFormSheet: View {
     @State private var readNote: String?
     @State private var error: String?
     @State private var confirmDelete = false
+    @State private var bookingChoicesCache = DerivedCache<ExpenseBookingChoiceKey, [FinanceLinkOptions.BookingOption]>()
+    @State private var nearbyTripsCache = DerivedCache<ExpenseTripChoiceKey, [FinanceLinkOptions.TripOption]>()
 
     private enum Busy { case reading, saving, deleting }
 
@@ -361,16 +363,23 @@ struct ExpenseFormSheet: View {
     /// Every job, the one linked first so it can't fall off the list.
     private var bookingChoices: [FinanceLinkOptions.BookingOption] {
         let all = options?.bookings ?? []
-        guard let bookingId, !all.contains(where: { $0.id == bookingId }) else { return all }
-        return [FinanceLinkOptions.BookingOption(id: bookingId, label: "This job", date: nil)] + all
+        let key = ExpenseBookingChoiceKey(bookings: all, bookingId: bookingId)
+        return bookingChoicesCache.value(for: key) {
+            guard let bookingId, !all.contains(where: { $0.id == bookingId }) else { return all }
+            return [FinanceLinkOptions.BookingOption(id: bookingId, label: "This job", date: nil)] + all
+        }
     }
 
     /// Trips within four days of the expense, plus whichever is linked: the
     /// web's `nearbyTrips`.
     private var nearbyTrips: [FinanceLinkOptions.TripOption] {
+        let all = options?.trips ?? []
         let day = FinanceFormat.day(date)
-        return (options?.trips ?? []).filter { t in
-            t.id == tripId || (FinanceFormat.daysApart(t.date, day).map { $0 <= 4 } ?? false)
+        let key = ExpenseTripChoiceKey(trips: all, tripId: tripId, day: day)
+        return nearbyTripsCache.value(for: key) {
+            all.filter { t in
+                t.id == tripId || (FinanceFormat.daysApart(t.date, day).map { $0 <= 4 } ?? false)
+            }
         }
     }
 
@@ -482,16 +491,33 @@ struct ExpenseFormSheet: View {
     }
 }
 
+private struct ExpenseBookingChoiceKey: Equatable {
+    let bookings: [FinanceLinkOptions.BookingOption]
+    let bookingId: String?
+}
+
+private struct ExpenseTripChoiceKey: Equatable {
+    let trips: [FinanceLinkOptions.TripOption]
+    let tripId: String?
+    let day: String
+}
+
 // MARK: - The receipt file
 
 /// A receipt picked in the form: bytes ready to upload as they are.
+/// The thumbnail is decoded once when the file is attached, not on every
+/// body evaluation of the expense form.
 struct ReceiptFile {
     let data: Data
     let contentType: String
     let filename: String?
+    let thumbnail: PlatformImage?
 
-    var thumbnail: PlatformImage? {
-        contentType.hasPrefix("image/") ? PlatformImage.downsampling(data, maxPixel: 200) : nil
+    init(data: Data, contentType: String, filename: String?) {
+        self.data = data
+        self.contentType = contentType
+        self.filename = filename
+        thumbnail = contentType.hasPrefix("image/") ? PlatformImage.downsampling(data, maxPixel: 200) : nil
     }
 }
 

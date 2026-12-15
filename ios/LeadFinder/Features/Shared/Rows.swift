@@ -169,6 +169,22 @@ struct BookingRow: View {
     }
 }
 
+/// Memoises a derived collection/value so sorting, grouping and formatting run
+/// only when its inputs change, not on every SwiftUI body evaluation.
+/// Use one `@State` instance per view; the body calls `value(for:compute:)`.
+final class DerivedCache<Key: Equatable, Value> {
+    private var key: Key?
+    private var stored: Value?
+
+    func value(for key: Key, compute: () -> Value) -> Value {
+        if let stored, self.key == key { return stored }
+        let computed = compute()
+        self.key = key
+        stored = computed
+        return computed
+    }
+}
+
 /// The web's StatusBadge palette (STATUS_STYLES in badges.tsx).
 struct ListingStatusBadge: View {
     let status: String

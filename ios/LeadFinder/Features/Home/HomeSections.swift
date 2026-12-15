@@ -56,17 +56,17 @@ struct PortfolioActivitySection: View {
                     "Opened",
                     overview.sent > 0 ? Self.percent(Double(overview.opened) / Double(overview.sent)) : "\u{2014}",
                     "\(overview.opened) of \(overview.sent) links"
-                )
+                ).equatable()
                 StatTile(
                     "Time on page",
                     overview.avgActiveSeconds.map { PortfolioFormat.duration(Int($0.rounded())) } ?? "\u{2014}",
                     "avg per visit"
-                )
+                ).equatable()
                 StatTile(
                     "Scrolled",
                     overview.avgScrollPct.map { "\(Int($0.rounded()))%" } ?? "\u{2014}",
                     "avg depth"
-                )
+                ).equatable()
             }
             .skeuoWell(padding: 14)
 

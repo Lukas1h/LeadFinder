@@ -50,6 +50,34 @@ extension EnvironmentValues {
     /// `.navigationDestination(for:)` matches on. An `AnyHashable` box would
     /// match nothing and draw SwiftUI's yellow warning.
     @Entry var openRoute: @MainActor (any Hashable) -> Void = { _ in }
+    /// Whether the enclosing tab is the selected one. Lets per-second
+    /// TimelineViews and skeuo flap animations pause while a tab is hidden.
+    @Entry var isTabActive: Bool = true
+}
+
+/// Gates motion to the visible, active app: when a tab is off screen (or the
+/// app is in the background) transactions in that tab disable animations so
+/// value refreshes don't run dozens of 3D flap animations for a screen nobody
+/// can see. The look and values on screen are identical.
+private struct ScreenVisibilityGate: ViewModifier {
+    let active: Bool
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.isTabActive, active)
+            .transaction { transaction in
+                if !active || scenePhase != .active {
+                    transaction.disablesAnimations = true
+                }
+            }
+    }
+}
+
+extension View {
+    func screenVisibility(_ active: Bool) -> some View {
+        modifier(ScreenVisibilityGate(active: active))
+    }
 }
 
 #if os(iOS)
@@ -60,32 +88,37 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            InboxTab()
+            InboxTabItem()
+                .screenVisibility(selection == .inbox)
                 .tabItem { Label(AppTab.inbox.title, systemImage: AppTab.inbox.icon) }
-                .badge(appState.inbox.totalUnread)
                 .tag(AppTab.inbox)
 
             OutreachTab()
+                .screenVisibility(selection == .outreach)
                 .tabItem { Label(AppTab.outreach.title, systemImage: AppTab.outreach.icon) }
                 .tag(AppTab.outreach)
 
             AgentsView()
+                .screenVisibility(selection == .agents)
                 .tabItem { Label(AppTab.agents.title, systemImage: AppTab.agents.icon) }
                 .tag(AppTab.agents)
 
             JobsTab()
+                .screenVisibility(selection == .jobs)
                 .tabItem { Label(AppTab.jobs.title, systemImage: AppTab.jobs.icon) }
                 .tag(AppTab.jobs)
 
             MenuView()
+                .screenVisibility(selection == .more)
                 .tabItem { Label(AppTab.more.title, systemImage: AppTab.more.icon) }
                 .tag(AppTab.more)
         }
         .tint(Theme.accent)
         .environment(\.selectTab) { selection = $0 }
-        // Whenever the schedule or the bookings reload, re-plan the alerts.
-        .onChange(of: appState.schedule.fetchedAt) { Task { await appState.syncNotifications() } }
-        .onChange(of: appState.bookings.fetchedAt) { Task { await appState.syncNotifications() } }
+        // Isolate the alert re-planning (and the unread badge) in their own
+        // views so schedule/bookings/inbox publishes don't re-evaluate the
+        // whole TabView and every tab's root view.
+        .background { AlertSyncTrigger() }
         // The Inbox badge needs the inbox before that tab is ever opened.
         .task { await appState.inbox.refresh() }
         .task {
@@ -97,6 +130,29 @@ struct RootTabView: View {
             }
             #endif
         }
+    }
+}
+
+/// The Inbox tab plus its unread badge, kept separate so the unread count
+/// invalidating on each inbox fetch doesn't re-evaluate RootTabView.
+private struct InboxTabItem: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        InboxTab()
+            .badge(appState.inbox.totalUnread)
+    }
+}
+
+/// Re-plans reminder and booking alerts whenever either resource reloads,
+/// without making RootTabView itself observe their fetchedAt timestamps.
+private struct AlertSyncTrigger: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        Color.clear
+            .onChange(of: appState.schedule.fetchedAt) { Task { await appState.syncNotifications() } }
+            .onChange(of: appState.bookings.fetchedAt) { Task { await appState.syncNotifications() } }
     }
 }
 

@@ -16,10 +16,22 @@ struct MessagesView: View {
     @State private var quickActionsOnOpen = false
     @State private var showTemplates = false
     /// The history search. Results come from the server once it answers;
-    /// until then the loaded sends are filtered locally.
-    @State private var searchText = ""
+    /// until then the loaded sends are filtered locally. The field's live text
+    /// lives in `search`; `query` is the debounced copy that drives filtering.
+    @State private var search = SearchTextBuffer()
+    @State private var query = ""
+    @State private var hasSearchText = false
     @State private var searchResults: [MessagesResponse.Send]?
     @State private var searching = false
+    @State private var matchesCache = DerivedCache<MatchesKey, [MessagesResponse.Send]>()
+
+    private struct MatchesKey: Equatable {
+        let query: String
+        let loadedAt: Date?
+        let count: Int
+        let firstID: String?
+        let lastID: String?
+    }
     /// Pushed from the inbox (the Messages tab's root since 2026-12): no
     /// NavigationStack of its own and a different title.
     var embedded = false
@@ -110,10 +122,36 @@ struct MessagesView: View {
     // MARK: - History
 
     private var trimmedQuery: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var isSearching: Bool { trimmedQuery.count >= 2 }
+
+    private var searchBinding: Binding<String> {
+        Binding(
+            get: { search.text },
+            set: { updateSearch($0) }
+        )
+    }
+
+    private func updateSearch(_ value: String) {
+        search.text = value
+        let hasText = !value.isEmpty
+        if hasSearchText != hasText { hasSearchText = hasText }
+        search.task?.cancel()
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if !query.isEmpty { query = "" }
+            searchResults = nil
+            if searching { searching = false }
+            return
+        }
+        search.task = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled else { return }
+            if query != trimmed { query = trimmed }
+        }
+    }
 
     /// Instant matches among the loaded sends: name/recipient text, or phone
     /// digits when the query has at least three.
@@ -134,7 +172,7 @@ struct MessagesView: View {
             Image(systemName: "magnifyingglass")
                 .font(.subheadline)
                 .foregroundStyle(Theme.tertiaryText)
-            TextField("Search name or number", text: $searchText)
+            TextField("Search name or number", text: searchBinding)
                 .font(.subheadline)
                 .foregroundStyle(Theme.primaryText)
                 .autocapitalization(.never)
@@ -145,9 +183,9 @@ struct MessagesView: View {
             if searching {
                 ProgressView().controlSize(.small)
             }
-            if !searchText.isEmpty {
+            if hasSearchText {
                 Button {
-                    searchText = ""
+                    clearSearch()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(Theme.tertiaryText)
@@ -160,8 +198,27 @@ struct MessagesView: View {
         .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
     }
 
+    private func clearSearch() {
+        search.task?.cancel()
+        search.text = ""
+        if hasSearchText { hasSearchText = false }
+        if !query.isEmpty { query = "" }
+        searchResults = nil
+        if searching { searching = false }
+    }
+
     private func history(_ sends: [MessagesResponse.Send], height: CGFloat) -> some View {
-        let shown = isSearching ? (searchResults ?? localMatches(sends)) : sends
+        let query = trimmedQuery
+        let key = MatchesKey(
+            query: query,
+            loadedAt: appState.messages.fetchedAt,
+            count: sends.count,
+            firstID: sends.first?.id,
+            lastID: sends.last?.id
+        )
+        let shown = isSearching
+            ? (searchResults ?? matchesCache.value(for: key) { localMatches(sends) })
+            : sends
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "clock.arrow.circlepath")
@@ -192,7 +249,7 @@ struct MessagesView: View {
                                 quickActionsOnOpen = false
                                 openSend = send
                             } label: {
-                                MessageHistoryRow(send: send)
+                                MessageHistoryRow(send: send).equatable()
                             }
                             .buttonStyle(.plain)
                             // A long press goes straight to the template's quick
@@ -218,19 +275,19 @@ struct MessagesView: View {
         .card(padding: 14)
         // Server search over all history, debounced; replaces the local
         // matches when it answers, keeps them on error.
-        .task(id: searchText) {
+        .task(id: query) {
             searchResults = nil
-            searching = false
-            let query = trimmedQuery
+            if searching { searching = false }
             guard query.count >= 2 else { return }
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             searching = true
-            defer { searching = false }
+            defer { if searching { searching = false } }
             if let results = try? await APIClient.shared.searchMessages(query), !Task.isCancelled {
                 searchResults = results
             }
         }
+        .onDisappear { search.task?.cancel() }
     }
 
     private var loadFailure: some View {
@@ -324,7 +381,7 @@ struct ReplyByDayChart: View {
 
 /// One message in the history list: who, which listing, which template and when,
 /// and what came back. The web shows the same three lines and nothing else.
-struct MessageHistoryRow: View {
+struct MessageHistoryRow: View, @MainActor Equatable {
     let send: MessagesResponse.Send
 
     var body: some View {

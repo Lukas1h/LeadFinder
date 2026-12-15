@@ -10,7 +10,6 @@ struct ConversationView: View {
     var fallbackTitle: String
 
     @Environment(AppState.self) private var appState
-    @State private var draft = ""
     @State private var openAgent: AgentsResponse.Row?
     @State private var quickSheet: QuickActionSheetRoute?
     @State private var toast: String?
@@ -20,7 +19,10 @@ struct ConversationView: View {
     /// Scheduled parts whose countdown already fired, so each reloads once
     /// even if the server still lists it while dispatch catches up.
     @State private var pendingDueKeys: Set<String> = []
-    @FocusState private var composerFocused: Bool
+    /// Bumped by the composer when its field gains focus, so the list scrolls
+    /// to the newest bubble without the composer's draft living here.
+    @State private var scrollToBottomToken = 0
+    @State private var timelineCache = DerivedCache<ThreadSignature, ConversationDerived>()
 
     private var store: InboxStore { appState.inbox }
 
@@ -47,7 +49,20 @@ struct ConversationView: View {
             }
         }
         .skeuoBackground()
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ConversationComposer(
+                autoReply: autoReply,
+                isActingOnAutoReply: isActingOnAutoReply,
+                hasThread: thread != nil,
+                hasAgent: thread?.agent != nil,
+                quickActionsEmpty: thread?.quickActions.isEmpty ?? true,
+                threadError: store.threadError,
+                onApprove: { actOnAutoReply(approve: true) },
+                onDismiss: { actOnAutoReply(approve: false) },
+                onQuickActions: { quickSheet = .list },
+                onFocus: { scrollToBottomToken &+= 1 }
+            )
+        }
         .navigationTitle(title)
         .titleDisplay(.inline)
         .toolbar {
@@ -199,12 +214,103 @@ struct ConversationView: View {
         }
     }
 
-    /// One row of the merged conversation timeline.
+    /// One row of the merged conversation timeline, with the layout facts
+    /// worked out once when the thread changes instead of on every body pass.
     private struct TimelineRow: Identifiable {
         let item: ConversationItem
         let date: Date
+        let separator: String?
+        let tightTop: Bool
+        let showsAutoCaption: Bool
+        let showsDelivery: Bool
 
         var id: String { item.id }
+    }
+
+    private struct ConversationDerived {
+        let rows: [TimelineRow]
+        let pending: [PendingPartRow]
+        let lastOutgoingID: String?
+    }
+
+    /// Everything the timeline derivation reads from the thread. Used as the
+    /// cache key so unrelated view state changes keep the previous rows.
+    private struct ThreadSignature: Equatable {
+        struct Bubble: Equatable {
+            let id: String
+            let direction: String
+            let body: String?
+            let sentAt: String
+            let deliveredAt: String?
+            let error: Int
+            let hasAttachments: Bool
+            let pending: Bool
+            let status: String?
+            let sendError: String?
+            let sentByKind: String?
+            let sentByTemplate: String?
+            let sentByVariant: String?
+
+            init(_ bubble: ThreadBubble) {
+                id = bubble.id
+                direction = bubble.direction
+                body = bubble.body
+                sentAt = bubble.sentAt
+                deliveredAt = bubble.deliveredAt
+                error = bubble.error
+                hasAttachments = bubble.hasAttachments
+                pending = bubble.pending
+                status = bubble.status
+                sendError = bubble.sendError
+                sentByKind = bubble.sentBy?.kind
+                sentByTemplate = bubble.sentBy?.template
+                sentByVariant = bubble.sentBy?.variant
+            }
+        }
+
+        struct Activity: Equatable {
+            let id: String
+            let at: String
+            let text: String
+
+            init(_ activity: ThreadActivity) {
+                id = activity.id
+                at = activity.at
+                text = activity.text
+            }
+        }
+
+        struct Pending: Equatable {
+            struct Part: Equatable {
+                let text: String
+                let sendAt: String
+                let email: Bool?
+            }
+
+            let id: String
+            let parts: [Part]
+
+            init(_ message: PendingThreadMessage) {
+                id = message.id
+                parts = message.parts.map { Part(text: $0.text, sendAt: $0.sendAt, email: $0.email) }
+            }
+        }
+
+        let lineId: String
+        let linePhone: String
+        let handle: String
+        let bubbles: [Bubble]
+        let activities: [Activity]
+        let pending: [Pending]
+
+        init(_ thread: InboxThread) {
+            lineId = thread.lineId
+            linePhone = thread.linePhone
+            handle = thread.handle
+            bubbles = thread.messages.map(Bubble.init)
+            activities = thread.activityLog.map(Activity.init)
+            pending = thread.scheduledMessages.map(Pending.init)
+        }
     }
 
     /// One scheduled part, flattened out of its message so each gets its own
@@ -236,38 +342,75 @@ struct ConversationView: View {
         }
     }
 
-    /// Bubbles and tracked notes in one oldest → newest list. A message wins a
-    /// tie, so a note that shares a timestamp with its text sits just below it.
-    private func timeline(_ thread: InboxThread) -> [TimelineRow] {
-        var rows: [(item: ConversationItem, date: Date, order: Int)] = []
+    /// Bubbles and tracked notes in one oldest → newest list, with each row's
+    /// separator, spacing and caption facts resolved once. A message wins a tie,
+    /// so a note that shares a timestamp with its text sits just below it.
+    private func buildDerived(_ thread: InboxThread) -> ConversationDerived {
+        var entries: [(item: ConversationItem, date: Date, order: Int)] = []
         for (order, bubble) in thread.messages.enumerated() {
-            rows.append((.bubble(bubble), bubble.sentDate ?? Date(), order))
+            entries.append((.bubble(bubble), bubble.sentDate ?? Date(), order))
         }
         for (offset, activity) in thread.activityLog.enumerated() {
             guard let date = activity.date else { continue }
-            rows.append((.activity(activity), date, thread.messages.count + offset))
+            entries.append((.activity(activity), date, thread.messages.count + offset))
         }
-        return rows
-            .sorted { $0.date == $1.date ? $0.order < $1.order : $0.date < $1.date }
-            .map { TimelineRow(item: $0.item, date: $0.date) }
+        let sorted = entries.sorted { $0.date == $1.date ? $0.order < $1.order : $0.date < $1.date }
+        let lastOutgoingID = sorted.last { entry in
+            if case .bubble(let bubble) = entry.item { return !bubble.isInbound }
+            return false
+        }?.item.id
+
+        var rows: [TimelineRow] = []
+        var lastBubble: ThreadBubble?
+        var previousItem: ConversationItem?
+        var previousDate: Date?
+        for entry in sorted {
+            let separator = separator(entry.date, previous: previousDate)
+            switch entry.item {
+            case .activity:
+                rows.append(TimelineRow(
+                    item: entry.item,
+                    date: entry.date,
+                    separator: separator,
+                    tightTop: false,
+                    showsAutoCaption: false,
+                    showsDelivery: false
+                ))
+            case .bubble(let bubble):
+                var tightTop = false
+                if let previousItem, case .bubble(let previous) = previousItem {
+                    tightTop = previous.direction == bubble.direction
+                }
+                let showsAutoCaption = bubble.sentBy?.isAuto == true && lastBubble?.sentBy?.isAuto != true
+                rows.append(TimelineRow(
+                    item: entry.item,
+                    date: entry.date,
+                    separator: separator,
+                    tightTop: tightTop,
+                    showsAutoCaption: showsAutoCaption,
+                    showsDelivery: entry.item.id == lastOutgoingID
+                ))
+                lastBubble = bubble
+            }
+            previousItem = entry.item
+            previousDate = entry.date
+        }
+        return ConversationDerived(rows: rows, pending: pendingParts(thread), lastOutgoingID: lastOutgoingID)
     }
 
     private func messages(_ thread: InboxThread) -> some View {
-        let rows = timeline(thread)
-        let pending = pendingParts(thread)
-        let lastOutgoingID = rows.last { row in
-            if case .bubble(let bubble) = row.item { return !bubble.isInbound }
-            return false
-        }?.id
+        let signature = ThreadSignature(thread)
+        let derived = timelineCache.value(for: signature) { buildDerived(thread) }
+        let rows = derived.rows
+        let pending = derived.pending
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if rows.isEmpty {
                         EmptyStateView(icon: "bubble.left", title: "No messages yet")
                     }
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        let previous = index > 0 ? rows[index - 1] : nil
-                        if let separator = separator(row.date, previous: previous?.date) {
+                    ForEach(rows) { row in
+                        if let separator = row.separator {
                             Text(separator)
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(Theme.tertiaryText)
@@ -278,16 +421,16 @@ struct ConversationView: View {
                         case .activity(let activity):
                             activityNote(activity)
                         case .bubble(let bubble):
-                            let earlier = previousBubble(before: index, in: rows)
-                            if bubble.sentBy?.isAuto == true, earlier?.sentBy?.isAuto != true {
+                            if row.showsAutoCaption {
                                 autoCaption(bubble.sentBy)
                             }
                             BubbleView(
                                 bubble: bubble,
-                                tightTop: tightTop(index, in: rows, bubble: bubble),
+                                tightTop: row.tightTop,
                                 linksEmails: linksEmails
                             )
-                            if row.id == lastOutgoingID {
+                            .equatable()
+                            if row.showsDelivery {
                                 deliveryStatus(bubble)
                             }
                         }
@@ -305,6 +448,7 @@ struct ConversationView: View {
                             tightTop: part.index > 0,
                             sendDue: { pendingSendDue(part) }
                         )
+                        .equatable()
                     }
                     Color.clear.frame(height: 1).id(Self.bottomID)
                 }
@@ -320,10 +464,8 @@ struct ConversationView: View {
             .onChange(of: pending.count) {
                 withAnimation(.snappy) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }
-            .onChange(of: composerFocused) {
-                if composerFocused {
-                    withAnimation(.snappy) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
-                }
+            .onChange(of: scrollToBottomToken) {
+                withAnimation(.snappy) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }
         }
     }
@@ -354,22 +496,6 @@ struct ConversationView: View {
         .padding(.top, 10)
         .padding(.bottom, 3)
         .padding(.trailing, 4)
-    }
-
-    /// The latest bubble above this row, ignoring any notes in between (the
-    /// automated-send caption reads across them).
-    private func previousBubble(before index: Int, in rows: [TimelineRow]) -> ThreadBubble? {
-        guard index > 0 else { return nil }
-        for row in rows[..<index].reversed() {
-            if case .bubble(let bubble) = row.item { return bubble }
-        }
-        return nil
-    }
-
-    /// The row right above is a bubble from the same sender: sit closer to it.
-    private func tightTop(_ index: Int, in rows: [TimelineRow], bubble: ThreadBubble) -> Bool {
-        guard index > 0, case .bubble(let previous) = rows[index - 1].item else { return false }
-        return previous.direction == bubble.direction
     }
 
     /// A tracked thing the agent did, like iMessage's own centered system lines.
@@ -434,37 +560,57 @@ struct ConversationView: View {
         guard let thread, thread.agent != nil else { return false }
         return thread.quickActions.contains(where: \.isEmail)
     }
+}
 
-    // MARK: - Composer
+/// The composer bar, with its own draft and focus state. Keeping the draft
+/// here means typing re-renders only the text field and send button, not the
+/// conversation body and its message bubbles.
+private struct ConversationComposer: View {
+    let autoReply: InboxAutoReply.Run?
+    let isActingOnAutoReply: Bool
+    let hasThread: Bool
+    let hasAgent: Bool
+    let quickActionsEmpty: Bool
+    let threadError: String?
+    let onApprove: () -> Void
+    let onDismiss: () -> Void
+    let onQuickActions: () -> Void
+    let onFocus: () -> Void
+
+    @Environment(AppState.self) private var appState
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    private var store: InboxStore { appState.inbox }
 
     private var trimmedDraft: String {
         draft.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var composer: some View {
+    var body: some View {
         VStack(spacing: 6) {
-            if thread != nil, let run = autoReply {
+            if hasThread, let autoReply {
                 AutoReplyCard(
-                    run: run,
+                    run: autoReply,
                     isBusy: isActingOnAutoReply,
-                    approve: { actOnAutoReply(approve: true) },
-                    dismiss: { actOnAutoReply(approve: false) }
+                    approve: onApprove,
+                    dismiss: onDismiss
                 )
             }
-            if thread != nil, let error = store.threadError {
-                Text(error)
+            if hasThread, let threadError {
+                Text(threadError)
                     .font(.caption)
                     .foregroundStyle(Theme.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(alignment: .bottom, spacing: 8) {
-                if let thread, thread.agent != nil {
+                if hasThread, hasAgent {
                     // Quick actions live here, like iMessage's apps button, so
                     // they're always one tap away; the sheet explains an empty list.
-                    Button { quickSheet = .list } label: {
+                    Button { onQuickActions() } label: {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(thread.quickActions.isEmpty ? Theme.tertiaryText : Theme.primaryText)
+                            .foregroundStyle(quickActionsEmpty ? Theme.tertiaryText : Theme.primaryText)
                             .frame(width: 34, height: 34)
                             .background(RaisedGloss(shape: Circle()))
                     }
@@ -476,7 +622,7 @@ struct ConversationView: View {
                     .font(.body)
                     .foregroundStyle(Theme.primaryText)
                     .lineLimit(1...6)
-                    .focused($composerFocused)
+                    .focused($focused)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 19, style: .continuous)))
@@ -494,7 +640,7 @@ struct ConversationView: View {
                         }
                 }
                 .buttonStyle(.plain)
-                .disabled(trimmedDraft.isEmpty || store.isSending || thread == nil)
+                .disabled(trimmedDraft.isEmpty || store.isSending || !hasThread)
                 .padding(.bottom, 1)
             }
         }
@@ -502,6 +648,9 @@ struct ConversationView: View {
         .padding(.top, 8)
         .padding(.bottom, 8)
         .background(RaisedGloss(shape: Rectangle()))
+        .onChange(of: focused) { _, isFocused in
+            if isFocused { onFocus() }
+        }
     }
 
     private func send() {
@@ -721,12 +870,29 @@ private struct AutoReplyCard: View {
 }
 
 /// One bubble: trailing accent for Lukas, leading neutral for the agent.
-struct BubbleView: View {
+struct BubbleView: View, @MainActor Equatable {
     let bubble: ThreadBubble
     /// Same sender as the bubble above: sit closer to it.
     let tightTop: Bool
     /// Turn email addresses into links the conversation handles (email quick actions).
     var linksEmails = false
+
+    static func == (lhs: BubbleView, rhs: BubbleView) -> Bool {
+        lhs.tightTop == rhs.tightTop && lhs.linksEmails == rhs.linksEmails
+            && lhs.bubble.id == rhs.bubble.id
+            && lhs.bubble.direction == rhs.bubble.direction
+            && lhs.bubble.body == rhs.bubble.body
+            && lhs.bubble.sentAt == rhs.bubble.sentAt
+            && lhs.bubble.deliveredAt == rhs.bubble.deliveredAt
+            && lhs.bubble.error == rhs.bubble.error
+            && lhs.bubble.hasAttachments == rhs.bubble.hasAttachments
+            && lhs.bubble.pending == rhs.bubble.pending
+            && lhs.bubble.status == rhs.bubble.status
+            && lhs.bubble.sendError == rhs.bubble.sendError
+            && lhs.bubble.sentBy?.kind == rhs.bubble.sentBy?.kind
+            && lhs.bubble.sentBy?.template == rhs.bubble.sentBy?.template
+            && lhs.bubble.sentBy?.variant == rhs.bubble.sentBy?.variant
+    }
 
     private static let emailScheme = "leadfinder-email"
     private static let emailPattern = try? NSRegularExpression(
@@ -743,7 +909,7 @@ struct BubbleView: View {
 
     private var linkedText: AttributedString {
         var attributed = AttributedString(text)
-        guard linksEmails, let regex = Self.emailPattern else { return attributed }
+        guard linksEmails, text.contains("@"), let regex = Self.emailPattern else { return attributed }
         let ns = text as NSString
         for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
             var email = ns.substring(with: match.range)
@@ -805,7 +971,7 @@ struct BubbleView: View {
 /// dashed bubble trailing like an outgoing one, with a live countdown to this
 /// part's own send instant. When the countdown reaches zero, `sendDue` asks the
 /// thread to reload so the real message replaces it.
-struct PendingMessageBubble: View {
+struct PendingMessageBubble: View, @MainActor Equatable {
     let text: String
     /// The exact instant this part goes out.
     let sendAt: Date
@@ -816,18 +982,17 @@ struct PendingMessageBubble: View {
     /// Called once when the countdown reaches zero.
     var sendDue: () -> Void = {}
 
+    static func == (lhs: PendingMessageBubble, rhs: PendingMessageBubble) -> Bool {
+        lhs.text == rhs.text && lhs.sendAt == rhs.sendAt
+            && lhs.isEmail == rhs.isEmail && lhs.tightTop == rhs.tightTop
+    }
+
     var body: some View {
         HStack {
             Spacer(minLength: 56)
             VStack(alignment: .trailing, spacing: 0) {
                 bubble
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(countdown(at: context.date))
-                        .font(.caption2.weight(.medium).monospacedDigit())
-                        .foregroundStyle(Theme.tertiaryText)
-                        .padding(.top, 3)
-                        .padding(.trailing, 4)
-                }
+                ScheduledCountdown(sendAt: sendAt)
             }
         }
         .padding(.top, tightTop ? 2 : 8)
@@ -869,6 +1034,22 @@ struct PendingMessageBubble: View {
                     style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
                 )
         )
+    }
+}
+
+/// The live countdown below a scheduled bubble. Isolated in its own view so
+/// TimelineView's one-second tick re-evaluates only this label.
+private struct ScheduledCountdown: View {
+    let sendAt: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(countdown(at: context.date))
+                .font(.caption2.weight(.medium).monospacedDigit())
+                .foregroundStyle(Theme.tertiaryText)
+                .padding(.top, 3)
+                .padding(.trailing, 4)
+        }
     }
 
     /// "Sending…" once due, else the time left as m:ss (h:mm:ss past an hour).

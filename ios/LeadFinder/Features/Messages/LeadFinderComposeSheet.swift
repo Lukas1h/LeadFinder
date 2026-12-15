@@ -169,6 +169,7 @@ struct LeadFinderComposeSheet: View {
                             bubble: bubble,
                             tightTop: previous.map { $0.direction == bubble.direction } ?? false
                         )
+                        .equatable()
                     }
                 }
                 .padding(.horizontal, 12)

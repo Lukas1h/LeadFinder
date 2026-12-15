@@ -6,8 +6,12 @@ import SwiftUI
 /// listing card shows it), the badges and a facts line where the listing's
 /// would be, and the same action row: pencil for the full contact sheet,
 /// one-tap "Text {name}" with the recommended template, and Pass.
-struct NewAgentCard: View {
+struct NewAgentCard: View, @MainActor Equatable {
     let lead: LeadsResponse.NewAgentLead
+
+    static func == (lhs: NewAgentCard, rhs: NewAgentCard) -> Bool {
+        lhs.lead == rhs.lead
+    }
 
     @Environment(AppState.self) private var appState
     @State private var showContact = false

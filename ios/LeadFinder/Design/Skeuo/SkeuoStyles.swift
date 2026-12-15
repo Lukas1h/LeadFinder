@@ -39,16 +39,7 @@ private struct SkeuoButtonBody: View {
             .padding(.vertical, compact ? 6 : 10)
             .background {
                 if prominent {
-                    shape
-                        .fill(LinearGradient(
-                            colors: configuration.isPressed
-                                ? [Color(white: 0.62), Color(white: 0.70)]
-                                : [Color(white: 0.86), Color(white: 0.72), Color(white: 0.64)],
-                            startPoint: .top, endPoint: .bottom))
-                        .overlay(shape.fill(LinearGradient(colors: [.white.opacity(configuration.isPressed ? 0 : 0.25), .clear],
-                                                           startPoint: .top, endPoint: .center)))
-                        .overlay(shape.strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
-                        .shadow(color: .black.opacity(configuration.isPressed ? 0 : 0.4), radius: 1.5, y: 1)
+                    SkeuoSurface(shape: shape, style: .prominent(pressed: configuration.isPressed))
                 } else {
                     RaisedGloss(shape: shape, pressed: configuration.isPressed)
                 }

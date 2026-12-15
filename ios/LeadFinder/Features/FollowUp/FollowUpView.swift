@@ -11,8 +11,30 @@ struct FollowUpView: View {
     /// One category's cards (pushed from the list), or nil for the list itself.
     var feedKey: String? = nil
     @Environment(AppState.self) private var appState
+    /// The debounced query the filter actually uses; the field's live text is
+    /// in `search`, so a keystroke doesn't filter or rebuild the card stack.
     @State private var query = ""
+    @State private var search = SearchTextBuffer()
+    @State private var filterCache = DerivedCache<FilterKey, Filtered>()
     @State private var openAgent: Agent?
+
+    private struct FilterKey: Equatable {
+        let fetchedAt: Date?
+        let query: String
+        let snoozed: Set<String>
+        let passed: Set<String>
+    }
+
+    private struct Filtered {
+        let feeds: [FollowUpResponse.Feed]
+        let upcoming: [FollowUpResponse.Upcoming]
+        let today: [FollowUpResponse.JustListed]
+        let later: [FollowUpResponse.JustListed]
+        let droneOffers: [FollowUpResponse.DroneOfferGroup]
+        let news: [FollowUpResponse.JustListed]
+        let justListed: [FollowUpResponse.JustListed]
+        let groups: [FollowUpResponse.Group]
+    }
     /// Hidden the moment they're snoozed, rather than waiting on the reload.
     @State private var snoozed: Set<String> = []
     @State private var snoozeError: String?
@@ -86,33 +108,124 @@ struct FollowUpView: View {
         .refreshable { await appState.followUp.load(force: true) }
         .task { await appState.followUp.load() }
         .searchField(
-            text: $query,
+            text: searchBinding,
             prompt: "Search name, notes, phone"
         )
+        .onDisappear { search.task?.cancel() }
+    }
+
+    private var searchBinding: Binding<String> {
+        Binding(
+            get: { search.text },
+            set: { updateSearch($0) }
+        )
+    }
+
+    private func updateSearch(_ value: String) {
+        search.text = value
+        search.task?.cancel()
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            if !query.isEmpty { query = "" }
+            return
+        }
+        search.task = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled else { return }
+            if query != trimmed { query = trimmed }
+        }
     }
 
     // MARK: - Content
 
     @ViewBuilder
     private func content(_ response: FollowUpResponse) -> some View {
-        if let feeds = response.feeds {
-            feedContent(response, feeds: feeds)
-        } else if let today = response.today, let later = response.later {
+        let key = FilterKey(
+            fetchedAt: appState.followUp.fetchedAt,
+            query: trimmedQuery,
+            snoozed: snoozed,
+            passed: passed
+        )
+        let filtered = filterCache.value(for: key) {
+            Self.filtered(response, query: trimmedQuery, snoozed: snoozed, passed: passed)
+        }
+        if !filtered.feeds.isEmpty || response.feeds != nil {
+            feedContent(response, feeds: filtered.feeds, upcoming: filtered.upcoming)
+        } else if response.today != nil, response.later != nil {
             rankedContent(
-                today: today.filter { matches($0.agent) },
-                later: later.filter { matches($0.agent) },
-                upcoming: (response.upcoming ?? []).filter { matches($0.agent) },
-                droneOffers: (response.droneOffers ?? []).compactMap { group in
-                    var group = group
-                    group.items = group.items.filter { matches($0.agent) }
-                    return group.items.isEmpty && (group.heldBack ?? 0) == 0 ? nil : group
-                },
+                today: filtered.today,
+                later: filtered.later,
+                upcoming: filtered.upcoming,
+                droneOffers: filtered.droneOffers,
                 done: response.doneToday ?? 0,
                 target: response.dailyTarget ?? 5
             )
         } else {
-            sectionedContent(response)
+            sectionedContent(response, filtered: filtered)
         }
+    }
+
+    /// One filtering pass over the response, shared by every layout. Cached by
+    /// the view's `DerivedCache` until the response, search or local hide sets
+    /// change.
+    private static func filtered(
+        _ response: FollowUpResponse,
+        query: String,
+        snoozed: Set<String>,
+        passed: Set<String>
+    ) -> Filtered {
+        let search = query.trimmingCharacters(in: .whitespaces)
+        let digits = search.filter(\.isNumber)
+
+        func matches(_ agent: Agent) -> Bool {
+            if snoozed.contains(agent.id) { return false }
+            guard !search.isEmpty else { return true }
+            if agent.displayName.localizedCaseInsensitiveContains(search) { return true }
+            if let notes = agent.notes, notes.localizedCaseInsensitiveContains(search) { return true }
+            if let phone = agent.phone {
+                if phone.localizedCaseInsensitiveContains(search) { return true }
+                if !digits.isEmpty, phone.filter(\.isNumber).contains(digits) { return true }
+            }
+            return false
+        }
+
+        let feeds: [FollowUpResponse.Feed] = (response.feeds ?? []).compactMap { feed in
+            var feed = feed
+            let feedKey = feed.key
+            feed.groups = feed.groups.compactMap { group in
+                var group = group
+                group.items = group.items.filter {
+                    matches($0.agent) && !passed.contains(passKey(feedKey, $0))
+                }
+                return group.items.isEmpty && (search.isEmpty ? (group.heldBack ?? 0) == 0 : true) ? nil : group
+            }
+            return feed.itemCount > 0 || (search.isEmpty && (feed.stats?.reached ?? 0) > 0) ? feed : nil
+        }
+        let upcoming = (response.upcoming ?? []).filter { matches($0.agent) }
+        let today = (response.today ?? []).filter { matches($0.agent) }
+        let later = (response.later ?? []).filter { matches($0.agent) }
+        let droneOffers = (response.droneOffers ?? []).compactMap { group in
+            var group = group
+            group.items = group.items.filter { matches($0.agent) }
+            return group.items.isEmpty && (group.heldBack ?? 0) == 0 ? nil : group
+        }
+        let news = (response.news ?? []).filter { matches($0.agent) }
+        let justListed = response.justListed.filter { matches($0.agent) }
+        let groups = response.groups.compactMap { group -> FollowUpResponse.Group? in
+            let entries = group.entries.filter { matches($0.agent) }
+            guard !entries.isEmpty else { return nil }
+            return FollowUpResponse.Group(label: group.label, entries: entries)
+        }
+        return Filtered(
+            feeds: feeds,
+            upcoming: upcoming,
+            today: today,
+            later: later,
+            droneOffers: droneOffers,
+            news: news,
+            justListed: justListed,
+            groups: groups
+        )
     }
 
     // MARK: - Feeds (the page since 2026-10-21)
@@ -121,18 +234,12 @@ struct FollowUpView: View {
     /// `feedKey`) one category's cards. A category with nobody due still shows
     /// when it has numbers, dimmed, so its track record stays in view.
     @ViewBuilder
-    private func feedContent(_ response: FollowUpResponse, feeds: [FollowUpResponse.Feed]) -> some View {
-        let shown: [FollowUpResponse.Feed] = feeds.compactMap { feed in
-            var feed = feed
-            feed.groups = feed.groups.compactMap { group in
-                var group = group
-                group.items = group.items.filter { matches($0.agent) && !passed.contains(Self.passKey(feed.key, $0)) }
-                return group.items.isEmpty && (trimmedQuery.isEmpty ? (group.heldBack ?? 0) == 0 : true) ? nil : group
-            }
-            return feed.itemCount > 0 || (trimmedQuery.isEmpty && (feed.stats?.reached ?? 0) > 0) ? feed : nil
-        }
-        let upcoming = (response.upcoming ?? []).filter { matches($0.agent) }
-
+    private func feedContent(
+        _ response: FollowUpResponse,
+        feeds shown: [FollowUpResponse.Feed],
+        upcoming: [FollowUpResponse.Upcoming]
+    ) -> some View {
+        let spacing: CGFloat = feedKey == Self.comingUp ? 8 : (feedKey == nil ? 14 : 12)
         VStack(alignment: .leading, spacing: 0) {
             ErrorBanner(
                 message: appState.followUp.error,
@@ -142,7 +249,7 @@ struct FollowUpView: View {
             .padding(.top, 8)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: spacing) {
                     if let contactError {
                         Text(contactError)
                             .font(.caption)
@@ -151,12 +258,10 @@ struct FollowUpView: View {
 
                     if let feedKey {
                         if feedKey == Self.comingUp {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Not due yet. Interested agents come back 2 weeks after your last contact, warm agents after 3, clients after 4, or sooner if they list or sell something.")
-                                    .font(.footnote)
-                                    .foregroundStyle(Theme.secondaryText)
-                                ForEach(upcoming) { upcomingRow($0) }
-                            }
+                            Text("Not due yet. Interested agents come back 2 weeks after your last contact, warm agents after 3, clients after 4, or sooner if they list or sell something.")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.secondaryText)
+                            ForEach(upcoming) { upcomingRow($0) }
                         } else if let feed = shown.first(where: { $0.key == feedKey }) {
                             feedBody(feed)
                         } else {
@@ -326,41 +431,41 @@ struct FollowUpView: View {
 
     /// A feed's blurb, then its groups of cards. Every card carries the
     /// feed's key so Text and Call count toward that feed's reply rate.
+    ///
+    /// Emitted as separate children of the parent LazyVStack (no wrapping
+    /// VStack) so only the cards on screen are built, not the whole feed.
+    @ViewBuilder
     private func feedBody(_ feed: FollowUpResponse.Feed) -> some View {
         // The one feed that is "it's been a while" rather than a reason.
         let muted = feed.key == "check_ins"
-        return VStack(alignment: .leading, spacing: 12) {
-            if let blurb = feed.blurb?.nilIfBlank {
-                Text(blurb)
+        if let blurb = feed.blurb?.nilIfBlank {
+            Text(blurb)
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
+        }
+        if let line = Self.performance(feed.stats) {
+            Text("Last \(feed.stats?.days ?? 30) days: \(line)")
+                .font(.caption)
+                .foregroundStyle(Theme.tertiaryText)
+        }
+        if feed.itemCount == 0 {
+            Text("Nobody here right now.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.top, 8)
+        }
+        ForEach(feed.groups) { group in
+            if feed.groups.count > 1 {
+                Text(group.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.primaryText)
+                    .padding(.top, 4)
+            }
+            ForEach(group.items) { followUpCard($0, feedKey: feed.key, muted: muted) }
+            if let held = group.heldBack, held > 0 {
+                Text("\(group.items.isEmpty ? "\(held)" : "\(held) more") heard from you too recently to ask.")
                     .font(.footnote)
                     .foregroundStyle(Theme.secondaryText)
-            }
-            if let line = Self.performance(feed.stats) {
-                Text("Last \(feed.stats?.days ?? 30) days: \(line)")
-                    .font(.caption)
-                    .foregroundStyle(Theme.tertiaryText)
-            }
-            if feed.itemCount == 0 {
-                Text("Nobody here right now.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
-                    .padding(.top, 8)
-            }
-            ForEach(feed.groups) { group in
-                VStack(alignment: .leading, spacing: 12) {
-                    if feed.groups.count > 1 {
-                        Text(group.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.primaryText)
-                            .padding(.top, 4)
-                    }
-                    ForEach(group.items) { followUpCard($0, feedKey: feed.key, muted: muted) }
-                    if let held = group.heldBack, held > 0 {
-                        Text("\(group.items.isEmpty ? "\(held)" : "\(held) more") heard from you too recently to ask.")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                }
             }
         }
     }
@@ -388,7 +493,10 @@ struct FollowUpView: View {
                 .padding(.top, 8)
 
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 24) {
+                    // Flat children with explicit gaps, matching the old
+                    // section VStacks' 24/12/8 spacing while keeping every
+                    // card its own lazy item.
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         // The web's header: what the page is and how it picks.
                         Text("Agents you know who have a reason to hear from you, best reason first: a new listing, samples that got no answer, a sale, a price cut, then anyone who\u{2019}s gone quiet. Nobody shows up within 10 days of your last text, and each follow-up that goes unanswered doubles the wait.")
                             .font(.footnote)
@@ -398,59 +506,68 @@ struct FollowUpView: View {
                             Text(contactError)
                                 .font(.caption)
                                 .foregroundStyle(Theme.danger)
+                                .padding(.top, 24)
                         }
 
                         // The free drone shots trial: who to offer them to,
                         // by where he'll be this week.
                         if !droneOffers.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
-                                webHeading("Free drone shots this week")
-                                Text("Agents you know near where you\u{2019}re already driving, who haven\u{2019}t had the offer yet. One free shoot each.")
-                                    .font(.footnote)
-                                    .foregroundStyle(Theme.secondaryText)
-                                ForEach(droneOffers) { group in
-                                    Text(group.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Theme.primaryText)
-                                        .padding(.top, 4)
-                                    ForEach(group.items) { followUpCard($0) }
-                                    if let held = group.heldBack, held > 0 {
-                                        Text("\(group.items.isEmpty ? "\(held)" : "\(held) more") you know here heard from you in the last 10 days.")
-                                            .font(.footnote)
-                                            .foregroundStyle(Theme.secondaryText)
-                                    }
+                            webHeading("Free drone shots this week")
+                                .padding(.top, 24)
+                            Text("Agents you know near where you\u{2019}re already driving, who haven\u{2019}t had the offer yet. One free shoot each.")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.secondaryText)
+                                .padding(.top, 12)
+                            ForEach(droneOffers) { group in
+                                Text(group.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Theme.primaryText)
+                                    .padding(.top, 16)
+                                ForEach(group.items) {
+                                    followUpCard($0).padding(.top, 12)
+                                }
+                                if let held = group.heldBack, held > 0 {
+                                    Text("\(group.items.isEmpty ? "\(held)" : "\(held) more") you know here heard from you in the last 10 days.")
+                                        .font(.footnote)
+                                        .foregroundStyle(Theme.secondaryText)
+                                        .padding(.top, 12)
                                 }
                             }
                         }
 
-                        VStack(alignment: .leading, spacing: 12) {
-                            webHeading("Today (\(min(done, target)) of \(target) done)")
-                            Text(
-                                today.isEmpty
-                                    ? (done >= target ? "That\u{2019}s today\u{2019}s five. The rest will keep." : "Nobody else is due.")
-                                    : "The top of the list, \(target) a day. Text one or snooze it and the next moves up."
-                            )
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.secondaryText)
-                            ForEach(today) { followUpCard($0) }
+                        webHeading("Today (\(min(done, target)) of \(target) done)")
+                            .padding(.top, 24)
+                        Text(
+                            today.isEmpty
+                                ? (done >= target ? "That\u{2019}s today\u{2019}s five. The rest will keep." : "Nobody else is due.")
+                                : "The top of the list, \(target) a day. Text one or snooze it and the next moves up."
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondaryText)
+                        .padding(.top, 12)
+                        ForEach(today) {
+                            followUpCard($0).padding(.top, 12)
                         }
 
                         if !later.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) {
-                                webHeading("Later (\(later.count))")
-                                ForEach(later) { followUpCard($0) }
+                            webHeading("Later (\(later.count))")
+                                .padding(.top, 24)
+                            ForEach(later) {
+                                followUpCard($0).padding(.top, 12)
                             }
                         }
 
                         // Everyone not due yet, with the date they will be,
                         // so nobody is ever just missing from the page.
                         if !upcoming.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                webHeading("Coming up (\(upcoming.count))")
-                                Text("Not due yet. Interested agents come back 2 weeks after your last contact, warm agents after 3, clients after 4, or sooner if they list or sell something.")
-                                    .font(.footnote)
-                                    .foregroundStyle(Theme.secondaryText)
-                                ForEach(upcoming) { upcomingRow($0) }
+                            webHeading("Coming up (\(upcoming.count))")
+                                .padding(.top, 24)
+                            Text("Not due yet. Interested agents come back 2 weeks after your last contact, warm agents after 3, clients after 4, or sooner if they list or sell something.")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.secondaryText)
+                                .padding(.top, 8)
+                            ForEach(upcoming) {
+                                upcomingRow($0).padding(.top, 8)
                             }
                         }
                     }
@@ -732,14 +849,10 @@ struct FollowUpView: View {
     /// The page as it was before the server ranked it: sections by kind. Only
     /// reached from a response cached before 2026-10-11.
     @ViewBuilder
-    private func sectionedContent(_ response: FollowUpResponse) -> some View {
-        let news = (response.news ?? []).filter { matches($0.agent) }
-        let justListed = response.justListed.filter { matches($0.agent) }
-        let groups = response.groups.compactMap { group -> FollowUpResponse.Group? in
-            let entries = group.entries.filter { matches($0.agent) }
-            guard !entries.isEmpty else { return nil }
-            return FollowUpResponse.Group(label: group.label, entries: entries)
-        }
+    private func sectionedContent(_ response: FollowUpResponse, filtered: Filtered) -> some View {
+        let news = filtered.news
+        let justListed = filtered.justListed
+        let groups = filtered.groups
 
         if news.isEmpty && justListed.isEmpty && groups.isEmpty {
             emptyState
@@ -801,6 +914,7 @@ struct FollowUpView: View {
                     lastReplyAt: entry.lastReplyAt,
                     onSnooze: { days in Task { await snooze(entry.agent, days: days) } }
                 )
+                .equatable()
                 .card()
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -909,6 +1023,7 @@ struct FollowUpView: View {
                         lastReplyAt: item.lastReplyAt,
                         onSnooze: { days in Task { await snooze(item.agent, days: days) } }
                     )
+                    .equatable()
                     .padding(.top, item.listing == nil ? 0 : 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -933,20 +1048,6 @@ struct FollowUpView: View {
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespaces)
-    }
-
-    private func matches(_ agent: Agent) -> Bool {
-        if snoozed.contains(agent.id) { return false }
-        let search = trimmedQuery
-        guard !search.isEmpty else { return true }
-        if agent.displayName.localizedCaseInsensitiveContains(search) { return true }
-        if let notes = agent.notes, notes.localizedCaseInsensitiveContains(search) { return true }
-        if let phone = agent.phone {
-            if phone.localizedCaseInsensitiveContains(search) { return true }
-            let digits = search.filter(\.isNumber)
-            if !digits.isEmpty, phone.filter(\.isNumber).contains(digits) { return true }
-        }
-        return false
     }
 
     // MARK: - Empty / error
@@ -996,11 +1097,16 @@ struct FollowUpView: View {
 
 /// One agent in a follow-up card: the shared AgentRow, with when you last
 /// heard from them and the start of their notes.
-private struct FollowUpAgentRow: View {
+private struct FollowUpAgentRow: View, @MainActor Equatable {
     let agent: Agent
     var lastReplyAt: String?
     /// "Not now": takes the agent off Follow up for the number of days picked.
     var onSnooze: ((Int) -> Void)?
+
+    static func == (lhs: FollowUpAgentRow, rhs: FollowUpAgentRow) -> Bool {
+        lhs.agent == rhs.agent && lhs.lastReplyAt == rhs.lastReplyAt
+            && (lhs.onSnooze == nil) == (rhs.onSnooze == nil)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {

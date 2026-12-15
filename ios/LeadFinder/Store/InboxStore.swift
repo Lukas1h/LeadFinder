@@ -59,20 +59,28 @@ final class InboxStore {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        isLoading = conversations == nil
+        let wantsLoading = conversations == nil
+        if isLoading != wantsLoading { isLoading = wantsLoading }
         do {
-            conversations = try await client.inbox()
-            error = nil
+            let loaded = try await client.inbox()
+            // Polling every 10 s usually returns the same inbox. Assigning the
+            // value unconditionally republished the store and rebuilt the list.
+            if conversations?.sameContent(as: loaded) != true {
+                conversations = loaded
+            }
+            if error != nil { error = nil }
         } catch is CancellationError {
             // The screen went away; not a failure.
         } catch let urlError as URLError where urlError.code == .cancelled {
             // Same.
         } catch let apiError as APIError {
-            error = apiError.errorDescription
+            let message = apiError.errorDescription
+            if error != message { error = message }
         } catch {
-            self.error = error.localizedDescription
+            let message = error.localizedDescription
+            if self.error != message { self.error = message }
         }
-        isLoading = false
+        if isLoading { isLoading = false }
 
         if let line = openLineId, let handle = openHandle {
             await loadThread(line: line, handle: handle, quiet: true)
@@ -84,8 +92,8 @@ final class InboxStore {
     @discardableResult
     func thread(line: String, handle: String) async -> InboxThread? {
         if openLineId != line || openHandle != handle {
-            lastQuickAction = nil
-            threadError = nil
+            if lastQuickAction != nil { lastQuickAction = nil }
+            if threadError != nil { threadError = nil }
         }
         openLineId = line
         openHandle = handle
@@ -97,9 +105,9 @@ final class InboxStore {
     func closeThread() {
         openLineId = nil
         openHandle = nil
-        thread = nil
-        threadError = nil
-        lastQuickAction = nil
+        if thread != nil { thread = nil }
+        if threadError != nil { threadError = nil }
+        if lastQuickAction != nil { lastQuickAction = nil }
     }
 
     // MARK: - Writing
@@ -191,14 +199,17 @@ final class InboxStore {
         do {
             try await client.markInboxSeen(line: line, handle: handle)
             if var list = conversations,
-               let index = list.conversations.firstIndex(where: { $0.lineId == line && $0.handle == handle }) {
+               let index = list.conversations.firstIndex(where: { $0.lineId == line && $0.handle == handle }),
+               list.conversations[index].unread != 0 {
                 list.conversations[index].unread = 0
                 conversations = list
             }
         } catch let apiError as APIError {
-            threadError = apiError.errorDescription
+            let message = apiError.errorDescription
+            if threadError != message { threadError = message }
         } catch {
-            threadError = error.localizedDescription
+            let message = error.localizedDescription
+            if threadError != message { threadError = message }
         }
     }
 
@@ -234,10 +245,9 @@ final class InboxStore {
     @discardableResult
     private func loadThread(line: String, handle: String, quiet: Bool) async -> InboxThread? {
         let changedConversation = thread?.lineId != line || thread?.handle != handle
-        if !quiet || changedConversation {
-            isThreadLoading = true
-        }
-        defer { isThreadLoading = false }
+        let wantsLoading = !quiet || changedConversation
+        if isThreadLoading != wantsLoading { isThreadLoading = wantsLoading }
+        defer { if isThreadLoading { isThreadLoading = false } }
 
         do {
             var loaded = try await client.inboxThread(line: line, handle: handle)
@@ -259,18 +269,145 @@ final class InboxStore {
                 }
                 loaded.messages.sort { ($0.sentDate ?? .distantPast) < ($1.sentDate ?? .distantPast) }
             }
-            thread = loaded
-            threadError = nil
+            // A quiet poll that found the same thread shouldn't republish the
+            // whole conversation and re-render its bubbles.
+            if thread?.sameContent(as: loaded) != true {
+                thread = loaded
+            }
+            if threadError != nil { threadError = nil }
             return loaded
         } catch is CancellationError {
             return nil
         } catch let urlError as URLError where urlError.code == .cancelled {
             return nil
         } catch let apiError as APIError {
-            threadError = apiError.errorDescription
+            let message = apiError.errorDescription
+            if threadError != message { threadError = message }
         } catch {
-            threadError = error.localizedDescription
+            let message = error.localizedDescription
+            if threadError != message { threadError = message }
         }
         return nil
+    }
+}
+
+// MARK: - Content equality (poll de-duplication)
+
+private extension InboxConversations {
+    func sameContent(as other: InboxConversations) -> Bool {
+        guard cold.count == other.cold.count,
+              cold.recent.count == other.cold.recent.count,
+              conversations.count == other.conversations.count
+        else { return false }
+        for (a, b) in zip(cold.recent, other.cold.recent) where !a.sameContent(as: b) { return false }
+        for (a, b) in zip(conversations, other.conversations) where !a.sameContent(as: b) { return false }
+        return true
+    }
+}
+
+private extension InboxConversations.Conversation {
+    func sameContent(as other: Self) -> Bool {
+        lineId == other.lineId && linePhone == other.linePhone && handle == other.handle
+            && agentId == other.agentId && agentName == other.agentName
+            && lastAt == other.lastAt && lastBody == other.lastBody
+            && lastDirection == other.lastDirection && unread == other.unread
+            && relationshipStatus == other.relationshipStatus
+    }
+}
+
+private extension InboxConversations.ColdConversation {
+    func sameContent(as other: Self) -> Bool {
+        lineId == other.lineId && linePhone == other.linePhone && handle == other.handle
+            && agentId == other.agentId && agentName == other.agentName
+            && lastSentAt == other.lastSentAt && lastBody == other.lastBody
+            && relationshipStatus == other.relationshipStatus
+            && replied == other.replied && unread == other.unread
+    }
+}
+
+private extension InboxThread {
+    func sameContent(as other: InboxThread) -> Bool {
+        guard lineId == other.lineId, linePhone == other.linePhone, handle == other.handle,
+              messages.count == other.messages.count,
+              activityLog.count == other.activityLog.count,
+              scheduledMessages.count == other.scheduledMessages.count
+        else { return false }
+        for (a, b) in zip(messages, other.messages) where !a.sameContent(as: b) { return false }
+        for (a, b) in zip(activityLog, other.activityLog) where !a.sameContent(as: b) { return false }
+        for (a, b) in zip(scheduledMessages, other.scheduledMessages) where !a.sameContent(as: b) { return false }
+        guard agent.sameContent(as: other.agent) else { return false }
+        switch (replyTools, other.replyTools) {
+        case (nil, nil): break
+        case let (a?, b?): if !a.sameContent(as: b) { return false }
+        default: return false
+        }
+        return true
+    }
+}
+
+private extension Optional where Wrapped == ThreadAgent {
+    func sameContent(as other: ThreadAgent?) -> Bool {
+        switch (self, other) {
+        case (nil, nil): return true
+        case let (a?, b?):
+            return a.id == b.id && a.name == b.name && a.email == b.email
+                && a.brokerage == b.brokerage && a.relationshipStatus == b.relationshipStatus
+        default: return false
+        }
+    }
+}
+
+private extension ThreadAgent {
+    func sameContent(as other: ThreadAgent?) -> Bool {
+        guard let other else { return false }
+        return id == other.id && name == other.name && email == other.email
+            && brokerage == other.brokerage && relationshipStatus == other.relationshipStatus
+    }
+}
+
+private extension ThreadBubble {
+    func sameContent(as other: ThreadBubble) -> Bool {
+        let sameSentBy: Bool
+        switch (sentBy, other.sentBy) {
+        case (nil, nil): sameSentBy = true
+        case let (a?, b?):
+            sameSentBy = a.kind == b.kind && a.template == b.template && a.variant == b.variant
+        default: sameSentBy = false
+        }
+        return id == other.id && direction == other.direction && body == other.body
+            && sentAt == other.sentAt && deliveredAt == other.deliveredAt
+            && error == other.error && hasAttachments == other.hasAttachments
+            && pending == other.pending && status == other.status
+            && sendError == other.sendError && sameSentBy
+    }
+}
+
+private extension ThreadActivity {
+    func sameContent(as other: ThreadActivity) -> Bool {
+        id == other.id && kind == other.kind && at == other.at && text == other.text
+    }
+}
+
+private extension PendingThreadMessage {
+    func sameContent(as other: PendingThreadMessage) -> Bool {
+        guard id == other.id, parts.count == other.parts.count else { return false }
+        return zip(parts, other.parts).allSatisfy { pair in
+            pair.0.text == pair.1.text && pair.0.sendAt == pair.1.sendAt && pair.0.email == pair.1.email
+        }
+    }
+}
+
+private extension ThreadReplyTools {
+    func sameContent(as other: ThreadReplyTools) -> Bool {
+        guard sendId == other.sendId, quickActions.count == other.quickActions.count else { return false }
+        return zip(quickActions, other.quickActions).allSatisfy { pair in
+            let a = pair.0, b = pair.1
+            return a.presetId == b.presetId && a.name == b.name && a.channel == b.channel
+                && a.text == b.text && a.subject == b.subject
+                && a.attachments == b.attachments
+                && a.usesPortfolioLink == b.usesPortfolioLink
+                && a.isPortfolioLink == b.isPortfolioLink
+                && a.error == b.error
+        }
     }
 }

@@ -47,6 +47,35 @@ struct FlambientCardSessionRoute: Hashable {
     let sessionID: Date
 }
 
+// MARK: - Image decode cache
+
+/// Decodes Flambient's card and angle JPEGs once per payload and keeps the
+/// decoded image in an NSCache. Bodies previously called `UIImage(data:)` on
+/// every re-render, re-decoding 48 grid thumbnails or a full-size photo each
+/// time a status heartbeat or another photo arrived.
+@MainActor
+final class FlambientImageCache {
+    static let shared = FlambientImageCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.totalCostLimit = 96 << 20
+    }
+
+    func image(key: String, data: Data?) -> UIImage? {
+        guard let data, !data.isEmpty else { return nil }
+        // Include the byte count so a refreshed payload for the same path does
+        // not alias an old decode.
+        let cacheKey = "\(key)|\(data.count)" as NSString
+        if let hit = cache.object(forKey: cacheKey) { return hit }
+        guard let image = UIImage(data: data) else { return nil }
+        let width = image.size.width * image.scale
+        let height = image.size.height * image.scale
+        cache.setObject(image, forKey: cacheKey, cost: max(1, Int(width * height * 4)))
+        return image
+    }
+}
+
 // MARK: - Screen
 
 /// Remote control for Flambient on the Mac, used at a glance while driving
@@ -55,18 +84,110 @@ struct FlambientView: View {
     @State private var link = FlambientLink.shared
 
     var body: some View {
-        FlambientDashboard(
+        FlambientLiveDashboard(link: link)
+            .onAppear { link.start() }
+    }
+}
+
+/// Live Flambient layout. Each region observes only the link properties it
+/// displays, so a card preview or full photo arriving doesn't re-evaluate the
+/// header/settings/imports, and status heartbeats don't rebuild every row.
+private struct FlambientLiveDashboard: View {
+    @Environment(AppState.self) private var appState
+    let link: FlambientLink
+    private let actions: FlambientActions
+    @State private var importTarget: FlambientDashboard.ImportTarget?
+
+    init(link: FlambientLink) {
+        self.link = link
+        actions = .live(link)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                FlambientLiveHeader(link: link)
+                FlambientLiveStatus(link: link, actions: actions, onImport: { cardID, session in
+                    importTarget = FlambientDashboard.ImportTarget(cardID: cardID, session: session)
+                })
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .refreshable { actions.refresh() }
+        .skeuoBackground()
+        .navigationTitle("Flambient")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: FlambientShootRoute.self) { route in
+            FlambientShootDetailView(
+                route: route,
+                shoot: link.status?.shoots.first { $0.id == route.path },
+                detail: link.shootDetails[route.path],
+                actions: actions
+            )
+        }
+        .navigationDestination(for: FlambientCardSessionRoute.self) { route in
+            FlambientCardSessionView(
+                route: route,
+                session: link.status?.cards.first { $0.id == route.cardID }?.sessions.first { $0.id == route.sessionID },
+                preview: link.sessionPreviews[FlambientLink.sessionKey(card: route.cardID, session: route.sessionID)],
+                cardPhotos: link.cardPhotos,
+                actions: actions
+            )
+        }
+        .sheet(item: $importTarget) { target in
+            FlambientImportSheet(
+                session: target.session,
+                bookings: appState.bookings.value.map { FlambientBookingMatch.candidates(for: target.session, in: $0) } ?? []
+            ) { address, bookingId in
+                actions.importSession(target.cardID, target.session.id, address, bookingId)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+private struct FlambientLiveHeader: View {
+    let link: FlambientLink
+
+    var body: some View {
+        FlambientHeader(
             connection: link.connection,
             status: link.status,
             lastStatusAt: link.lastStatusAt,
-            lastError: link.lastError,
-            nearbyMacs: link.nearbyMacs,
-            shootDetails: link.shootDetails,
-            sessionPreviews: link.sessionPreviews,
-            cardPhotos: link.cardPhotos,
-            actions: .live(link)
+            nearbyMacs: link.nearbyMacs
         )
-        .onAppear { link.start() }
+        .equatable()
+    }
+}
+
+private struct FlambientLiveStatus: View {
+    let link: FlambientLink
+    let actions: FlambientActions
+    let onImport: (String, RemoteSession) -> Void
+
+    var body: some View {
+        let status = link.status
+        if let lastError = link.lastError {
+            ErrorBanner(message: lastError, onRetry: actions.refresh)
+        }
+        if case .needsPairing(let mac) = link.connection {
+            PairingCard(mac: mac, pair: actions.pair)
+        }
+        if let status {
+            if !status.imports.isEmpty {
+                FlambientImportsSection(imports: status.imports, actions: actions)
+                    .equatable()
+            }
+            FlambientCardsSection(cards: status.cards, previews: link.sessionPreviews, actions: actions, onImport: onImport)
+                .equatable()
+            FlambientShootsSection(shoots: status.shoots)
+                .equatable()
+            FlambientSettingsSection(status: status, actions: actions)
+                .equatable()
+        }
     }
 }
 
@@ -94,6 +215,7 @@ struct FlambientDashboard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 FlambientHeader(connection: connection, status: status, lastStatusAt: lastStatusAt, nearbyMacs: nearbyMacs)
+                    .equatable()
 
                 if let lastError {
                     ErrorBanner(message: lastError, onRetry: actions.refresh)
@@ -102,10 +224,23 @@ struct FlambientDashboard: View {
                     PairingCard(mac: mac, pair: actions.pair)
                 }
                 if let status {
-                    if !status.imports.isEmpty { importsSection(status.imports) }
-                    cardsSection(status.cards)
-                    shootsSection(status.shoots)
-                    settingsSection(status)
+                    if !status.imports.isEmpty {
+                        FlambientImportsSection(imports: status.imports, actions: actions)
+                            .equatable()
+                    }
+                    FlambientCardsSection(
+                        cards: status.cards,
+                        previews: sessionPreviews,
+                        actions: actions,
+                        onImport: { cardID, session in
+                            importTarget = ImportTarget(cardID: cardID, session: session)
+                        }
+                    )
+                    .equatable()
+                    FlambientShootsSection(shoots: status.shoots)
+                        .equatable()
+                    FlambientSettingsSection(status: status, actions: actions)
+                        .equatable()
                 }
             }
             .padding(.horizontal, 16)
@@ -145,15 +280,48 @@ struct FlambientDashboard: View {
         }
     }
 
-    // MARK: Sections
+    // MARK: Formatting
 
-    private func sectionTitle(_ title: String) -> some View {
-        SkeuoSectionHeader(title)
+    static func importTint(_ state: String) -> Color {
+        switch state.lowercased() {
+        case "done": Theme.emerald
+        case "failed", "cancelled", "canceled": Theme.danger
+        case "planning": Theme.violet
+        default: Theme.sky
+        }
     }
 
-    private func importsSection(_ imports: [RemoteImport]) -> some View {
+    static func isActive(_ state: String) -> Bool {
+        !["done", "failed", "cancelled", "canceled"].contains(state.lowercased())
+    }
+
+    static func timeRange(_ session: RemoteSession) -> String {
+        let day = session.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let from = session.start.formatted(date: .omitted, time: .shortened)
+        let to = session.end.formatted(date: .omitted, time: .shortened)
+        return "\(day), \(from) – \(to)"
+    }
+
+    static func counts(_ session: RemoteSession) -> String {
+        var parts = ["\(session.photos) photo\(session.photos == 1 ? "" : "s")"]
+        if session.videos > 0 { parts.append("\(session.videos) video\(session.videos == 1 ? "" : "s")") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Sections (equatable barriers so unrelated link updates skip them)
+
+private struct FlambientImportsSection: View, Equatable {
+    let imports: [RemoteImport]
+    let actions: FlambientActions
+
+    nonisolated static func == (lhs: FlambientImportsSection, rhs: FlambientImportsSection) -> Bool {
+        lhs.imports == rhs.imports
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Imports")
+            SkeuoSectionHeader("Imports")
             ForEach(imports) { item in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -162,7 +330,7 @@ struct FlambientDashboard: View {
                             .embossed()
                             .lineLimit(1)
                         Spacer()
-                        BadgeChip(text: item.state.capitalized, tint: Self.importTint(item.state))
+                        BadgeChip(text: item.state.capitalized, tint: FlambientDashboard.importTint(item.state))
                     }
                     ProgressView(value: min(max(item.progress, 0), 1))
                         .tint(Skeuo.ink)
@@ -172,7 +340,7 @@ struct FlambientDashboard: View {
                             .foregroundStyle(Theme.secondaryText)
                             .lineLimit(1)
                         Spacer()
-                        if Self.isActive(item.state) {
+                        if FlambientDashboard.isActive(item.state) {
                             Button("Cancel", role: .destructive) { actions.cancelImport(item.id) }
                                 .buttonStyle(.skeuo)
                         }
@@ -182,10 +350,21 @@ struct FlambientDashboard: View {
             }
         }
     }
+}
 
-    private func cardsSection(_ cards: [RemoteCard]) -> some View {
+private struct FlambientCardsSection: View, Equatable {
+    let cards: [RemoteCard]
+    let previews: [String: RemoteSessionPreview]
+    let actions: FlambientActions
+    let onImport: (String, RemoteSession) -> Void
+
+    nonisolated static func == (lhs: FlambientCardsSection, rhs: FlambientCardsSection) -> Bool {
+        lhs.cards == rhs.cards && lhs.previews == rhs.previews
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Cards")
+            SkeuoSectionHeader("Cards")
             if cards.isEmpty {
                 Text("No card inserted")
                     .font(.subheadline)
@@ -212,7 +391,14 @@ struct FlambientDashboard: View {
                         .buttonStyle(.skeuo(compact: true))
                     }
                     ForEach(card.sessions) { session in
-                        sessionRow(session, cardID: card.id)
+                        FlambientSessionRow(
+                            session: session,
+                            cardID: card.id,
+                            preview: previews[FlambientLink.sessionKey(card: card.id, session: session.id)],
+                            actions: actions,
+                            onImport: onImport
+                        )
+                        .equatable()
                         if session.id != card.sessions.last?.id {
                             Divider().overlay(Theme.hairline)
                         }
@@ -222,28 +408,39 @@ struct FlambientDashboard: View {
             }
         }
     }
+}
 
-    private func sessionRow(_ session: RemoteSession, cardID: String) -> some View {
-        let preview = sessionPreviews[FlambientLink.sessionKey(card: cardID, session: session.id)]
-        return VStack(alignment: .leading, spacing: 10) {
+private struct FlambientSessionRow: View, Equatable {
+    let session: RemoteSession
+    let cardID: String
+    let preview: RemoteSessionPreview?
+    let actions: FlambientActions
+    let onImport: (String, RemoteSession) -> Void
+
+    nonisolated static func == (lhs: FlambientSessionRow, rhs: FlambientSessionRow) -> Bool {
+        lhs.session == rhs.session && lhs.cardID == rhs.cardID && lhs.preview == rhs.preview
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             NavigationLink(value: FlambientCardSessionRoute(cardID: cardID, sessionID: session.id)) {
                 FlambientSessionSpan(preview: preview, photoCount: session.photos)
                     .opacity(session.importedAs == nil ? 1 : 0.5)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            sessionInfo(session, cardID: cardID)
+            sessionInfo
         }
         .onAppear { actions.requestSessionPreview(cardID, session.id, 2) }
     }
 
-    private func sessionInfo(_ session: RemoteSession, cardID: String) -> some View {
+    private var sessionInfo: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(Self.timeRange(session))
+                Text(FlambientDashboard.timeRange(session))
                     .font(.body.weight(.medium))
                     .foregroundStyle(session.importedAs == nil ? Theme.primaryText : Theme.tertiaryText)
-                Text(Self.counts(session))
+                Text(FlambientDashboard.counts(session))
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
                 if let imported = session.importedAs {
@@ -261,16 +458,24 @@ struct FlambientDashboard: View {
             Spacer()
             if session.importedAs == nil {
                 Button("Import") {
-                    importTarget = ImportTarget(cardID: cardID, session: session)
+                    onImport(cardID, session)
                 }
                 .buttonStyle(.skeuo(prominent: true))
             }
         }
     }
+}
 
-    private func shootsSection(_ shoots: [RemoteShoot]) -> some View {
+private struct FlambientShootsSection: View, Equatable {
+    let shoots: [RemoteShoot]
+
+    nonisolated static func == (lhs: FlambientShootsSection, rhs: FlambientShootsSection) -> Bool {
+        lhs.shoots == rhs.shoots
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Shoots")
+            SkeuoSectionHeader("Shoots")
             if shoots.isEmpty {
                 Text("No shoots yet")
                     .font(.subheadline)
@@ -313,10 +518,21 @@ struct FlambientDashboard: View {
             }
         }
     }
+}
 
-    private func settingsSection(_ status: RemoteStatus) -> some View {
+private struct FlambientSettingsSection: View, Equatable {
+    let status: RemoteStatus
+    let actions: FlambientActions
+
+    nonisolated static func == (lhs: FlambientSettingsSection, rhs: FlambientSettingsSection) -> Bool {
+        lhs.status.autoImport == rhs.status.autoImport
+            && lhs.status.stayingAwake == rhs.status.stayingAwake
+            && lhs.status.stayAwakeReady == rhs.status.stayAwakeReady
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Settings")
+            SkeuoSectionHeader("Settings")
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Auto-import cards", isOn: Binding(
                     get: { status.autoImport },
@@ -343,43 +559,22 @@ struct FlambientDashboard: View {
             .card(padding: 14)
         }
     }
-
-    // MARK: Formatting
-
-    static func importTint(_ state: String) -> Color {
-        switch state.lowercased() {
-        case "done": Theme.emerald
-        case "failed", "cancelled", "canceled": Theme.danger
-        case "planning": Theme.violet
-        default: Theme.sky
-        }
-    }
-
-    static func isActive(_ state: String) -> Bool {
-        !["done", "failed", "cancelled", "canceled"].contains(state.lowercased())
-    }
-
-    static func timeRange(_ session: RemoteSession) -> String {
-        let day = session.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        let from = session.start.formatted(date: .omitted, time: .shortened)
-        let to = session.end.formatted(date: .omitted, time: .shortened)
-        return "\(day), \(from) – \(to)"
-    }
-
-    static func counts(_ session: RemoteSession) -> String {
-        var parts = ["\(session.photos) photo\(session.photos == 1 ? "" : "s")"]
-        if session.videos > 0 { parts.append("\(session.videos) video\(session.videos == 1 ? "" : "s")") }
-        return parts.joined(separator: " · ")
-    }
 }
 
 // MARK: - Header
 
-struct FlambientHeader: View {
+struct FlambientHeader: View, Equatable {
     let connection: FlambientLink.Connection
     let status: RemoteStatus?
     let lastStatusAt: Date?
     let nearbyMacs: [String]
+
+    nonisolated static func == (lhs: FlambientHeader, rhs: FlambientHeader) -> Bool {
+        lhs.connection == rhs.connection
+            && lhs.status == rhs.status
+            && lhs.lastStatusAt == rhs.lastStatusAt
+            && lhs.nearbyMacs == rhs.nearbyMacs
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -410,9 +605,7 @@ struct FlambientHeader: View {
             if connection.isConnected, let status {
                 HStack(spacing: 6) {
                     if let lastStatusAt {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            BadgeChip(text: "Updated \(Self.ago(lastStatusAt, now: context.date))", tint: Theme.secondaryText, icon: "clock")
-                        }
+                        FlambientUpdatedBadge(lastStatusAt: lastStatusAt)
                     }
                     if let battery = status.battery {
                         BadgeChip(
@@ -492,6 +685,32 @@ struct FlambientHeader: View {
         if seconds < 60 { return "\(seconds)s ago" }
         if seconds < 3600 { return "\(seconds / 60)m ago" }
         return "\(seconds / 3600)h ago"
+    }
+}
+
+/// The "Updated Ns ago" badge. Ticks once a second only while this tab and
+/// the app are visible; dormant otherwise.
+private struct FlambientUpdatedBadge: View {
+    let lastStatusAt: Date
+    @Environment(\.isTabActive) private var tabActive
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        if tabActive && scenePhase == .active {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                badge(now: context.date)
+            }
+        } else {
+            badge(now: Date())
+        }
+    }
+
+    private func badge(now: Date) -> some View {
+        BadgeChip(
+            text: "Updated \(FlambientHeader.ago(lastStatusAt, now: now))",
+            tint: Theme.secondaryText,
+            icon: "clock"
+        )
     }
 }
 
@@ -659,7 +878,7 @@ struct FlambientShootDetailView: View {
                         EmptyStateView(icon: "photo.on.rectangle", title: "No angles yet", message: "Plan the shoot to group its brackets into angles.")
                     } else {
                         LazyVGrid(columns: columns, spacing: 10) {
-                            ForEach(detail.angles) { AngleTile(angle: $0) }
+                            ForEach(detail.angles) { AngleTile(angle: $0).equatable() }
                         }
                     }
                 } else {
@@ -677,14 +896,23 @@ struct FlambientShootDetailView: View {
     }
 }
 
-private struct AngleTile: View {
+private struct AngleTile: View, Equatable {
     let angle: RemoteAngle
+
+    nonisolated static func == (lhs: AngleTile, rhs: AngleTile) -> Bool {
+        lhs.angle.id == rhs.angle.id
+            && lhs.angle.thumbnail == rhs.angle.thumbnail
+            && lhs.angle.frames == rhs.angle.frames
+            && lhs.angle.flashes == rhs.angle.flashes
+            && lhs.angle.isHDR == rhs.angle.isHDR
+            && lhs.angle.flags == rhs.angle.flags
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
                 Group {
-                    if let data = angle.thumbnail, let image = UIImage(data: data) {
+                    if let image = FlambientImageCache.shared.image(key: "angle|\(angle.id)", data: angle.thumbnail) {
                         Image(uiImage: image).resizable().scaledToFill()
                     } else {
                         Theme.cardRaised.overlay(Image(systemName: "photo").foregroundStyle(Theme.tertiaryText))
@@ -727,11 +955,13 @@ struct FlambientSessionSpan: View {
         let last = (preview?.frames.count ?? 0) > 1 ? preview?.frames.last : nil
         HStack(spacing: 8) {
             FlambientCardThumb(frame: first, loading: preview == nil, caption: first.flatMap(Self.time))
+                .equatable()
             if photoCount > 1 || preview == nil {
                 Image(systemName: "arrow.right")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Theme.tertiaryText)
                 FlambientCardThumb(frame: last, loading: preview == nil, caption: last.flatMap(Self.time))
+                    .equatable()
             } else {
                 Color.clear.aspectRatio(3 / 2, contentMode: .fit).frame(maxWidth: .infinity)
             }
@@ -747,18 +977,23 @@ struct FlambientSessionSpan: View {
 }
 
 /// One photo on a card, 3:2, with an optional caption chip in the corner.
-struct FlambientCardThumb: View {
+struct FlambientCardThumb: View, Equatable {
     let frame: RemoteCardFrame?
     var loading = false
     var caption: String?
     var cornerRadius: CGFloat = 8
+
+    nonisolated static func == (lhs: FlambientCardThumb, rhs: FlambientCardThumb) -> Bool {
+        lhs.frame == rhs.frame && lhs.loading == rhs.loading
+            && lhs.caption == rhs.caption && lhs.cornerRadius == rhs.cornerRadius
+    }
 
     var body: some View {
         Theme.cardRaised
             .aspectRatio(3 / 2, contentMode: .fit)
             .frame(maxWidth: .infinity)
             .overlay {
-                if let data = frame?.thumbnail, let image = UIImage(data: data) {
+                if let frame, let image = FlambientImageCache.shared.image(key: "thumb|\(frame.id)", data: frame.thumbnail) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else if loading {
                     ProgressView().controlSize(.small)
@@ -817,6 +1052,7 @@ struct FlambientCardSessionView: View {
                                 ForEach(preview.frames) { frame in
                                     Button { viewing = frame } label: {
                                         FlambientCardThumb(frame: frame, caption: "\(frame.index + 1)", cornerRadius: 6)
+                                            .equatable()
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -903,7 +1139,8 @@ struct FlambientCardPhotoPager: View {
     let photoCount: Int
     let photos: [String: Data]
     let request: (String) -> Void
-    @State private var selection: String
+    @State private var start: String
+    @State private var selection: String?
 
     init(frames: [RemoteCardFrame], photoCount: Int, photos: [String: Data], start: String,
          request: @escaping (String) -> Void) {
@@ -911,23 +1148,37 @@ struct FlambientCardPhotoPager: View {
         self.photoCount = photoCount
         self.photos = photos
         self.request = request
+        _start = State(initialValue: start)
         _selection = State(initialValue: start)
     }
+
+    private var currentID: String { selection ?? start }
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            TabView(selection: $selection) {
-                ForEach(frames) { frame in
-                    page(frame).tag(frame.id)
+            // A paging ScrollView with a lazy stack builds only the visible
+            // page (and a neighbour), instead of TabView's eager pages each
+            // decoding a full-size JPEG whenever any photo arrives.
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(frames) { frame in
+                        page(frame)
+                            .containerRelativeFrame([.horizontal, .vertical])
+                            .id(frame.id)
+                    }
                 }
+                .scrollTargetLayout()
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            .scrollTargetBehavior(.paging)
+            .scrollIndicators(.hidden)
+            .scrollPosition(id: $selection)
             .ignoresSafeArea()
             topBar
         }
         .statusBarHidden()
         .onChange(of: selection, initial: true) { _, id in
+            let id = id ?? start
             request(id)
             // The next one too, so a swipe forward rarely waits.
             if let i = frames.firstIndex(where: { $0.id == id }), i + 1 < frames.count {
@@ -936,7 +1187,7 @@ struct FlambientCardPhotoPager: View {
         }
     }
 
-    private var current: RemoteCardFrame? { frames.first { $0.id == selection } }
+    private var current: RemoteCardFrame? { frames.first { $0.id == currentID } }
 
     private var topBar: some View {
         HStack(alignment: .top) {
@@ -969,7 +1220,10 @@ struct FlambientCardPhotoPager: View {
     @ViewBuilder private func page(_ frame: RemoteCardFrame) -> some View {
         let full = photos[frame.id]
         ZStack {
-            if let data = full ?? frame.thumbnail, let image = UIImage(data: data) {
+            if let image = FlambientImageCache.shared.image(
+                key: full == nil ? "thumb|\(frame.id)" : "full|\(frame.id)",
+                data: full ?? frame.thumbnail
+            ) {
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
                 Image(systemName: frame.kind == "video" ? "video.fill" : "photo")

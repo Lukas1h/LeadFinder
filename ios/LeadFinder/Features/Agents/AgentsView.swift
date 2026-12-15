@@ -8,14 +8,28 @@ import SwiftUI
 /// list is lazy.
 struct AgentsView: View {
     @Environment(AppState.self) private var appState
+    /// The debounced query the filter actually uses. The field's raw text lives
+    /// in `search` so typing doesn't re-filter and rebuild 8,900 rows on every
+    /// keystroke.
     @State private var query = ""
+    @State private var search = SearchTextBuffer()
     @State private var filter: AgentFilter = .all
     @State private var openAgent: AgentsResponse.Row?
     @State private var path = NavigationPath()
+    @State private var filterCache = DerivedCache<FilterKey, [AgentsResponse.Row]>()
     /// Pushed inside another tab's stack (the iPhone's Follow up tab) rather
     /// than standing as its own: no stack of its own, and no links back to
     /// Follow up. The Mac sidebar still shows it on its own.
     var embedded = false
+
+    private struct FilterKey: Equatable {
+        let query: String
+        let filter: AgentFilter
+        let loadedAt: Date?
+        let count: Int
+        let firstID: String?
+        let lastID: String?
+    }
 
     var body: some View {
         if embedded {
@@ -78,14 +92,45 @@ struct AgentsView: View {
             #endif
         }
         .searchField(
-            text: $query,
+            text: searchBinding,
             prompt: "Name, brokerage or phone"
         )
+        .onDisappear { search.task?.cancel() }
         .safeAreaInset(edge: .top) { filterBar }
     }
 
+    private var searchBinding: Binding<String> {
+        Binding(
+            get: { search.text },
+            set: { updateSearch($0) }
+        )
+    }
+
+    private func updateSearch(_ value: String) {
+        search.text = value
+        search.task?.cancel()
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if !query.isEmpty { query = "" }
+            return
+        }
+        search.task = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled else { return }
+            if query != trimmed { query = trimmed }
+        }
+    }
+
     private func directory(_ all: [AgentsResponse.Row]) -> some View {
-        let agents = filtered(all)
+        let key = FilterKey(
+            query: query,
+            filter: filter,
+            loadedAt: appState.agents.fetchedAt,
+            count: all.count,
+            firstID: all.first?.id,
+            lastID: all.last?.id
+        )
+        let agents = filterCache.value(for: key) { filtered(all) }
 
         return VStack(spacing: 0) {
             ErrorBanner(
@@ -105,7 +150,7 @@ struct AgentsView: View {
             } else {
                 List(agents) { agent in
                     Button { openAgent = agent } label: {
-                        AgentDirectoryRow(agent: agent)
+                        AgentDirectoryRow(agent: agent).equatable()
                     }
                     .buttonStyle(.plain)
                     .skeuoRow()
@@ -224,7 +269,7 @@ enum AgentFilter: String, CaseIterable, Identifiable {
 }
 
 /// One agent in the directory: the shared AgentRow with their brokerage.
-struct AgentDirectoryRow: View {
+struct AgentDirectoryRow: View, @MainActor Equatable {
     let agent: AgentsResponse.Row
 
     var body: some View {

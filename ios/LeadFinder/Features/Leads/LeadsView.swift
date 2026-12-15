@@ -15,6 +15,12 @@ struct LeadsView: View {
     @State private var didSetInitialCollapse = false
     @State private var openLead: LeadsResponse.Group?
     @State private var contactKey: String?
+    @State private var marketCache = DerivedCache<MarketKey, [LeadsResponse.Market]>()
+
+    private struct MarketKey: Equatable {
+        let markets: [String]
+        let textingMarkets: String
+    }
 
     /// The markets this phone texts (TextingLine.swift), read raw so changing
     /// them in Settings re-renders the tabs here. Empty = every market.
@@ -181,7 +187,7 @@ struct LeadsView: View {
         sectionHeader(label: "Newly licensed", count: newAgents.count, key: "new_agents")
         if !collapsed.contains("new_agents") {
             ForEach(newAgents) { lead in
-                NewAgentCard(lead: lead)
+                NewAgentCard(lead: lead).equatable()
                     .padding(.horizontal, 16)
             }
         }
@@ -336,19 +342,26 @@ struct LeadsView: View {
     /// matches nothing the server sent (a new market, a stale key) is ignored
     /// rather than leaving the screen with no tabs at all.
     private var marketList: [LeadsResponse.Market] {
-        let all = appState.leadMarkets.isEmpty
-            ? [
-                .init(key: "local", label: "Local", count: 0),
-                .init(key: "regional", label: "Regional", count: 0),
-                .init(key: "portland", label: "Portland", count: 0),
-                .init(key: "central_coast", label: "Coast", count: 0),
-                .init(key: "sacramento", label: "Sacramento", count: 0),
-            ]
-            : appState.leadMarkets
-        let picked = TextingLine.parse(textingMarkets)
-        guard !picked.isEmpty else { return all }
-        let own = all.filter { picked.contains($0.key) }
-        return own.isEmpty ? all : own
+        let source = appState.leadMarkets
+        let key = MarketKey(
+            markets: source.map { "\($0.key)|\($0.label)|\($0.count)|\($0.newAgents ?? -1)" },
+            textingMarkets: textingMarkets
+        )
+        return marketCache.value(for: key) {
+            let all = source.isEmpty
+                ? [
+                    LeadsResponse.Market(key: "local", label: "Local", count: 0),
+                    LeadsResponse.Market(key: "regional", label: "Regional", count: 0),
+                    LeadsResponse.Market(key: "portland", label: "Portland", count: 0),
+                    LeadsResponse.Market(key: "central_coast", label: "Coast", count: 0),
+                    LeadsResponse.Market(key: "sacramento", label: "Sacramento", count: 0),
+                ]
+                : source
+            let picked = TextingLine.parse(textingMarkets)
+            guard !picked.isEmpty else { return all }
+            let own = all.filter { picked.contains($0.key) }
+            return own.isEmpty ? all : own
+        }
     }
 
     private func header(_ counts: LeadsResponse.Counts) -> some View {
@@ -413,6 +426,7 @@ struct LeadsView: View {
                 group: group,
                 openContactOnAppear: DebugLaunchArguments.opensContact && contactKey == group.key
             )
+            .equatable()
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)

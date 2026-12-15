@@ -17,6 +17,9 @@ struct ScheduleView: View {
     var embedded = false
     /// Reminders whose tick is in flight, so a second tap doesn't undo the first.
     @State private var toggling: Set<String> = []
+    /// Filtered/sorted/grouped schedule cache, recomputed only when the loaded
+    /// data or the current day changes.
+    @State private var cache = DerivedCache<ScheduleKey, ScheduleDerived>()
 
     private struct ReminderTarget: Identifiable {
         let id = UUID()
@@ -93,48 +96,22 @@ struct ScheduleView: View {
 
     // MARK: - Derived data
 
-    private var scheduleItems: [ScheduleResponse.Item] {
-        appState.schedule.value?.items ?? []
-    }
-
-    private var todayItems: [ScheduleResponse.Item] {
-        scheduleItems.filter { DateFormatting.isToday($0.date) }
-    }
-
-    /// Past-due and unfinished: without this group an overdue reminder would
-    /// silently disappear the moment its day rolls over.
-    private var earlierItems: [ScheduleResponse.Item] {
-        scheduleItems.filter { DateFormatting.isPastDay($0.date) && !$0.done }
-    }
-
-    private var futureItems: [ScheduleResponse.Item] {
-        scheduleItems.filter { !DateFormatting.isPastDay($0.date) && !DateFormatting.isToday($0.date) }
-    }
-
-    /// Same definition as the Bookings page, so "is there anything here?" and
-    /// "is there anything there?" can't disagree.
-    private var bookingSections: [BookingSection] {
-        guard let bookings = appState.bookings.value else { return [] }
-        return BookingsView.sections(from: bookings)
-    }
-
-    private var bookingById: [String: Booking] {
-        guard let bookings = appState.bookings.value else { return [:] }
-        var map: [String: Booking] = [:]
-        for booking in bookings.upcoming + (bookings.editing ?? []) + bookings.waitingForPayment + bookings.completed {
-            map[booking.id] = booking
+    private func derived(schedule: ScheduleResponse?, bookings: BookingsResponse?) -> ScheduleDerived {
+        let key = ScheduleKey(
+            scheduleAt: appState.schedule.fetchedAt,
+            bookingsAt: appState.bookings.fetchedAt,
+            day: Calendar.current.startOfDay(for: Date())
+        )
+        return cache.value(for: key) {
+            ScheduleDerived(schedule: schedule, bookings: bookings, dayStart: key.day)
         }
-        return map
-    }
-
-    private var hasContent: Bool {
-        !scheduleItems.isEmpty || !bookingSections.isEmpty
     }
 
     // MARK: - Content
 
     @ViewBuilder
     private var content: some View {
+        let derived = derived(schedule: appState.schedule.value, bookings: appState.bookings.value)
         VStack(alignment: .leading, spacing: 0) {
             ErrorBanner(
                 message: appState.schedule.error ?? appState.bookings.error,
@@ -143,7 +120,7 @@ struct ScheduleView: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
 
-            if !hasContent {
+            if !derived.hasContent {
                 EmptyStateView(
                     icon: "calendar",
                     title: "Nothing scheduled",
@@ -154,9 +131,9 @@ struct ScheduleView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
                         if appState.schedule.value != nil {
-                            todaySection
+                            todaySection(derived)
                         }
-                        upcomingSection
+                        upcomingSection(derived)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
@@ -174,7 +151,7 @@ struct ScheduleView: View {
     // MARK: - Today (with the overdue leftovers under "Earlier")
 
     @ViewBuilder
-    private var todaySection: some View {
+    private func todaySection(_ derived: ScheduleDerived) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 SkeuoSectionHeader("Today")
@@ -184,29 +161,29 @@ struct ScheduleView: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
                 Spacer(minLength: 0)
-                if !todayItems.isEmpty {
-                    BadgeChip(text: "\(todayItems.count)", tint: Theme.secondaryText)
+                if !derived.todayItems.isEmpty {
+                    BadgeChip(text: "\(derived.todayItems.count)", tint: Theme.secondaryText)
                 }
             }
 
-            if todayItems.isEmpty && earlierItems.isEmpty {
+            if derived.todayItems.isEmpty && derived.earlierItems.isEmpty {
                 Text("Nothing today")
                     .font(.caption)
                     .foregroundStyle(Theme.tertiaryText)
             }
 
-            ForEach(todayItems) { item in
-                itemRow(item)
+            ForEach(derived.todayItems) { item in
+                itemRow(item, overdue: false)
             }
 
-            if !earlierItems.isEmpty {
+            if !derived.earlierItems.isEmpty {
                 HStack(spacing: 6) {
                     StatusLight(.attention)
                     SkeuoSectionHeader("Earlier")
                 }
                 .padding(.top, 6)
-                ForEach(earlierItems) { item in
-                    itemRow(item)
+                ForEach(derived.earlierItems) { item in
+                    itemRow(item, overdue: true)
                 }
             }
         }
@@ -216,21 +193,20 @@ struct ScheduleView: View {
     // MARK: - Upcoming
 
     @ViewBuilder
-    private var upcomingSection: some View {
-        let result = upcomingBuckets(futureItems)
-        if !result.buckets.isEmpty {
+    private func upcomingSection(_ derived: ScheduleDerived) -> some View {
+        if !derived.upcomingBuckets.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                sectionHeader("Upcoming", count: result.buckets.reduce(0) { $0 + $1.items.count })
-                ForEach(result.buckets) { bucket in
+                sectionHeader("Upcoming", count: derived.upcomingCount)
+                ForEach(derived.upcomingBuckets) { bucket in
                     VStack(alignment: .leading, spacing: 8) {
                         SkeuoSectionHeader(DateFormatting.relativeDay(bucket.date).nilIfBlank ?? bucket.date)
                         ForEach(bucket.items) { item in
-                            itemRow(item)
+                            itemRow(item, overdue: false)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if result.truncated {
+                if derived.truncated {
                     Text("Showing the next 30 days.")
                         .font(.caption)
                         .foregroundStyle(Theme.tertiaryText)
@@ -240,50 +216,40 @@ struct ScheduleView: View {
         }
     }
 
-    /// Items arrive date-sorted from the API, so a plain group-by keeps each
-    /// day's own order; anything past the ~30 day horizon is dropped and flagged.
-    private func upcomingBuckets(_ items: [ScheduleResponse.Item]) -> (buckets: [DayBucket], truncated: Bool) {
-        let horizon = Calendar.current.date(byAdding: .day, value: 30, to: Calendar.current.startOfDay(for: Date()))
-
-        var kept: [ScheduleResponse.Item] = []
-        var truncated = false
-        for item in items {
-            if let horizon, let day = DateFormatting.parseDay(item.date), day > horizon {
-                truncated = true
-            } else {
-                kept.append(item)
-            }
-        }
-        return (dayBuckets(kept), truncated)
-    }
-
-    private func dayBuckets(_ items: [ScheduleResponse.Item]) -> [DayBucket] {
-        var buckets: [String: [ScheduleResponse.Item]] = [:]
-        for item in items {
-            buckets[item.date, default: []].append(item)
-        }
-        return buckets.keys.sorted().map { DayBucket(date: $0, items: buckets[$0] ?? []) }
-    }
-
     // MARK: - Schedule item rows
 
     /// A tap on the row does what the row is: a job opens its booking, a
     /// reminder opens to edit, a listing follow-up opens the listing. A gesture
     /// rather than a Button so the agent link and the tick inside still work.
-    private func itemRow(_ item: ScheduleResponse.Item) -> some View {
-        scheduleRow(item)
-            .contentShape(Rectangle())
-            .onTapGesture { open(item) }
+    private func itemRow(_ item: ScheduleResponse.Item, overdue: Bool) -> some View {
+        ScheduleItemRow(
+            item: item,
+            overdue: overdue,
+            isToggling: toggling.contains(item.key),
+            onTap: { open($0) },
+            onOpenAgent: { openAgent = $0 },
+            onToggle: { item in Task { await toggleDone(item) } }
+        )
+        .equatable()
     }
 
     private func open(_ item: ScheduleResponse.Item) {
-        if let booking = item.bookingId.flatMap({ bookingById[$0] }) {
+        if let bookingId = item.bookingId, let bookings = appState.bookings.value,
+           let booking = Self.bookingMap(bookings)[bookingId] {
             openBooking = booking
         } else if item.kind == "reminder", item.reminderId != nil {
             reminderSheet = ReminderTarget(item: item)
         } else if let listing = item.listing {
             openListing = listing
         }
+    }
+
+    private static func bookingMap(_ bookings: BookingsResponse) -> [String: Booking] {
+        var map: [String: Booking] = [:]
+        for booking in bookings.upcoming + (bookings.editing ?? []) + bookings.waitingForPayment + bookings.completed {
+            map[booking.id] = booking
+        }
+        return map
     }
 
     private func toggleDone(_ item: ScheduleResponse.Item) async {
@@ -296,110 +262,6 @@ struct ScheduleView: View {
         } catch {
             // The row stays as it was, which is what happened.
         }
-    }
-
-    private func scheduleRow(_ item: ScheduleResponse.Item) -> some View {
-        let overdue = DateFormatting.isPastDay(item.date) && !item.done
-        return HStack(alignment: .top, spacing: 10) {
-            leadingIcon(item)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(timeLine(item, overdue: overdue))
-                    .font(.caption)
-                    .foregroundStyle(Theme.tertiaryText)
-                Text(item.title)
-                    .font(.subheadline.weight(.semibold))
-                    .strikethrough(item.done)
-                    .foregroundStyle(item.done ? Theme.tertiaryText : Theme.primaryText)
-                if let subtitle = item.subtitle?.nilIfBlank {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                if let notes = item.notes?.nilIfBlank {
-                    Text(notes)
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(2)
-                }
-                if let agent = item.agent {
-                    Button {
-                        openAgent = AgentsResponse.Row(agent: agent)
-                    } label: {
-                        Label(agent.displayName, systemImage: "person")
-                            .font(.caption)
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            rowTrailing(item, overdue: overdue)
-        }
-        .card()
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// A reminder's circle ticks it off; the other kinds are just a picture.
-    @ViewBuilder
-    private func leadingIcon(_ item: ScheduleResponse.Item) -> some View {
-        if item.kind == "reminder", item.reminderId != nil {
-            Button {
-                Task { await toggleDone(item) }
-            } label: {
-                kindIcon(item)
-                    .font(.title3)
-                    .foregroundStyle(iconTint(item))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-                    .opacity(toggling.contains(item.key) ? 0.4 : 1)
-            }
-            .buttonStyle(.plain)
-            .frame(width: 26)
-            .accessibilityLabel(item.done ? "Mark not done" : "Mark done")
-        } else {
-            kindIcon(item)
-                .font(.title3)
-                .foregroundStyle(iconTint(item))
-                .frame(width: 26)
-        }
-    }
-
-    private func kindIcon(_ item: ScheduleResponse.Item) -> Image {
-        switch item.kind {
-        case "booking":
-            return Image(systemName: "camera")
-        case "followUp":
-            return Image(systemName: "bell")
-        default:
-            return item.done ? Image(systemName: "checkmark.circle.fill") : Image(systemName: "circle")
-        }
-    }
-
-    private func iconTint(_ item: ScheduleResponse.Item) -> Color {
-        item.kind == "reminder" && item.done ? Theme.primaryText : Theme.tertiaryText
-    }
-
-    @ViewBuilder
-    private func rowTrailing(_ item: ScheduleResponse.Item, overdue: Bool) -> some View {
-        if overdue || item.kind != "reminder" {
-            VStack(alignment: .trailing, spacing: 5) {
-                if overdue {
-                    BadgeChip(text: "Overdue", tint: Theme.warning, filled: true)
-                }
-                if item.kind == "booking" || item.kind == "followUp" {
-                    Text(item.kind == "booking" ? "BOOKING" : "FOLLOW-UP")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Theme.tertiaryText)
-                }
-            }
-        }
-    }
-
-    private func timeLine(_ item: ScheduleResponse.Item, overdue: Bool) -> String {
-        let clock = ScheduleClock.label(item.time, durationMinutes: item.durationMinutes)
-        return overdue ? "\(DateFormatting.relativeDay(item.date)) · \(clock)" : clock
     }
 
     // MARK: - Shared bits
@@ -436,6 +298,198 @@ struct ScheduleView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Derived cache
+
+private struct ScheduleKey: Equatable {
+    let scheduleAt: Date?
+    let bookingsAt: Date?
+    let day: Date
+}
+
+/// The schedule's filtered, sorted and grouped buckets, computed once per data
+/// load / calendar day instead of being rebuilt on every body evaluation.
+private struct ScheduleDerived {
+    let todayItems: [ScheduleResponse.Item]
+    let earlierItems: [ScheduleResponse.Item]
+    let upcomingBuckets: [DayBucket]
+    let upcomingCount: Int
+    let truncated: Bool
+    let hasContent: Bool
+
+    init(schedule: ScheduleResponse?, bookings: BookingsResponse?, dayStart: Date) {
+        let items = schedule?.items ?? []
+        var today: [ScheduleResponse.Item] = []
+        var earlier: [ScheduleResponse.Item] = []
+        var future: [ScheduleResponse.Item] = []
+        // One parse per item instead of three separate filter passes.
+        for item in items {
+            guard let day = DateFormatting.parseDay(item.date) else {
+                future.append(item)
+                continue
+            }
+            if Calendar.current.isDate(day, inSameDayAs: dayStart) {
+                today.append(item)
+            } else if day < dayStart {
+                if !item.done { earlier.append(item) }
+            } else {
+                future.append(item)
+            }
+        }
+
+        // Items arrive date-sorted; a plain group-by keeps each day's order,
+        // anything past the 30-day horizon is dropped and flagged.
+        let horizon = Calendar.current.date(byAdding: .day, value: 30, to: dayStart)
+        var kept: [ScheduleResponse.Item] = []
+        var truncated = false
+        for item in future {
+            if let horizon, let day = DateFormatting.parseDay(item.date), day > horizon {
+                truncated = true
+            } else {
+                kept.append(item)
+            }
+        }
+        var grouped: [String: [ScheduleResponse.Item]] = [:]
+        for item in kept {
+            grouped[item.date, default: []].append(item)
+        }
+        let buckets = grouped.keys.sorted().map { DayBucket(date: $0, items: grouped[$0] ?? []) }
+
+        self.todayItems = today
+        self.earlierItems = earlier
+        self.upcomingBuckets = buckets
+        self.upcomingCount = buckets.reduce(0) { $0 + $1.items.count }
+        self.truncated = truncated
+        self.hasContent = !items.isEmpty || !(bookings.map { BookingsView.sections(from: $0) } ?? []).isEmpty
+    }
+}
+
+// MARK: - Schedule item row
+
+/// One row of the schedule. Equatable (callbacks excluded) so toggling a
+/// reminder, opening a sheet or any parent state change doesn't rebuild every
+/// other row's date parsing and formatting.
+private struct ScheduleItemRow: View, Equatable {
+    let item: ScheduleResponse.Item
+    let overdue: Bool
+    let isToggling: Bool
+    let onTap: (ScheduleResponse.Item) -> Void
+    let onOpenAgent: (AgentsResponse.Row) -> Void
+    let onToggle: (ScheduleResponse.Item) -> Void
+
+    nonisolated static func == (lhs: ScheduleItemRow, rhs: ScheduleItemRow) -> Bool {
+        lhs.item == rhs.item && lhs.overdue == rhs.overdue && lhs.isToggling == rhs.isToggling
+    }
+
+    var body: some View {
+        row
+            .contentShape(Rectangle())
+            .onTapGesture { onTap(item) }
+    }
+
+    private var row: some View {
+        HStack(alignment: .top, spacing: 10) {
+            leadingIcon
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(timeLine)
+                    .font(.caption)
+                    .foregroundStyle(Theme.tertiaryText)
+                Text(item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .strikethrough(item.done)
+                    .foregroundStyle(item.done ? Theme.tertiaryText : Theme.primaryText)
+                if let subtitle = item.subtitle?.nilIfBlank {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                if let notes = item.notes?.nilIfBlank {
+                    Text(notes)
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(2)
+                }
+                if let agent = item.agent {
+                    Button {
+                        onOpenAgent(AgentsResponse.Row(agent: agent))
+                    } label: {
+                        Label(agent.displayName, systemImage: "person")
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            rowTrailing
+        }
+        .card()
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A reminder's circle ticks it off; the other kinds are just a picture.
+    @ViewBuilder
+    private var leadingIcon: some View {
+        if item.kind == "reminder", item.reminderId != nil {
+            Button {
+                onToggle(item)
+            } label: {
+                kindIcon
+                    .font(.title3)
+                    .foregroundStyle(iconTint)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+                    .opacity(isToggling ? 0.4 : 1)
+            }
+            .buttonStyle(.plain)
+            .frame(width: 26)
+            .accessibilityLabel(item.done ? "Mark not done" : "Mark done")
+        } else {
+            kindIcon
+                .font(.title3)
+                .foregroundStyle(iconTint)
+                .frame(width: 26)
+        }
+    }
+
+    private var kindIcon: Image {
+        switch item.kind {
+        case "booking":
+            return Image(systemName: "camera")
+        case "followUp":
+            return Image(systemName: "bell")
+        default:
+            return item.done ? Image(systemName: "checkmark.circle.fill") : Image(systemName: "circle")
+        }
+    }
+
+    private var iconTint: Color {
+        item.kind == "reminder" && item.done ? Theme.primaryText : Theme.tertiaryText
+    }
+
+    @ViewBuilder
+    private var rowTrailing: some View {
+        if overdue || item.kind != "reminder" {
+            VStack(alignment: .trailing, spacing: 5) {
+                if overdue {
+                    BadgeChip(text: "Overdue", tint: Theme.warning, filled: true)
+                }
+                if item.kind == "booking" || item.kind == "followUp" {
+                    Text(item.kind == "booking" ? "BOOKING" : "FOLLOW-UP")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.tertiaryText)
+                }
+            }
+        }
+    }
+
+    private var timeLine: String {
+        let clock = ScheduleClock.label(item.time, durationMinutes: item.durationMinutes)
+        return overdue ? "\(DateFormatting.relativeDay(item.date)) · \(clock)" : clock
     }
 }
 

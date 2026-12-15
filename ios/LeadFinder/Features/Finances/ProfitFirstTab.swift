@@ -37,7 +37,7 @@ struct ProfitFirstTab: View {
                     .font(.caption)
                     .foregroundStyle(Theme.tertiaryText)
             }
-            HeadlineStat("Collected", FinanceFormat.dollars(since.collected), collectedSub(since), size: 26)
+            HeadlineStat("Collected", FinanceFormat.dollars(since.collected), collectedSub(since), size: 26).equatable()
             Divider().overlay(Theme.hairline)
             LazyVGrid(columns: twoColumns, spacing: 14) {
                 ForEach(PfAccount.allCases) { account in
@@ -45,7 +45,7 @@ struct ProfitFirstTab: View {
                         account.label,
                         FinanceFormat.dollars(account.amount(in: since.allocations)),
                         "\(Self.percent(account.percent(in: report.percents))) of real revenue"
-                    )
+                    ).equatable()
                 }
             }
             .skeuoWell(padding: 12)
@@ -71,18 +71,18 @@ struct ProfitFirstTab: View {
                 .font(.subheadline.weight(.medium))
                 .embossed()
             LazyVGrid(columns: twoColumns, spacing: 14) {
-                StatTile("Collected", FinanceFormat.dollars(p.collected), "\(p.jobs) paid job\(p.jobs == 1 ? "" : "s")")
+                StatTile("Collected", FinanceFormat.dollars(p.collected), "\(p.jobs) paid job\(p.jobs == 1 ? "" : "s")").equatable()
                 StatTile(
                     "Real revenue",
                     FinanceFormat.dollars(p.realRevenue),
                     p.subcontractors > 0 ? "\(FinanceFormat.dollars(p.subcontractors)) subcontractors" : "no subcontractors"
-                )
+                ).equatable()
                 ForEach(PfAccount.allCases) { account in
                     StatTile(
                         account.label,
                         FinanceFormat.dollars(account.amount(in: p.allocations)),
                         Self.percent(account.percent(in: report.percents))
-                    )
+                    ).equatable()
                 }
             }
             Divider().overlay(Theme.hairline)

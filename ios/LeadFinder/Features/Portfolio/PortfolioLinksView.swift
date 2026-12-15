@@ -55,7 +55,6 @@ struct PortfolioLinksView: View {
     @State private var links: [PortfolioLinkSummary]?
     @State private var error: String?
     @State private var builder: PortfolioBuilderStart?
-    @State private var copied: String?
     @State private var debugActivity: PortfolioActivityRoute?
 
     var body: some View {
@@ -66,7 +65,11 @@ struct PortfolioLinksView: View {
                     if links.isEmpty {
                         EmptyStateView(icon: "link", title: "No links yet", message: "New link builds one.")
                     }
-                    ForEach(links) { row($0) }
+                    ForEach(links) { link in
+                        PortfolioLinkCard(link: link) {
+                            builder = .editing(linkId: link.id)
+                        }
+                    }
                 } else if error == nil {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
                 }
@@ -117,7 +120,16 @@ struct PortfolioLinksView: View {
         }
     }
 
-    private func row(_ link: PortfolioLinkSummary) -> some View {
+}
+
+/// One portfolio link card. The transient "Copied" label lives inside the
+/// card so copying one link doesn't rebuild the whole links list.
+private struct PortfolioLinkCard: View {
+    let link: PortfolioLinkSummary
+    var onEdit: () -> Void
+    @State private var copied = false
+
+    var body: some View {
         let highlights = [link.contactSaves > 0 ? "Saved your contact" : nil, link.bookTaps > 0 ? "Tapped Book a shoot" : nil]
             .compactMap { $0 }
         return VStack(alignment: .leading, spacing: 6) {
@@ -130,7 +142,7 @@ struct PortfolioLinksView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 6)
-                Text(summary(link))
+                Text(summary)
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
                     .multilineTextAlignment(.trailing)
@@ -154,17 +166,17 @@ struct PortfolioLinksView: View {
                 action("Preview", "eye") {
                     if let url = PortfolioSite.previewURL(link.url) { Platform.open(url) }
                 }
-                action("Edit", "pencil") { builder = .editing(linkId: link.id) }
+                action("Edit", "pencil") { onEdit() }
                 NavigationLink(value: PortfolioActivityRoute(id: link.id)) {
                     actionLabel("Activity", "chart.bar")
                 }
                 .buttonStyle(.plain)
-                action(copied == link.id ? "Copied" : "Copy", copied == link.id ? "checkmark" : "doc.on.doc") {
+                action(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc") {
                     Platform.copy(link.url)
-                    copied = link.id
+                    copied = true
                     Task {
                         try? await Task.sleep(for: .seconds(2))
-                        if copied == link.id { copied = nil }
+                        if copied { copied = false }
                     }
                 }
                 if let url = URL(string: link.url) {
@@ -179,7 +191,7 @@ struct PortfolioLinksView: View {
     }
 
     /// "3 visits · 4m 12s · last Oct 15".
-    private func summary(_ link: PortfolioLinkSummary) -> String {
+    private var summary: String {
         var parts = ["\(link.visits) visit\(link.visits == 1 ? "" : "s")"]
         if link.visits > 0 { parts.append(PortfolioFormat.duration(link.activeSeconds)) }
         if let last = link.lastViewedAt { parts.append("last \(PortfolioFormat.day(last))") }
@@ -241,7 +253,7 @@ struct PortfolioActivityView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 ErrorBanner(message: error, onRetry: { Task { await load() } })
                 if let activity {
                     header(activity)
@@ -330,10 +342,10 @@ struct PortfolioActivityView: View {
         let devices = Set(visits.map { "\($0.ip ?? "")|\($0.device)|\($0.browser)" }).count
         let events = visits.flatMap(\.events)
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            StatTile("Visits", "\(visits.count)", "\(devices) device\(devices == 1 ? "" : "s")")
-            StatTile("Time on page", PortfolioFormat.duration(visits.reduce(0) { $0 + $1.activeSeconds }), "tab visible")
-            StatTile("Saved contact", "\(events.filter { $0.event == "save_contact" }.count)", "")
-            StatTile("Tapped Book", "\(events.filter { $0.event == "book_shoot" }.count)", "")
+            StatTile("Visits", "\(visits.count)", "\(devices) device\(devices == 1 ? "" : "s")").equatable()
+            StatTile("Time on page", PortfolioFormat.duration(visits.reduce(0) { $0 + $1.activeSeconds }), "tab visible").equatable()
+            StatTile("Saved contact", "\(events.filter { $0.event == "save_contact" }.count)", "").equatable()
+            StatTile("Tapped Book", "\(events.filter { $0.event == "book_shoot" }.count)", "").equatable()
         }
         .card(padding: 14)
     }
