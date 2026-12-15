@@ -105,6 +105,7 @@ function phoneStateFromConfig(phone, at) {
     map: null,
     assignment: null,
     queue: null,
+    stats: null,
   };
 }
 

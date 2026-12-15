@@ -119,6 +119,43 @@ test("tick posts the report, applies the response, and records success", async (
   assert.equal(state.leadfinder.lastReportAt, "2026-01-01T12:00:00.000Z");
 });
 
+test("stats from the report response are copied onto the phone and never sent back", async () => {
+  const stats = {
+    at: "2026-01-01T12:00:00.000Z",
+    sentToday: 3,
+    sent7d: 120,
+    repliesToday: 2,
+    replies7d: 9,
+    replyRate7d: { texts: 100, replied: 8, rate: 0.08 },
+    replyRate30d: { texts: 400, replied: 36, rate: 0.09 },
+    recentReplies: [{ who: "Jane D.", preview: "Sure, send it over", at: "2026-01-01T11:50:00.000Z", intent: "yes" }],
+    booked7d: 1,
+    booked30d: 2,
+    status: { autoSend: true, pausedReason: null, lastSeenAt: null, bluetoothConnected: true, disconnects24h: 0 },
+    errors: [],
+    failedToday: 0,
+  };
+  const { ctx, state, calls } = makeCtx({
+    dashboardAt: Date.parse("2026-01-01T12:00:00.000Z"),
+    report: async () => response({ ...reportReply, stats: { p1: stats, ghost: { sentToday: 1 } } }),
+  });
+  const reporter = createReporter(ctx);
+
+  await reporter.tick();
+  assert.deepEqual(state.phones[0].stats, stats);
+  assert.equal(state.phones.length, 1);
+
+  // A response without stats leaves the last ones in place (like queues).
+  ctx.fetch = async (url, options) => {
+    calls.push({ url, options, body: JSON.parse(options.body) });
+    return response({ ok: true, phones: [] });
+  };
+  await reporter.tick();
+  assert.equal(state.phones[0].stats.replies7d, 9);
+  assert.equal("stats" in calls[1].body.phones[0], false);
+  assert.equal("stats" in buildReport(ctx, true).phones[0], false);
+});
+
 test("wantQueues is true only while the dashboard is active", async () => {
   const start = Date.parse("2026-01-01T12:00:00.000Z");
   const { ctx, calls, advance } = makeCtx({

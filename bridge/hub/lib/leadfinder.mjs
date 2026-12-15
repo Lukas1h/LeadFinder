@@ -9,6 +9,13 @@ const REPORT_TIMEOUT_MS = 30_000;
 const ALERT_TIMEOUT_MS = 15_000;
 /** Queue snapshots are only requested while the dashboard polled in this window. */
 export const DASHBOARD_ACTIVE_MS = 2 * 60 * 1000;
+/**
+ * Per-line stats (replies, reply rate, errors) are asked for at most this
+ * often. The iMac's wall display keeps the dashboard open around the clock,
+ * and stats every 60 s would keep Neon awake and eat transfer for numbers
+ * that barely move minute to minute.
+ */
+export const STATS_INTERVAL_MS = 5 * 60 * 1000;
 
 const silent = {
   info() {},
@@ -53,17 +60,18 @@ function dashboardLastSeen(ctx) {
 
 /**
  * Build the `/api/hub/v1/report` body. Exported for tests/inspection.
- * `assignment` and `queue` are server-provided and never sent back.
+ * `assignment`, `queue` and `stats` are server-provided and never sent back.
  */
-export function buildReport(ctx, wantQueues) {
+export function buildReport(ctx, wantQueues, wantStats = false) {
   const state = ctx?.state ?? {};
   return {
     version: state.version ?? "hub-1.0.0",
     host: state.host ?? {},
-    phones: (state.phones ?? []).map(({ assignment, queue, ...phone }) => phone),
+    phones: (state.phones ?? []).map(({ assignment, queue, stats, ...phone }) => phone),
     unknownUsb: state.unknownUsb ?? [],
     alerts: state.alerts ?? [],
     wantQueues: wantQueues === true,
+    wantStats: wantQueues === true && wantStats === true,
   };
 }
 
@@ -126,6 +134,7 @@ export async function postJson(ctx, pathname, body, timeoutMs = REPORT_TIMEOUT_M
 export function createReporter(ctx) {
   const log = ctx?.log ?? silent;
   let running = false;
+  let lastStatsAt = 0;
 
   function post(pathname, body, timeoutMs) {
     return postJson(ctx, pathname, body, timeoutMs);
@@ -148,6 +157,15 @@ export function createReporter(ctx) {
       for (const [id, queue] of Object.entries(response.queues)) {
         const phone = byId.get(id);
         if (phone) phone.queue = queue ?? null;
+      }
+    }
+
+    // Per-line stats for the wall dashboard (replies, reply rate, errors), sent
+    // alongside `queues` only while the dashboard is active.
+    if (response?.stats && typeof response.stats === "object" && !Array.isArray(response.stats)) {
+      for (const [id, stats] of Object.entries(response.stats)) {
+        const phone = byId.get(id);
+        if (phone) phone.stats = stats ?? null;
       }
     }
   }
@@ -200,15 +218,17 @@ export function createReporter(ctx) {
     const nowMs = toDate(ctx).getTime();
     const lastSeen = dashboardLastSeen(ctx);
     const wantQueues = lastSeen > 0 && nowMs - lastSeen < DASHBOARD_ACTIVE_MS;
+    const wantStats = wantQueues && nowMs - lastStatsAt >= STATS_INTERVAL_MS;
 
     let ok = false;
     let error = null;
     try {
-      const response = await post("/api/hub/v1/report", buildReport(ctx, wantQueues), REPORT_TIMEOUT_MS);
+      const response = await post("/api/hub/v1/report", buildReport(ctx, wantQueues, wantStats), REPORT_TIMEOUT_MS);
       if (response && response.ok === false) {
         throw new Error(response.error ? String(response.error) : "report rejected");
       }
       applyReportResponse(response ?? {});
+      if (wantStats) lastStatsAt = nowMs;
       state.leadfinder.lastReportAt = toDate(ctx).toISOString();
       state.leadfinder.lastOk = true;
       state.leadfinder.lastError = null;

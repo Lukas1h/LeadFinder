@@ -1139,7 +1139,16 @@ or test-send to an agent without his explicit ask).
   `phones.line_id` is the number the phone carries and the line's
   `market_key` its market; both are set from the phone cards on /server
   (`app/server/actions.ts`). The card's Control phone button opens the hub
-  dashboard at `#<phone id>`.
+  dashboard at `#<phone id>`. Since 2026-12-14 the dashboard is also the
+  office wall display ("LeadFinder Transit", a departures-board design; the
+  iMac runs it full screen in `HubDisplay.app`, `bridge/hub/kiosk/`): one
+  gate per line with the live screen and only Home/Wake, ARRIVALS (recent
+  replies) and DEPARTURES (next cold texts) boards, first name + last
+  initial only. Its per-line numbers come from `lib/phoneHub/lineStats.ts`
+  (sent, replies, per-line reply rate on cold texts ≥ 12 h old, bookings,
+  warn/error `bridge_events`), returned by `report` as `stats` only when the
+  hub sends `wantStats` — at most every 5 min, so the always-on display
+  doesn't keep Neon busy.
 - **Bridge events (`bridge_events`, since 2026-12-14) — the lines' hardware
   history in the activity feed.** One row per thing that happened, idempotent
   by `dedupe_key` (`lib/bridgeEvents.ts`, `recordBridgeEvents` = insert … on

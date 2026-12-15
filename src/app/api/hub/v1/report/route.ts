@@ -3,8 +3,9 @@ import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { agents, imessageLines, imessageOutbox, markets, phoneHosts, phones } from "@/db/schema";
 import type { PacingLine } from "@/lib/autoOutreach/pacing";
-import { effectiveCap, startOfLocalDay } from "@/lib/autoOutreach/pacing";
+import { coldSendDue, effectiveCap, startOfLocalDay } from "@/lib/autoOutreach/pacing";
 import { requireHubHost } from "@/lib/phoneHub/hubAuth";
+import { loadLineStats, type LineStats } from "@/lib/phoneHub/lineStats";
 import { loadOutboxCounts } from "@/lib/serverStatus/data";
 
 /**
@@ -17,7 +18,8 @@ import { loadOutboxCounts } from "@/lib/serverStatus/data";
  * assignment, and Lukas adopts it on /server.
  *
  * The reply is what the hub's dashboard shows: each phone's line assignment,
- * and (when requested) the line's queues and today's sending state.
+ * and (when requested) the line's queues, today's sending state and the wall
+ * dashboard's per-line stats (lib/phoneHub/lineStats.ts).
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -49,6 +51,8 @@ interface QueueItem {
   preview: string;
   status: string;
   createdAt: string | null;
+  /** The listing's city for a cold-queue lead (the wall dashboard shows it, not the address); null otherwise. */
+  city: string | null;
 }
 
 interface QueueReport {
@@ -153,6 +157,7 @@ async function pendingItems(lineId: string): Promise<QueueItem[]> {
       preview: first.slice(0, PREVIEW_CHARS),
       status: row.status,
       createdAt: row.createdAt.toISOString(),
+      city: null,
     };
   });
 }
@@ -178,6 +183,7 @@ function coldQueueItem(value: unknown): QueueItem | null {
     preview: preview.slice(0, PREVIEW_CHARS),
     status: "queued",
     createdAt: null,
+    city: asString(entry.city),
   };
 }
 
@@ -201,24 +207,50 @@ async function upcomingItems(lineId: string): Promise<QueueItem[]> {
 }
 
 /**
- * A phone's line queue plus today's sending state. The counts/cap are the same
- * helpers /server uses (lib/serverStatus/data.ts), so the hub dashboard and the
- * Server page can't disagree about what "sent today" means.
+ * A phone's line queue plus today's sending state, and the line's stats for
+ * the wall dashboard. The counts/cap are the same helpers /server uses
+ * (lib/serverStatus/data.ts), so the hub dashboard and the Server page can't
+ * disagree about what "sent today" means; they're read once for both.
  */
-async function queueFor(lineId: string, line: PacingLine, now: Date): Promise<QueueReport> {
+async function queueAndStatsFor(
+  phoneId: string,
+  line: PacingLine & { id: string; autoSend: boolean; pausedReason: string | null },
+  now: Date,
+  withStats: boolean
+): Promise<{ queue: QueueReport; stats: LineStats | null }> {
   const sevenDaysAgo = new Date(now.getTime() - 7 * DAY_MS);
+  const todayStart = startOfLocalDay(now, line.timeZone);
+  const cap = effectiveCap(line, now);
   const [pending, upcoming, counts] = await Promise.all([
-    pendingItems(lineId),
-    upcomingItems(lineId),
-    loadOutboxCounts(lineId, startOfLocalDay(now, line.timeZone), sevenDaysAgo),
+    pendingItems(line.id),
+    upcomingItems(line.id),
+    loadOutboxCounts(line.id, todayStart, sevenDaysAgo),
   ]);
+  const stats = !withStats ? null : await loadLineStats(
+    {
+      lineId: line.id,
+      phoneId,
+      autoSend: line.autoSend,
+      pausedReason: line.pausedReason,
+      todayStart,
+      sentToday: counts.sentToday,
+      sent7d: counts.sent7d,
+      failed7d: counts.failed7d,
+      cap,
+      due: coldSendDue(line, counts.sentToday, now),
+    },
+    now
+  );
   return {
-    pending,
-    upcoming,
-    sentToday: counts.sentToday,
-    cap: effectiveCap(line, now),
-    nextSendAt: line.nextSendAt ? line.nextSendAt.toISOString() : null,
-    at: now.toISOString(),
+    queue: {
+      pending,
+      upcoming,
+      sentToday: counts.sentToday,
+      cap,
+      nextSendAt: line.nextSendAt ? line.nextSendAt.toISOString() : null,
+      at: now.toISOString(),
+    },
+    stats,
   };
 }
 
@@ -290,7 +322,11 @@ export async function POST(req: Request) {
   const lineById = new Map(lineRows.map((line) => [line.id, line]));
 
   const wantQueues = report.wantQueues === true;
+  // The hub asks for stats at most every 5 min (bridge/hub/lib/leadfinder.mjs
+  // STATS_INTERVAL_MS); queues stay every 60 s.
+  const wantStats = wantQueues && report.wantStats === true;
   const queues: Record<string, QueueReport> = {};
+  const stats: Record<string, LineStats> = {};
 
   const phonesReply = [];
   for (const phone of reported) {
@@ -313,7 +349,9 @@ export async function POST(req: Request) {
     });
 
     if (wantQueues && line) {
-      queues[phone.id] = await queueFor(line.id, line, now);
+      const result = await queueAndStatsFor(phone.id, line, now, wantStats);
+      queues[phone.id] = result.queue;
+      if (result.stats) stats[phone.id] = result.stats;
     }
   }
 
@@ -321,5 +359,6 @@ export async function POST(req: Request) {
     ok: true,
     phones: phonesReply,
     ...(wantQueues ? { queues } : {}),
+    ...(wantStats ? { stats } : {}),
   });
 }

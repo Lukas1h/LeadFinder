@@ -139,9 +139,31 @@ PhoneState = {
                                                            // from LeadFinder's report response
   queue: { pending: [QueueItem], upcoming: [QueueItem], sentToday, cap,
            nextSendAt, at } | null,                        // from LeadFinder, see below
+  stats: LineStats | null,                                 // from LeadFinder, see below
 }
 QueueItem = { id, kind /* "manual" | "auto_cold" | "cold_queue" */, name, to,
-              preview, status, createdAt }
+              preview, status, createdAt, city /* cold_queue: listing city; else null */ }
+
+// The line's numbers for the wall dashboard (src/lib/phoneHub/lineStats.ts).
+// Names are first name + last initial only ("Jane D."); it hangs on a wall.
+LineStats = {
+  at,                                   // when LeadFinder computed it
+  sentToday, cap, sent7d, failed7d,     // auto_cold sends (same counts as /server)
+  repliesToday, replies7d,              // distinct numbers that texted the line in (local today / 7 d)
+  replyRate7d, replyRate30d,            // { texts, replied, rate|null }: auto_cold texts sent in the
+                                        // window and ≥ 12 h old, answered by an inbound text on the line
+  recentReplies: [ { who|null, preview /* ≤ 60 chars */, at, intent|null } ],  // newest inbound per
+                                        // number, newest first, 5, last 30 d
+  booked7d, booked30d, bookedTotal,     // bookings created after their contact agent got a cold
+                                        // text from this line
+  due: { reason /* off|paused|outside_window|cap_reached|waiting_gap|due */, nextAt|null },
+                                        // pacing.ts coldSendDue(): why/when the next cold text goes
+  status: { autoSend, pausedReason, lastSeenAt /* map-bridge heartbeat */,
+            bluetoothConnected|null, connectedSince|null, disconnects24h|null },
+  errors: [ { at, kind, severity /* warn|error */, title, detail|null } ],  // bridge_events for the
+                                        // line or phone, last 24 h, newest 5
+  failedToday, lastFailure: { at, error|null } | null,  // failed outbox rows since local midnight
+}
 ```
 
 ## Module contracts
@@ -320,15 +342,25 @@ that alert's "Pair" is tapped within ~20 s, which WebDriverAgent does.
   body = `{ version, host, phones: [PhoneState minus assignment/queue], unknownUsb, alerts, wantQueues }`.
   `wantQueues` = the dashboard fetched `/api/state` in the last 2 min (keeps
   Neon transfer low when nobody is looking).
-- Response `{ ok, phones: [{ id, label, assignment }], queues?: { [phoneId]: queue } }`
-  → copied onto `state.phones[i].assignment` / `.queue`. A label from
-  LeadFinder overrides the config label in state (not in the file).
+- Response `{ ok, phones: [{ id, label, assignment }], queues?: { [phoneId]: queue },
+  stats?: { [phoneId]: LineStats } }` → copied onto `state.phones[i].assignment` /
+  `.queue` / `.stats` (a response without queues/stats leaves the last ones).
+  `assignment`, `queue` and `stats` are never sent back in the report. A label
+  from LeadFinder overrides the config label in state (not in the file).
 - Errors → `state.leadfinder.lastError`, retried next tick; never throws.
 - `POST /api/hub/v1/alert` body `{ key, phoneId, title, body }`.
 - Exports `postJson(ctx, path, body, timeoutMs)` for other modules (sms-sync).
 
 ### http.mjs — listens on every `bindIps` entry, `port`
 - `GET /` → `web/index.html`; `GET /web/*` static (no directory traversal).
+  The dashboard ("LF Transit") is a wall display for the always-on iMac:
+  departures-board style, one "gate" per phone (live screen, Home and Wake
+  keys only — Wake = `POST /p/:id/wda/wda/unlock`, falling back to the session
+  route; tap/drag on the screen still works), per-line stats, ARRIVALS
+  (replies) and DEPARTURES (next cold texts) boards, a ticker, and a "now
+  arriving" banner when a new reply lands. Sized in rem off the viewport
+  (2560×1440 native, 1920×1080 scales). The other action endpoints below are
+  no longer in the UI but stay for scripts and the /server page.
 - `GET /api/state` → state JSON (marks "dashboard active").
 - `POST /api/phones/:id/restart-wda` | `/resign` | `/restart-bridge` |
   `/bt-connect` | `/pair-bluetooth` | `/show-notifications` | `/pause` |
@@ -347,7 +379,9 @@ that alert's "Pair" is tapped within ~20 s, which WebDriverAgent does.
   matched by id; reply with each phone's assignment (phone → line → market)
   and, if `wantQueues`, per line: pending/sending `imessage_outbox` rows
   (newest 10) + the first 10 `queue_snapshot` entries (sliced in SQL, never the
-  whole snapshot) + sentToday/cap/nextSendAt.
+  whole snapshot) + sentToday/cap/nextSendAt, and `stats` (LineStats above:
+  small aggregates and capped lists only — `last_seen_info` is read
+  path-by-path, never whole).
 - `alert`: push kind `phone-hub` (title, body, url `/server`).
 
 ## Appendix A — resign steps (from the MacBook's resign.sh)
