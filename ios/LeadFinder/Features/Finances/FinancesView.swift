@@ -57,7 +57,7 @@ struct FinancesView: View {
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .refreshable { await reload() }
         .navigationTitle("Finances")
         .titleDisplay(.inline)
@@ -233,9 +233,7 @@ struct FinanceExpensesTab: View {
                     Label("Add", systemImage: "plus")
                         .font(.subheadline.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-                .foregroundStyle(Theme.background)
+                .buttonStyle(.skeuo(prominent: true))
             }
 
             if expenses.isEmpty {
@@ -248,7 +246,7 @@ struct FinanceExpensesTab: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(FinanceFormat.monthLabel(group.month))
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Theme.primaryText)
+                            .embossed()
                         Spacer()
                         Text("\(FinanceFormat.money(business.reduce(0) { $0 + $1.amount })) · \(FinanceFormat.money(group.rows.reduce(0) { $0 + $1.deductibleAmount })) deductible")
                             .font(.caption)
@@ -338,28 +336,28 @@ struct FinanceMileageTab: View {
                 HStack {
                     Text("\(String(report.year)) mileage")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Theme.primaryText)
+                        .embossed()
                     Spacer()
                     Button(action: onAdd) {
                         Label("Log trip", systemImage: "plus")
                             .font(.subheadline.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
-                    .foregroundStyle(Theme.background)
+                    .buttonStyle(.skeuo(prominent: true))
                 }
                 LazyVGrid(
                     columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
                     spacing: 14
                 ) {
-                    StatTile(
+                    HeadlineStat(
                         "Business miles",
                         Int(report.yearMiles.rounded()).formatted(.number.grouping(.automatic)),
-                        "\(report.yearTrips) trips"
+                        "\(report.yearTrips) trips",
+                        size: 20
                     )
-                    StatTile("Deduction", FinanceFormat.dollars(report.yearDeduction), "IRS rate")
-                    StatTile("Gas it burned", FinanceFormat.dollars(report.yearGas), "at \(Self.mpg(report.mpg)) mpg")
+                    HeadlineStat("Deduction", FinanceFormat.dollars(report.yearDeduction), "IRS rate", size: 20)
+                    HeadlineStat("Gas it burned", FinanceFormat.dollars(report.yearGas), "at \(Self.mpg(report.mpg)) mpg", size: 20)
                 }
+                .skeuoWell(padding: 14)
             }
             .card(padding: 14)
 
@@ -368,7 +366,7 @@ struct FinanceMileageTab: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(FinanceFormat.monthLabel(group.month))
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Theme.primaryText)
+                            .embossed()
                         Spacer()
                         Text("\(FinanceFormat.miles(group.rows.reduce(0) { $0 + $1.miles })) · \(FinanceFormat.dollars(group.rows.reduce(0) { $0 + $1.deduction })) deduction")
                             .font(.caption)

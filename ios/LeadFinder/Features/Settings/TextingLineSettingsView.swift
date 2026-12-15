@@ -40,11 +40,11 @@ struct TextingLineSettingsView: View {
                         .keyboard(.signedNumber)
                         .autocorrectionDisabled()
                 } header: {
-                    Text("This phone texts from")
+                    SkeuoSectionHeader("This phone texts from")
                 } footer: {
                     Text("Shown in the warning when you text an agent outside this phone's markets.")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section {
                     ForEach(rows, id: \.key) { market in
@@ -55,7 +55,7 @@ struct TextingLineSettingsView: View {
                                 if picked.contains(market.key) {
                                     Image(systemName: "checkmark")
                                         .fontWeight(.semibold)
-                                        .foregroundStyle(Theme.accent)
+                                        .foregroundStyle(Theme.primaryText)
                                 }
                             }
                             .contentShape(Rectangle())
@@ -63,13 +63,13 @@ struct TextingLineSettingsView: View {
                         .buttonStyle(.plain)
                     }
                 } header: {
-                    Text("Markets")
+                    SkeuoSectionHeader("Markets")
                 } footer: {
                     Text("Only these markets show on Leads, and texting an agent in another market asks first. None picked = every market, no warnings.")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
-                Section("Presets") {
+                Section {
                     Button("Sacramento phone") { markets = TextingLine.encode(["sacramento"]) }
                     Button("Oregon phone") {
                         markets = TextingLine.encode(Set(rows.map(\.key)).subtracting(["sacramento"]))
@@ -77,11 +77,12 @@ struct TextingLineSettingsView: View {
                     if !picked.isEmpty {
                         Button("Clear (every market)", role: .destructive) { markets = "" }
                     }
+                } header: {
+                    SkeuoSectionHeader("Presets")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .skeuoList()
             .tint(Theme.accent)
             .navigationTitle("Texting line")
             .titleDisplay(.inline)

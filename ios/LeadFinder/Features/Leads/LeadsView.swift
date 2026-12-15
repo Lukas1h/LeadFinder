@@ -47,7 +47,7 @@ struct LeadsView: View {
             // cards scroll under the bar rather than over or through it.
             // Outside the list, so a market switch only swaps the cards.
             .modifier(TopBar { marketTabs.padding(.top, 4).padding(.bottom, 10) })
-            .background(Theme.background)
+            .skeuoBackground()
             .navigationTitle("Leads")
             // Inline, not large: the large title collapsing over the pinned
             // market picker made the top of the list jump (Lukas, 2026-11-19).
@@ -213,14 +213,19 @@ struct LeadsView: View {
                                     .font(.caption.weight(.semibold).monospacedDigit())
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1)
-                                    .background(selected ? Theme.background.opacity(0.25) : Theme.cardRaised, in: Capsule())
+                                    .background(RecessedWell(shape: Capsule()))
                             }
                             .font(.subheadline.weight(.medium))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
-                            .background(selected ? Theme.accent : Theme.card, in: Capsule())
-                            .foregroundStyle(selected ? Theme.background : Theme.primaryText)
-                            .overlay(Capsule().strokeBorder(Theme.border, lineWidth: selected ? 0 : 0.5))
+                            .background {
+                                if selected {
+                                    RaisedGloss(shape: Capsule())
+                                } else {
+                                    RaisedPanel(shape: Capsule())
+                                }
+                            }
+                            .foregroundStyle(selected ? Skeuo.ink : Theme.primaryText)
                         }
                         .buttonStyle(.plain)
                     }
@@ -310,8 +315,13 @@ struct LeadsView: View {
             .foregroundStyle(selected ? Theme.primaryText : Theme.secondaryText)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(selected ? Theme.cardRaised : Color.clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.cardRaised, lineWidth: selected ? 0 : 1))
+            .background {
+                if selected {
+                    RaisedGloss(shape: Capsule())
+                } else {
+                    RaisedPanel(shape: Capsule())
+                }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -346,12 +356,15 @@ struct LeadsView: View {
             Text("\(counts.agents) agents · \(counts.listings) listings")
             if counts.queued > 0 {
                 Text("·")
-                Text("\(counts.queued) queued").foregroundStyle(Theme.warning)
+                HStack(spacing: 4) {
+                    StatusLight(.attention, size: 6)
+                    Text("\(counts.queued) queued").foregroundStyle(Theme.primaryText)
+                }
             }
             if let fresh = marketList.first(where: { $0.key == appState.leadsMarket })?.newAgents, fresh > 0 {
                 // Brand-new agents (first seen today) in this market.
                 Text("·")
-                Text("+\(fresh) new today").foregroundStyle(Theme.accent)
+                Text("+\(fresh) new today").foregroundStyle(Theme.primaryText)
             }
             Spacer(minLength: 0)
         }
@@ -374,15 +387,13 @@ struct LeadsView: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Text(label)
-                    .font(.headline)
-                    .foregroundStyle(Theme.primaryText)
+                SkeuoSectionHeader(label)
                 Text("\(count)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.tertiaryText)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .background(Theme.cardRaised, in: Capsule())
+                    .background(RecessedWell(shape: Capsule()))
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.bold))
@@ -425,8 +436,7 @@ struct LeadsView: View {
             Button("Try again") {
                 Task { await appState.leads.load(force: true) }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .buttonStyle(.skeuo(prominent: true))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -459,7 +469,7 @@ private struct TopBar<Bar: View>: ViewModifier {
     @ViewBuilder
     private func inset(_ content: Content) -> some View {
         content.safeAreaInset(edge: .top, spacing: 0) {
-            bar().frame(maxWidth: .infinity).background(.bar)
+            bar().frame(maxWidth: .infinity).background(RaisedGloss(shape: Rectangle()))
         }
     }
 }

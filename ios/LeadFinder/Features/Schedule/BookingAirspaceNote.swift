@@ -25,7 +25,7 @@ struct BookingAirspaceNote: View {
                 if !figures(check).isEmpty {
                     Text(figures(check).joined(separator: " · "))
                         .font(.caption)
-                        .foregroundStyle(Theme.warning.opacity(0.75))
+                        .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 22)
                 }
@@ -54,15 +54,15 @@ struct BookingAirspaceNote: View {
     /// check-again button at the end of the line as the web has it.
     private func summaryLine(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 6) {
-            Image(systemName: isControlled ? "exclamationmark.triangle.fill" : "airplane")
-                .font(.subheadline)
+            StatusLight(isControlled ? .attention : .off)
+                .padding(.top, 4)
             Text(text)
                 .font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             checkAgain
         }
-        .foregroundStyle(isControlled ? Theme.warning : Theme.secondaryText)
+        .foregroundStyle(isControlled ? Theme.primaryText : Theme.secondaryText)
     }
 
     /// "FAA map ceiling 400 ft · LAANC available at Portland Intl (PDX)": the
@@ -96,13 +96,13 @@ struct BookingAirspaceNote: View {
         } label: {
             Group {
                 if isChecking {
-                    ProgressView().controlSize(.mini)
+                    ProgressView().controlSize(.mini).tint(Skeuo.ink)
                 } else {
                     Image(systemName: "arrow.clockwise")
                 }
             }
             .font(.caption)
-            .foregroundStyle(Theme.accent)
+            .foregroundStyle(Theme.primaryText)
         }
         .buttonStyle(.plain)
         .disabled(isChecking)
@@ -113,7 +113,7 @@ struct BookingAirspaceNote: View {
         Link(destination: url) {
             Text(title)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(Theme.primaryText)
         }
     }
 

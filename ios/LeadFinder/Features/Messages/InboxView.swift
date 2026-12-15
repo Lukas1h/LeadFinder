@@ -21,7 +21,7 @@ struct InboxView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationDestination(for: InboxRoute.self) { route in
             switch route {
             case .cold: ColdConversationsView()
@@ -55,9 +55,9 @@ struct InboxView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "snowflake")
                             .font(.callout)
-                            .foregroundStyle(Theme.slate)
+                            .foregroundStyle(Theme.secondaryText)
                             .frame(width: 40, height: 40)
-                            .background(Theme.cardRaised, in: Circle())
+                            .background(RecessedWell(shape: Circle()))
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Cold & declined agents")
                                 .font(.subheadline.weight(.semibold))
@@ -72,7 +72,7 @@ struct InboxView: View {
                             .foregroundStyle(Theme.tertiaryText)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(Theme.cardRaised, in: Capsule())
+                            .background(RecessedWell(shape: Capsule()))
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(Theme.tertiaryText)
@@ -92,7 +92,7 @@ struct InboxView: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(Array(inbox.conversations.enumerated()), id: \.element.id) { offset, conversation in
-                            if offset > 0 { Divider().overlay(Theme.hairline).padding(.leading, 64) }
+                            if offset > 0 { SkeuoDivider().padding(.leading, 64) }
                             NavigationLink(value: InboxRoute.thread(
                                 line: conversation.lineId,
                                 handle: conversation.handle,
@@ -136,7 +136,7 @@ struct ColdConversationsView: View {
                 if let cold, !cold.recent.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(cold.recent.enumerated()), id: \.element.id) { offset, conversation in
-                            if offset > 0 { Divider().overlay(Theme.hairline).padding(.leading, 64) }
+                            if offset > 0 { SkeuoDivider().padding(.leading, 64) }
                             NavigationLink(value: InboxRoute.thread(
                                 line: conversation.lineId,
                                 handle: conversation.handle,
@@ -168,7 +168,7 @@ struct ColdConversationsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle(cold.map { "Cold & declined · \($0.count)" } ?? "Cold & declined agents")
         .titleDisplay(.inline)
         .refreshable { await appState.inbox.refresh() }
@@ -201,7 +201,7 @@ struct ConversationRow: View {
                     Spacer(minLength: 0)
                     Text(DateFormatting.relative(date))
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(isUnread ? Theme.accent : Theme.tertiaryText)
+                        .foregroundStyle(isUnread ? Theme.primaryText : Theme.tertiaryText)
                 }
                 HStack(alignment: .top, spacing: 6) {
                     Text(preview)
@@ -213,11 +213,11 @@ struct ConversationRow: View {
                     if isUnread {
                         Text("\(unread)")
                             .font(.caption2.weight(.bold).monospacedDigit())
-                            .foregroundStyle(Theme.background)
+                            .foregroundStyle(Theme.primaryText)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
                             .frame(minWidth: 18)
-                            .background(Theme.accent, in: Capsule())
+                            .background(RaisedGloss(shape: Capsule()))
                     }
                 }
             }
@@ -240,7 +240,7 @@ struct InitialsCircle: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(Theme.cardRaised)
+            RaisedGloss(shape: Circle())
             if initials.isEmpty {
                 Image(systemName: "person.fill")
                     .font(.system(size: size * 0.4))

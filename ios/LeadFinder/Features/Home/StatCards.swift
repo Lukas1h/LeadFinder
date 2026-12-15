@@ -15,15 +15,8 @@ struct StatTile: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(Theme.secondaryText)
-            Text(value)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Theme.primaryText)
-                .minimumScaleFactor(0.7)
-                .lineLimit(1)
+        VStack(alignment: .leading, spacing: 4) {
+            SkeuoStat(label, value: value, size: 20)
             Text(sub)
                 .font(.caption2)
                 .foregroundStyle(Theme.tertiaryText)
@@ -54,7 +47,7 @@ struct GoalCard: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Theme.cardRaised)
                         Capsule()
-                            .fill(Theme.emerald)
+                            .fill(Theme.primaryText)
                             .frame(width: proxy.size.width * progress)
                     }
                 }
@@ -101,6 +94,7 @@ struct GoalCard: View {
                     )
                 }
             }
+            .skeuoWell(padding: 14)
 
             if let note = goal.note?.nilIfBlank {
                 Text(note)
@@ -108,7 +102,7 @@ struct GoalCard: View {
                     .foregroundStyle(Theme.tertiaryText)
                     .padding(.top, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .top) { Divider().overlay(Theme.cardRaised) }
+                    .overlay(alignment: .top) { SkeuoDivider() }
             }
         }
         .card(padding: 14)
@@ -143,13 +137,14 @@ struct OutreachStatsCard: View {
                         "\(stats.revenue.currencyString) revenue"
                     )
                 }
+                .skeuoWell(padding: 14)
 
                 if !shown.isEmpty {
-                    Divider().overlay(Theme.cardRaised)
+                    SkeuoDivider()
                     templateTable(shown)
                 }
 
-                Divider().overlay(Theme.cardRaised)
+                SkeuoDivider()
                 ReplyByDayChart(buckets: stats.byDay.sms)
             }
             .card(padding: 14)
@@ -209,8 +204,6 @@ struct OutreachStatsCard: View {
     }
 
     private func header(_ title: String) -> some View {
-        Text(title)
-            .font(.caption)
-            .foregroundStyle(Theme.secondaryText)
+        Text(title).skeuoLabel()
     }
 }

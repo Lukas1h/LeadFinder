@@ -120,7 +120,7 @@ struct ContactSheet: View {
                 .padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Theme.background)
+            .skeuoBackground()
             .safeAreaInset(edge: .bottom) { sendBar }
             .navigationTitle("Text \(firstName)")
             .titleDisplay(.inline)
@@ -190,9 +190,9 @@ struct ContactSheet: View {
             .font(.subheadline.weight(selected ? .semibold : .regular))
             .padding(.horizontal, 14)
             .frame(height: 34)
-            .background(selected ? Theme.accent.opacity(0.18) : Theme.card, in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? Theme.accent.opacity(0.6) : Theme.border, lineWidth: 1))
-            .foregroundStyle(selected ? Theme.accent : Theme.secondaryText)
+            .background(RaisedGloss(shape: Capsule()))
+            .overlay(Capsule().strokeBorder(selected ? Skeuo.ink.opacity(0.55) : Color.clear, lineWidth: 1))
+            .foregroundStyle(selected ? Theme.primaryText : Theme.secondaryText)
         }
         .buttonStyle(.plain)
     }
@@ -207,10 +207,10 @@ struct ContactSheet: View {
             .focused($focus, equals: .message)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 12, style: .continuous)))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(focus == .message ? Theme.accent.opacity(0.5) : Theme.border, lineWidth: 1)
+                    .strokeBorder(focus == .message ? Skeuo.ink.opacity(0.35) : Color.clear, lineWidth: 1)
             )
             .overlay {
                 if isDrafting {
@@ -237,11 +237,7 @@ struct ContactSheet: View {
                     .onSubmit { Task { await draft() } }
                     .padding(.horizontal, 12)
                     .frame(height: 40)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Theme.border, lineWidth: 1)
-                    )
+                    .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
 
                 Button {
                     Task { await draft() }
@@ -250,8 +246,8 @@ struct ContactSheet: View {
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 12)
                         .frame(height: 40)
-                        .background(Theme.violet.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .foregroundStyle(Theme.violet)
+                        .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
+                        .foregroundStyle(Theme.primaryText)
                 }
                 .buttonStyle(.plain)
                 .disabled(isDrafting)
@@ -306,14 +302,14 @@ struct ContactSheet: View {
                         .font(.title3)
                         .foregroundStyle(Theme.primaryText)
                         .frame(width: 52, height: 52)
-                        .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
                 }
             }
 
             Button(action: presentComposer) {
                 HStack(spacing: 8) {
                     if isRecording {
-                        ProgressView().tint(Theme.background)
+                        ProgressView().tint(Skeuo.ink)
                     } else {
                         Image(systemName: "message.fill")
                     }
@@ -322,8 +318,8 @@ struct ContactSheet: View {
                 .font(.headline)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
-                .background(canSend ? Theme.accent : Theme.cardRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .foregroundStyle(canSend ? Theme.background : Theme.tertiaryText)
+                .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
+                .foregroundStyle(canSend ? Theme.primaryText : Theme.tertiaryText)
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
@@ -331,7 +327,7 @@ struct ContactSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 6)
-        .background(Theme.background)
+        .background(RaisedGloss(shape: Rectangle()))
     }
 
     // MARK: - State

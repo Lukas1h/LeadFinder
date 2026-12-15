@@ -91,7 +91,7 @@ struct BookingDetailView: View {
         #if DEBUG
         .defaultScrollAnchor(DebugLaunchArguments.scrollsToBottom ? .bottom : nil)
         #endif
-        .background(Theme.background)
+        .skeuoBackground()
         .sheet(item: $openContact) { AgentDirectoryDetail(agent: $0) }
     }
 
@@ -163,18 +163,11 @@ struct BookingDetailView: View {
             Task { await action() }
         } label: {
             Label(title, systemImage: symbol)
-                .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(
-                    prominent ? Theme.accent : Theme.cardRaised,
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-                .foregroundStyle(prominent ? Theme.background : Theme.primaryText)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.skeuo(prominent: prominent))
     }
 
     private func run(_ work: () async throws -> Void) async {
@@ -203,7 +196,7 @@ struct BookingDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(booking.addressLine.isEmpty ? "No address on file" : booking.addressLine)
                 .font(.title3.weight(.bold))
-                .foregroundStyle(Theme.primaryText)
+                .embossed()
 
             Label(BookingFormat.jobLine(booking), systemImage: "calendar")
                 .font(.subheadline)
@@ -237,8 +230,8 @@ struct BookingDetailView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 9)
-                                .background(Theme.accent.opacity(0.18), in: Capsule())
-                                .foregroundStyle(Theme.accent)
+                                .background(RaisedGloss(shape: Capsule()))
+                                .foregroundStyle(Theme.primaryText)
                         }
                         .buttonStyle(.plain)
                     }
@@ -256,16 +249,12 @@ struct BookingDetailView: View {
     /// Lukas needs the code on site, so it gets more than a footnote.
     private func lockboxBanner(_ code: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "key.fill")
-                .font(.subheadline)
+            StatusLight(.attention)
             Text("Lockbox \(code)")
                 .font(.headline)
         }
-        .foregroundStyle(Theme.warning)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Theme.warning.opacity(0.14), in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.warning.opacity(0.35), lineWidth: 0.5))
+        .foregroundStyle(Theme.primaryText)
+        .skeuoWell(padding: 8)
     }
 
     // MARK: - Contact
@@ -327,7 +316,7 @@ struct BookingDetailView: View {
                     Link(destination: telURL) {
                         Label(phone, systemImage: "phone.fill")
                             .font(.subheadline)
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(Theme.primaryText)
                     }
                 } else {
                     Text(phone)
@@ -368,9 +357,7 @@ struct BookingDetailView: View {
                 }
             }
             if !booking.lineItems.isEmpty {
-                Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(height: 1)
+                SkeuoDivider()
             }
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("Total")
@@ -390,7 +377,7 @@ struct BookingDetailView: View {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(BookingFormat.price(booking.revenue))
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.emerald)
+                            .foregroundStyle(Theme.primaryText)
                         Text("of \(BookingFormat.price(booking.total)) billed")
                             .font(.caption)
                             .foregroundStyle(Theme.tertiaryText)
@@ -436,10 +423,7 @@ struct BookingDetailView: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(Theme.tertiaryText)
-            .kerning(0.6)
+        SkeuoSectionHeader(text)
     }
 
     // MARK: - Time & money and status flags
@@ -484,8 +468,8 @@ struct BookingDetailView: View {
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(Theme.accent.opacity(0.18), in: Capsule())
-                .foregroundStyle(Theme.accent)
+                .background(RaisedGloss(shape: Capsule()))
+                .foregroundStyle(Theme.primaryText)
         }
     }
 

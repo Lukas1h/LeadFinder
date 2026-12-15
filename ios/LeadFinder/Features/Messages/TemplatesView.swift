@@ -33,15 +33,14 @@ struct TemplatesView: View {
                 VStack(spacing: 14) {
                     EmptyStateView(icon: "wifi.exclamationmark", title: "Couldn't load templates", message: error)
                     Button("Try again") { Task { await load() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
+                        .buttonStyle(.skeuo(prominent: true))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle("Templates")
         .titleDisplay(.inline)
         .task { await load() }
@@ -53,7 +52,7 @@ struct TemplatesView: View {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(Theme.danger)
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
             }
             ForEach(Self.sections, id: \.category) { section in
                 let rows = presets
@@ -65,20 +64,22 @@ struct TemplatesView: View {
                         return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
                     }
                 if !rows.isEmpty {
-                    Section(section.title) {
+                    Section {
                         ForEach(rows) { preset in
                             NavigationLink {
                                 TemplateEditor(preset: preset, all: presets) { await load() }
                             } label: {
                                 TemplateRow(preset: preset)
                             }
-                            .listRowBackground(Theme.card)
+                            .skeuoRow()
                         }
+                    } header: {
+                        SkeuoSectionHeader(section.title)
                     }
                 }
             }
         }
-        .scrollContentBackground(.hidden)
+        .skeuoList()
         .refreshable { await load() }
     }
 
@@ -205,18 +206,19 @@ struct TemplateEditor: View {
                         .font(.footnote)
                         .foregroundStyle(Theme.danger)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
             }
 
             Section {
                 TextField("Name", text: $name)
                 Toggle("Enabled", isOn: $enabled)
+                    .toggleStyle(.skeuo)
             } footer: {
                 if preset.quickActionOnly {
                     Text("Only ever a quick action: it's offered on a sent message once it's switched on, never in a send dialog.")
                 }
             }
-            .listRowBackground(Theme.card)
+            .skeuoRow()
 
             if !preset.aiGenerated {
                 ForEach($variants) { $variant in
@@ -239,7 +241,7 @@ struct TemplateEditor: View {
                 } footer: {
                     Text("{agent_name}, {address} and {city} are filled in for each agent and listing.")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
             }
 
             if !isEmail {
@@ -251,8 +253,7 @@ struct TemplateEditor: View {
             attachmentsSection
         }
         .reorderMode($isReordering)
-        .scrollContentBackground(.hidden)
-        .background(Theme.background)
+        .skeuoList()
         .tint(Theme.accent)
         .navigationTitle(preset.name)
         .titleDisplay(.inline)
@@ -303,7 +304,7 @@ struct TemplateEditor: View {
 
     /// A variant's wording: its first text, then every text after it.
     private func variantSection(_ variant: Binding<VariantDraft>) -> some View {
-        Section(variant.wrappedValue.isNew ? "New variant" : "Variant \(variant.wrappedValue.label)") {
+        Section {
             TextField("Label", text: variant.label)
             if isEmail {
                 TextField("Subject", text: variant.subject)
@@ -324,9 +325,12 @@ struct TemplateEditor: View {
                 }
             } else {
                 Toggle("In the rotation", isOn: variant.enabled)
+                    .toggleStyle(.skeuo)
             }
+        } header: {
+            SkeuoSectionHeader(variant.wrappedValue.isNew ? "New variant" : "Variant \(variant.wrappedValue.label)")
         }
-        .listRowBackground(Theme.card)
+        .skeuoRow()
     }
 
     private func messageRow(_ variant: Binding<VariantDraft>, at index: Int) -> some View {
@@ -361,7 +365,7 @@ struct TemplateEditor: View {
                 let other = all.first { $0.id == id }
                 HStack(spacing: 8) {
                     Image(systemName: other?.channel == "email" ? "envelope" : "message")
-                        .foregroundStyle(Theme.accent)
+                        .foregroundStyle(Theme.secondaryText)
                         .frame(width: 22)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(other?.name ?? "Removed template")
@@ -396,7 +400,7 @@ struct TemplateEditor: View {
             }
         } header: {
             HStack {
-                Text("Quick actions")
+                SkeuoSectionHeader("Quick actions")
                 Spacer()
                 if quickActionIds.count > 1 {
                     Button(isReordering ? "Done" : "Reorder") {
@@ -409,7 +413,7 @@ struct TemplateEditor: View {
         } footer: {
             Text("The buttons on a message sent from this template, in this order.")
         }
-        .listRowBackground(Theme.card)
+        .skeuoRow()
     }
 
     // MARK: - Attachments
@@ -419,7 +423,7 @@ struct TemplateEditor: View {
             ForEach(attachments) { attachment in
                 HStack(spacing: 8) {
                     Image(systemName: attachment.symbol)
-                        .foregroundStyle(Theme.accent)
+                        .foregroundStyle(Theme.secondaryText)
                         .frame(width: 22)
                     Text(attachment.filename)
                         .foregroundStyle(Theme.primaryText)
@@ -456,13 +460,13 @@ struct TemplateEditor: View {
                 }
             }
         } header: {
-            Text("Attachments")
+            SkeuoSectionHeader("Attachments")
         } footer: {
             Text(isEmail
                 ? "Sent with the email. Photos are shrunk to fit; other files can be 4 MB at most."
                 : "Put in the text with the message. Photos are shrunk to fit; other files can be 4 MB at most.")
         }
-        .listRowBackground(Theme.card)
+        .skeuoRow()
     }
 
     private func addPhotos(_ items: [PhotosPickerItem]) async {

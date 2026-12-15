@@ -100,7 +100,7 @@ struct ExpenseFormSheet: View {
                     TextField("What it was (Drone motor arm)", text: $description)
                     TextField("Where (Amazon)", text: $vendor)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section {
                     Picker("Category", selection: $category) {
@@ -124,13 +124,15 @@ struct ExpenseFormSheet: View {
                 } footer: {
                     if let hint = categoryInfo?.hint?.nilIfBlank { Text(hint) }
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section {
                     Toggle("Yearly charge (spread over 12 months)", isOn: $yearly)
+                        .toggleStyle(.skeuo)
                     Toggle("Paid on a personal card", isOn: $paidPersonally)
+                        .toggleStyle(.skeuo)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section("Linked to") {
                     Picker("For a job", selection: $bookingId) {
@@ -146,17 +148,17 @@ struct ExpenseFormSheet: View {
                         }
                     }
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section("Notes") {
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(2...)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 if let error {
                     Section { Text(error).font(.caption).foregroundStyle(Theme.danger) }
-                        .listRowBackground(Theme.card)
+                        .skeuoRow()
                 }
 
                 if isEditing {
@@ -165,11 +167,10 @@ struct ExpenseFormSheet: View {
                     } footer: {
                         Text("Deletes its receipt too.")
                     }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .skeuoList()
             .tint(Theme.accent)
             .navigationTitle(isEditing ? "Edit expense" : "Add an expense")
             .titleDisplay(.inline)
@@ -288,7 +289,7 @@ struct ExpenseFormSheet: View {
                 Text("Photograph the receipt and it fills itself in.")
             }
         }
-        .listRowBackground(Theme.card)
+        .skeuoRow()
     }
 
     @ViewBuilder
@@ -537,7 +538,7 @@ struct ReceiptViewer: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.background)
+            .skeuoBackground()
             .navigationTitle(expense.receiptNumber.map { "Receipt #\($0)" } ?? "Receipt")
             .titleDisplay(.inline)
             .toolbar {

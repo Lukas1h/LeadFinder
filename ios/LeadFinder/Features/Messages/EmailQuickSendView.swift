@@ -47,7 +47,7 @@ struct EmailQuickSendView: View {
                 .padding(16)
             }
             .safeAreaInset(edge: .bottom) { buttons }
-            .background(Theme.background)
+            .skeuoBackground()
             .navigationTitle(action.name)
             .titleDisplay(.inline)
             .toolbar {
@@ -81,7 +81,7 @@ struct EmailQuickSendView: View {
                     if let pasted = Platform.pasteboardString, let found = Self.firstEmail(in: pasted) { typedEmail = found }
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(Theme.primaryText)
                 .buttonStyle(.plain)
             }
             .card()
@@ -112,14 +112,14 @@ struct EmailQuickSendView: View {
             VStack(alignment: .leading, spacing: 8) {
                 field("To", p.to)
                 field("Subject", p.subject)
-                Divider()
+                SkeuoDivider()
                 Text(p.body)
                     .font(.footnote)
                     .foregroundStyle(Theme.primaryText)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !p.attachments.isEmpty || p.inlinePhotos > 0 {
-                    Divider()
+                    SkeuoDivider()
                     if !p.attachments.isEmpty {
                         Label(p.attachments.joined(separator: " · "), systemImage: "paperclip")
                             .font(.footnote).foregroundStyle(Theme.secondaryText)
@@ -167,7 +167,7 @@ struct EmailQuickSendView: View {
             Button { Task { await primary() } } label: {
                 HStack(spacing: 8) {
                     if working {
-                        ProgressView().controlSize(.small).tint(Theme.background)
+                        ProgressView().controlSize(.small).tint(Skeuo.ink)
                     } else if step == .preview {
                         Image(systemName: "paperplane.fill")
                     }
@@ -176,8 +176,8 @@ struct EmailQuickSendView: View {
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
-                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .foregroundStyle(Theme.background)
+                .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 12, style: .continuous)))
+                .foregroundStyle(Theme.primaryText)
                 .opacity(primaryEnabled ? 1 : 0.4)
             }
             .buttonStyle(.plain)
@@ -186,7 +186,7 @@ struct EmailQuickSendView: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .background(Theme.background)
+        .background(RaisedGloss(shape: Rectangle()))
     }
 
     private func secondary(_ title: String, _ icon: String, _ run: @escaping () -> Void) -> some View {
@@ -195,7 +195,7 @@ struct EmailQuickSendView: View {
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
-                .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 12, style: .continuous)))
                 .foregroundStyle(Theme.primaryText)
         }
         .buttonStyle(.plain)

@@ -46,7 +46,7 @@ struct ConversationView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .navigationTitle(title)
         .titleDisplay(.inline)
@@ -83,8 +83,7 @@ struct ConversationView: View {
                     .foregroundStyle(Theme.primaryText)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
-                    .background(Theme.cardRaised, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 0.5))
+                    .background(RaisedGloss(shape: Capsule()))
                     .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -465,10 +464,9 @@ struct ConversationView: View {
                     Button { quickSheet = .list } label: {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(thread.quickActions.isEmpty ? Theme.tertiaryText : Theme.accent)
+                            .foregroundStyle(thread.quickActions.isEmpty ? Theme.tertiaryText : Theme.primaryText)
                             .frame(width: 34, height: 34)
-                            .background(Theme.card, in: Circle())
-                            .overlay(Circle().strokeBorder(Theme.border, lineWidth: 0.5))
+                            .background(RaisedGloss(shape: Circle()))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Quick actions")
@@ -481,20 +479,19 @@ struct ConversationView: View {
                     .focused($composerFocused)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 19, style: .continuous)
-                            .strokeBorder(Theme.border, lineWidth: 0.5)
-                    )
+                    .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 19, style: .continuous)))
                 Button(action: send) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Theme.background)
+                        .foregroundStyle(trimmedDraft.isEmpty || store.isSending ? Theme.tertiaryText : Theme.primaryText)
                         .frame(width: 34, height: 34)
-                        .background(
-                            trimmedDraft.isEmpty || store.isSending ? Theme.tertiaryText : Theme.accent,
-                            in: Circle()
-                        )
+                        .background {
+                            if trimmedDraft.isEmpty || store.isSending {
+                                RecessedWell(shape: Circle())
+                            } else {
+                                RaisedGloss(shape: Circle())
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .disabled(trimmedDraft.isEmpty || store.isSending || thread == nil)
@@ -504,7 +501,7 @@ struct ConversationView: View {
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 8)
-        .background(.bar)
+        .background(RaisedGloss(shape: Rectangle()))
     }
 
     private func send() {
@@ -542,8 +539,9 @@ private struct AutoReplyCard: View {
             }
         case .flagged:
             HStack(alignment: .firstTextBaseline, spacing: 8) {
+                StatusLight(.attention)
                 Image(systemName: "exclamationmark.bubble.fill")
-                    .foregroundStyle(Theme.warning)
+                    .foregroundStyle(Theme.secondaryText)
                 (Text("Needs you: ").fontWeight(.semibold)
                     + Text(run.flagReason?.nilIfBlank ?? "the auto reply couldn't decide"))
                     .font(.footnote)
@@ -555,12 +553,7 @@ private struct AutoReplyCard: View {
                     .buttonStyle(.plain)
                     .disabled(isBusy)
             }
-            .padding(10)
-            .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Theme.warning.opacity(0.35), lineWidth: 0.5)
-            )
+            .skeuoWell()
         case .awaitingApproval:
             if let chosen = run.chosen {
                 awaiting(chosen)
@@ -604,20 +597,14 @@ private struct AutoReplyCard: View {
                         .foregroundStyle(Theme.primaryText)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .background(Theme.cardRaised, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 0.5))
+                        .background(RaisedGloss(shape: Capsule()))
                 }
                 .buttonStyle(.plain)
             }
             .disabled(isBusy)
             .opacity(isBusy ? 0.6 : 1)
         }
-        .padding(12)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Theme.border, lineWidth: 0.5)
-        )
+        .card(padding: 12)
     }
 
     /// " · Today 3:42 PM", or the full day-time when it isn't today.
@@ -657,29 +644,23 @@ private struct AutoReplyCard: View {
                         .foregroundStyle(Theme.primaryText)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .background(Theme.cardRaised, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 0.5))
+                        .background(RaisedGloss(shape: Capsule()))
                 }
                 .buttonStyle(.plain)
                 Button(action: approve) {
                     Text("Approve")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.background)
+                        .foregroundStyle(Theme.primaryText)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .background(Theme.accent, in: Capsule())
+                        .background(RaisedGloss(shape: Capsule()))
                 }
                 .buttonStyle(.plain)
             }
             .disabled(isBusy)
             .opacity(isBusy ? 0.6 : 1)
         }
-        .padding(12)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Theme.border, lineWidth: 0.5)
-        )
+        .card(padding: 12)
     }
 
     @ViewBuilder
@@ -693,7 +674,7 @@ private struct AutoReplyCard: View {
                         .foregroundStyle(Theme.primaryText)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
-                        .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
                         .textSelection(.enabled)
                 }
             }
@@ -713,7 +694,7 @@ private struct AutoReplyCard: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 12, style: .continuous)))
         case "wait":
             Label("Waits \(step.minutes ?? 0) min", systemImage: "clock")
                 .font(.caption)
@@ -777,7 +758,7 @@ struct BubbleView: View {
             components.queryItems = [URLQueryItem(name: "to", value: email)]
             attributed[lower..<upper].link = components.url
             attributed[lower..<upper].underlineStyle = .single
-            attributed[lower..<upper].foregroundColor = outgoing ? Theme.background : Theme.accent
+            attributed[lower..<upper].foregroundColor = Theme.primaryText
         }
         return attributed
     }
@@ -794,19 +775,22 @@ struct BubbleView: View {
             if outgoing { Spacer(minLength: 56) }
             Text(linkedText)
                 .font(.body)
-                .foregroundStyle(outgoing ? Theme.background : Theme.primaryText)
+                .foregroundStyle(Theme.primaryText)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 8)
-                .background(
-                    outgoing ? Theme.accent : Theme.cardRaised,
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                )
+                .background {
+                    if outgoing {
+                        RaisedGloss(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    } else {
+                        RecessedWell(shape: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                }
                 .opacity(bubble.isWaiting ? 0.6 : 1)
                 .overlay(alignment: .bottomTrailing) {
                     if bubble.didFail {
                         Image(systemName: "exclamationmark.circle.fill")
                             .foregroundStyle(Theme.danger)
-                            .background(Circle().fill(Theme.background))
+                            .background(RecessedWell(shape: Circle()))
                             .offset(x: 6, y: 4)
                     }
                 }
@@ -877,7 +861,7 @@ struct PendingMessageBubble: View {
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 8)
-        .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 18, style: .continuous)))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(

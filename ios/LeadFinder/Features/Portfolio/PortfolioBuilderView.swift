@@ -171,7 +171,7 @@ struct PortfolioBuilderView: View {
                     form
                 }
             }
-            .background(Theme.background)
+            .skeuoBackground()
             .navigationTitle(isDraft ? "Edit portfolio" : editing ? "Edit link" : "New link")
             .titleDisplay(.inline)
             .toolbar {
@@ -209,7 +209,7 @@ struct PortfolioBuilderView: View {
                         .font(.footnote)
                         .foregroundStyle(Theme.secondaryText)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
             }
             Section {
                 field("First name", $draft.firstName, "Sarah")
@@ -220,7 +220,7 @@ struct PortfolioBuilderView: View {
             } footer: {
                 Text("First name is the \u{201C}Thanks for taking a look, ___\u{201D} sign-off (blank hides it). Area is \u{201C}Real estate photo & video in ___\u{201D}. Brokerage is only in the prefilled \u{201C}Book a shoot\u{201D} text.")
             }
-            .listRowBackground(Theme.card)
+            .skeuoRow()
 
             listingsSection
             videoSection
@@ -228,16 +228,18 @@ struct PortfolioBuilderView: View {
 
             Section {
                 Toggle("Show \u{201C}Featured in the Eugene Tour of Homes\u{201D}", isOn: $draft.showTourOfHomes)
+                    .toggleStyle(.skeuo)
                 Toggle("Show the $50-off first shoot offer", isOn: $draft.showOffer)
+                    .toggleStyle(.skeuo)
             }
-            .listRowBackground(Theme.card)
+            .skeuoRow()
 
             if let error {
                 Section { Text(error).font(.caption).foregroundStyle(Theme.danger) }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
             }
         }
-        .scrollContentBackground(.hidden)
+        .skeuoList()
         .scrollDismissesKeyboard(.interactively)
         .tint(Theme.accent)
     }
@@ -304,7 +306,7 @@ struct PortfolioBuilderView: View {
         } footer: {
             if draft.agent == nil { Text("Optional, but it's what fills in the rest, and lets you see who opened it.") }
         }
-        .listRowBackground(Theme.card)
+        .skeuoRow()
         .task(id: query) { await searchAgents() }
     }
 
@@ -391,7 +393,7 @@ struct PortfolioBuilderView: View {
         } footer: {
             Text("Your finished jobs; none = the section is hidden. Each card's photos are 10 from across that job's gallery, front exterior first. Swipe one to remove it.")
         }
-        .listRowBackground(Theme.card)
+        .skeuoRow()
         .task(id: jobQuery) {
             let text = jobQuery.trimmingCharacters(in: .whitespaces)
             guard text.count >= 2 else {
@@ -428,7 +430,7 @@ struct PortfolioBuilderView: View {
                 ForEach(catalog?.videos ?? []) { Text($0.title).tag($0.key) }
             }
         }
-        .listRowBackground(Theme.card)
+        .skeuoRow()
     }
 
     /// A plain grid rather than a lazy one: a lazy grid inside a Form row
@@ -451,7 +453,7 @@ struct PortfolioBuilderView: View {
         } header: {
             Text("Lead photo (first in the grid)")
         }
-        .listRowBackground(Theme.card)
+        .skeuoRow()
     }
 
     private func leadPhotoTile(_ photo: PortfolioCatalog.Photo) -> some View {
@@ -545,7 +547,7 @@ struct PortfolioBuilderView: View {
                 .textSelection(.enabled)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
             HStack(spacing: 10) {
                 Button {
                     Platform.copy(saved.url)
@@ -565,7 +567,7 @@ struct PortfolioBuilderView: View {
                     Label("Preview", systemImage: "eye").frame(maxWidth: .infinity)
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.skeuo)
             if let id = saved.id, let agent, agent.phone?.nilIfBlank != nil {
                 Button { Task { await textIt(id) } } label: {
                     HStack(spacing: 8) {
@@ -574,14 +576,20 @@ struct PortfolioBuilderView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.skeuo(prominent: true))
                 .disabled(texting)
                 Text("Sends the Portfolio link template's two texts, then logs it in their history.")
                     .font(.caption)
                     .foregroundStyle(Theme.tertiaryText)
             }
             if let textNote {
-                Text(textNote).font(.footnote).foregroundStyle(Theme.positive)
+                Label {
+                    Text(textNote)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.primaryText)
+                } icon: {
+                    StatusLight(.ok)
+                }
             }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Theme.danger)

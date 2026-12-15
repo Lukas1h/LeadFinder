@@ -48,7 +48,7 @@ struct PortfolioQuickSendView: View {
             .safeAreaInset(edge: .bottom) {
                 if draft != nil { buttons }
             }
-            .background(Theme.background)
+            .skeuoBackground()
             .navigationTitle("Create portfolio")
             .titleDisplay(.inline)
             .toolbar {
@@ -81,27 +81,20 @@ struct PortfolioQuickSendView: View {
                     Label("Edit", systemImage: "slider.horizontal.3")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(Theme.primaryText)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.skeuo)
                 .frame(maxWidth: 120)
                 .disabled(working)
 
                 Button { Task { await send() } } label: {
                     HStack(spacing: 8) {
-                        if working { ProgressView().controlSize(.small).tint(Theme.background) } else { Image(systemName: "paperplane.fill") }
+                        if working { ProgressView().controlSize(.small).tint(Skeuo.well) } else { Image(systemName: "paperplane.fill") }
                         Text("Send")
                     }
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(Theme.background)
-                    .opacity(hasPhone ? 1 : 0.4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.skeuo(prominent: true))
                 .disabled(working || !hasPhone)
             }
             Text(hasPhone
@@ -115,7 +108,7 @@ struct PortfolioQuickSendView: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .background(Theme.background)
+        .background(RaisedGloss(shape: Rectangle()))
     }
 
     // MARK: - Loading and sending

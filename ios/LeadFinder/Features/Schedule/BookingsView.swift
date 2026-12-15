@@ -22,10 +22,10 @@ struct BookingsView: View {
             } else if appState.bookings.error != nil {
                 loadFailure
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().tint(Skeuo.ink).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle(title)
         .task { await appState.bookings.load() }
         .toolbar {
@@ -74,9 +74,7 @@ struct BookingsView: View {
                         ForEach(sections) { section in
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(spacing: 8) {
-                                    Text(section.title)
-                                        .font(.headline)
-                                        .foregroundStyle(Theme.primaryText)
+                                    SkeuoSectionHeader(section.title)
                                     BadgeChip(text: "\(section.bookings.count)", tint: Theme.secondaryText)
                                     Spacer(minLength: 0)
                                     Text(section.totalLabel)
@@ -124,8 +122,7 @@ struct BookingsView: View {
             Button("Try again") {
                 Task { await appState.bookings.load(force: true) }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .buttonStyle(.skeuo(prominent: true))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -260,7 +257,7 @@ struct BookingStatsView: View {
             )
             StatTile("Outstanding", owed.currencyString, "\(outstanding.count) invoice\(outstanding.count == 1 ? "" : "s") out")
         }
-        .card(padding: 14)
+        .skeuoWell(padding: 14)
     }
 
     private static func jobs(_ n: Int) -> String {

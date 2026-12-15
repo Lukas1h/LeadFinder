@@ -76,25 +76,31 @@ struct BookingEditSheet: View {
         NavigationStack {
             Form {
                 if !hasListing {
-                    Section("Where") {
+                    Section {
                         TextField("Street address", text: $address)
                             .contentType(.streetAddress)
                         TextField("City", text: $city)
                         TextField("State", text: $state)
                             .autocapitalization(.characters)
+                    } header: {
+                        SkeuoSectionHeader("Where")
                     }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
                 }
 
-                Section("When") {
+                Section {
                     Toggle("Has a date", isOn: $hasDate.animation())
+                        .toggleStyle(.skeuo)
                     if hasDate {
                         DatePicker("Job", selection: $jobDate)
                     }
                     Toggle("Date is tentative", isOn: $dateTentative)
+                        .toggleStyle(.skeuo)
                     TextField("Lockbox code", text: $lockbox)
+                } header: {
+                    SkeuoSectionHeader("When")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section {
                     TextField("Name", text: $contactName)
@@ -103,13 +109,13 @@ struct BookingEditSheet: View {
                         .keyboard(.phone)
                         .contentType(.phone)
                 } header: {
-                    Text("Contact")
+                    SkeuoSectionHeader("Contact")
                 } footer: {
                     Text("Matched to an agent by phone number.")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
-                Section("Line items") {
+                Section {
                     ForEach($items) { $item in
                         HStack(spacing: 10) {
                             TextField("Description", text: $item.description)
@@ -133,40 +139,44 @@ struct BookingEditSheet: View {
                             Text(total.currencyString).fontWeight(.semibold)
                         }
                     }
+                } header: {
+                    SkeuoSectionHeader("Line items")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
-                Section("Notes") {
+                Section {
                     TextField("Internal notes (never on the invoice)", text: $notes, axis: .vertical)
                         .lineLimit(2...)
                     TextField("Note for the invoice", text: $invoiceNote, axis: .vertical)
                         .lineLimit(2...)
+                } header: {
+                    SkeuoSectionHeader("Notes")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 if booking != nil {
                     Section {
                         Toggle("Showcase", isOn: $showcase)
-                            .tint(Theme.accent)
+                            .toggleStyle(.skeuo)
                     } footer: {
                         Text("Nice shoot you're happy to show other agents. Cold follow-ups near it offer to share pics from it.")
                     }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
 
                     Section {
                         TextField("Dropbox folder link", text: $dropboxFolderLink)
                             .autocapitalization(.never)
                             .autocorrectionDisabled()
                         Toggle("Staging requests", isOn: $stagingRequests)
-                            .tint(Theme.accent)
+                            .toggleStyle(.skeuo)
                         Toggle("Hide pay online", isOn: $hidePayOnline)
-                            .tint(Theme.accent)
+                            .toggleStyle(.skeuo)
                     } header: {
-                        Text("Client gallery")
+                        SkeuoSectionHeader("Client gallery")
                     } footer: {
                         Text("Staging requests shows the gallery's \"Request virtual staging\" button. Hide pay online drops \"Pay online\" from the gallery and invoice.")
                     }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
                 }
 
                 if isCompleted {
@@ -177,16 +187,16 @@ struct BookingEditSheet: View {
                         decimalField("Editing hours", $editingHours)
                         decimalField("Logistics hours", $logisticsHours)
                     } header: {
-                        Text("Hours")
+                        SkeuoSectionHeader("Hours")
                     } footer: {
                         Text("Driving and costs come from the trip and expenses logged for this job.")
                     }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
                 }
 
                 if let error {
                     Section { Text(error).font(.caption).foregroundStyle(Theme.danger) }
-                        .listRowBackground(Theme.card)
+                        .skeuoRow()
                 }
 
                 if booking != nil {
@@ -195,11 +205,10 @@ struct BookingEditSheet: View {
                     } footer: {
                         Text("Removes the job and its line items.")
                     }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .skeuoList()
             .tint(Theme.accent)
             .navigationTitle(booking == nil ? "New booking" : "Edit booking")
             .titleDisplay(.inline)

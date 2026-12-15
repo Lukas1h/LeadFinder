@@ -52,10 +52,11 @@ struct ScheduleView: View {
                 errorState
             } else {
                 ProgressView()
+                    .tint(Skeuo.ink)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle(embedded ? "Schedule" : "Jobs")
         .titleDisplay(embedded ? .inline : .automatic)
         .sheet(item: $openBooking) { booking in
@@ -176,9 +177,7 @@ struct ScheduleView: View {
     private var todaySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Today")
-                    .font(.headline)
-                    .foregroundStyle(Theme.primaryText)
+                SkeuoSectionHeader("Today")
                 if let day = DateFormatting.parseDay(appState.schedule.value?.today) {
                     Text(DateFormatting.weekday.string(from: day))
                         .font(.subheadline)
@@ -201,11 +200,11 @@ struct ScheduleView: View {
             }
 
             if !earlierItems.isEmpty {
-                Text("EARLIER")
-                    .font(.caption2.weight(.bold))
-                    .kerning(0.6)
-                    .foregroundStyle(Theme.warning)
-                    .padding(.top, 6)
+                HStack(spacing: 6) {
+                    StatusLight(.attention)
+                    SkeuoSectionHeader("Earlier")
+                }
+                .padding(.top, 6)
                 ForEach(earlierItems) { item in
                     itemRow(item)
                 }
@@ -224,9 +223,7 @@ struct ScheduleView: View {
                 sectionHeader("Upcoming", count: result.buckets.reduce(0) { $0 + $1.items.count })
                 ForEach(result.buckets) { bucket in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(DateFormatting.relativeDay(bucket.date).nilIfBlank ?? bucket.date)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.secondaryText)
+                        SkeuoSectionHeader(DateFormatting.relativeDay(bucket.date).nilIfBlank ?? bucket.date)
                         ForEach(bucket.items) { item in
                             itemRow(item)
                         }
@@ -309,7 +306,7 @@ struct ScheduleView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(timeLine(item, overdue: overdue))
                     .font(.caption)
-                    .foregroundStyle(overdue ? Theme.warning : Theme.tertiaryText)
+                    .foregroundStyle(Theme.tertiaryText)
                 Text(item.title)
                     .font(.subheadline.weight(.semibold))
                     .strikethrough(item.done)
@@ -381,7 +378,7 @@ struct ScheduleView: View {
     }
 
     private func iconTint(_ item: ScheduleResponse.Item) -> Color {
-        item.kind == "reminder" && item.done ? Theme.positive : Theme.tertiaryText
+        item.kind == "reminder" && item.done ? Theme.primaryText : Theme.tertiaryText
     }
 
     @ViewBuilder
@@ -409,9 +406,7 @@ struct ScheduleView: View {
 
     private func sectionHeader(_ title: String, count: Int) -> some View {
         HStack(spacing: 8) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(Theme.primaryText)
+            SkeuoSectionHeader(title)
             BadgeChip(text: "\(count)", tint: Theme.secondaryText)
             Spacer(minLength: 0)
         }
@@ -437,8 +432,7 @@ struct ScheduleView: View {
                     await appState.bookings.load(force: true)
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .buttonStyle(.skeuo(prominent: true))
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

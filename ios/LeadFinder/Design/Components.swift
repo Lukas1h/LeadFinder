@@ -74,8 +74,7 @@ struct ErrorBanner: View {
 
     private func banner(_ message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Theme.warning)
+            StatusLight(.attention)
             Text(message)
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
@@ -86,9 +85,7 @@ struct ErrorBanner: View {
                     .font(.caption.weight(.semibold))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .skeuoWell(padding: 8, cornerRadius: 8)
     }
 }
 
@@ -103,8 +100,7 @@ struct FullErrorView: View {
             EmptyStateView(icon: "wifi.exclamationmark", title: title, message: message)
             if let onRetry {
                 Button("Try again", action: onRetry)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
+                    .buttonStyle(.skeuo(prominent: true))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -155,9 +151,8 @@ struct SetupRequiredView: View {
                 .font(.footnote)
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.leading)
-                .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .card(padding: 14)
             if let error {
                 Text(error)
                     .font(.caption)
@@ -167,7 +162,7 @@ struct SetupRequiredView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.background)
+        .skeuoBackground()
     }
 
     private static let instructions = """

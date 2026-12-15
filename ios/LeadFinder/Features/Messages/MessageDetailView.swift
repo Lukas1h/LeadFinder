@@ -75,7 +75,7 @@ struct MessageDetailView: View {
             }
             .padding(.vertical, 12)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle(send.channel == "email" ? "Email" : "Text")
         .titleDisplay(.inline)
         .task {
@@ -166,17 +166,17 @@ struct MessageDetailView: View {
 
     private var actions: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("WHAT THEY SAID")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Theme.tertiaryText)
-                .kerning(0.6)
+            SkeuoSectionHeader("WHAT THEY SAID")
 
             // Once one of these has been applied the message has an outcome, so
             // offering the other one would contradict what was just recorded.
             if didApply {
-                Label("Recorded.", systemImage: "checkmark.circle")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.positive)
+                HStack(spacing: 6) {
+                    StatusLight(.ok)
+                    Label("Recorded.", systemImage: "checkmark.circle")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.primaryText)
+                }
             } else {
                 // Several can follow one reply (the photos, then the contact
                 // card), so a finished one is ticked and the rest stay.
@@ -209,9 +209,10 @@ struct MessageDetailView: View {
         Button(action: action) {
             Label(title, systemImage: icon)
                 .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.primaryText)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
-                .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
         }
         .buttonStyle(.plain)
     }
@@ -242,10 +243,7 @@ struct MessageDetailView: View {
 
     private func agentCard(_ agent: Agent) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("AGENT")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Theme.tertiaryText)
-                .kerning(0.6)
+            SkeuoSectionHeader("AGENT")
 
             // Tap through to their own screen to call, text or email.
             TappableAgentRow(agent: agent, subtitle: sharedNumberNote(agent) ?? agent.email)
@@ -265,10 +263,7 @@ struct MessageDetailView: View {
 
     private func listingCard(_ listing: Listing) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("LISTING")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Theme.tertiaryText)
-                .kerning(0.6)
+            SkeuoSectionHeader("LISTING")
             Button { openListing = listing } label: { ListingRow(listing: listing, showsChevron: true) }
                 .buttonStyle(.plain)
         }
@@ -279,16 +274,13 @@ struct MessageDetailView: View {
 
     private func bodyCard(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("MESSAGE")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Theme.tertiaryText)
-                .kerning(0.6)
+            SkeuoSectionHeader("MESSAGE")
             Text(text)
                 .font(.subheadline)
                 .foregroundStyle(Theme.primaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 8, style: .continuous)))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
@@ -313,7 +305,7 @@ struct MessageDetailView: View {
             Button { begin(action) } label: {
                 HStack(spacing: 8) {
                     if preparing == action.presetId {
-                        ProgressView().controlSize(.small).tint(Theme.background)
+                        ProgressView().controlSize(.small).tint(Skeuo.ink)
                     } else {
                         Image(systemName: note != nil ? "checkmark" : action.opensPortfolio ? "photo.on.rectangle" : action.isEmail ? "envelope.fill" : "message.fill")
                     }
@@ -322,18 +314,18 @@ struct MessageDetailView: View {
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
-                .background(
-                    note == nil ? Theme.accent : Theme.cardRaised,
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-                .foregroundStyle(note == nil ? Theme.background : Theme.primaryText)
+                .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
+                .foregroundStyle(note == nil ? Theme.primaryText : Theme.secondaryText)
             }
             .buttonStyle(.plain)
             .disabled(isWorking)
 
-            Text(note ?? Self.caption(for: action))
-                .font(.caption)
-                .foregroundStyle(note == nil ? Theme.tertiaryText : Theme.positive)
+            HStack(spacing: 4) {
+                if note != nil { StatusLight(.ok) }
+                Text(note ?? Self.caption(for: action))
+                    .font(.caption)
+                    .foregroundStyle(note == nil ? Theme.tertiaryText : Theme.primaryText)
+            }
         }
     }
 

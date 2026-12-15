@@ -36,7 +36,7 @@ struct QuickActionsSheet: View {
                             message: "Quick actions appear once something templated has been sent to this agent."
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Theme.background)
+                        .skeuoBackground()
                         .navigationTitle("Quick actions")
                         .titleDisplay(.inline)
                     } else {
@@ -71,7 +71,7 @@ struct QuickActionsSheet: View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array(actions.enumerated()), id: \.element.id) { offset, action in
-                    if offset > 0 { Divider().overlay(Theme.hairline).padding(.leading, 12) }
+                    if offset > 0 { SkeuoDivider().padding(.leading, 12) }
                     NavigationLink {
                         QuickActionConfirmView(
                             thread: thread,
@@ -88,7 +88,7 @@ struct QuickActionsSheet: View {
             .card(padding: 0)
             .padding(16)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle(title)
         .titleDisplay(.inline)
     }
@@ -208,24 +208,21 @@ struct QuickActionConfirmView: View {
 
                 Button(action: send) {
                     HStack(spacing: 8) {
-                        if store.isSendingQuickAction { ProgressView().tint(Theme.background) }
+                        if store.isSendingQuickAction { ProgressView().tint(Skeuo.ink) }
                         Text(action.isEmail ? "Send email" : "Send text")
                             .font(.headline)
                     }
-                    .foregroundStyle(Theme.background)
+                    .foregroundStyle(Theme.primaryText)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(
-                        store.isSendingQuickAction ? Theme.tertiaryText : Theme.accent,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
+                    .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 12, style: .continuous)))
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isSendingQuickAction || action.error != nil)
             }
             .padding(16)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle("Confirm")
         .titleDisplay(.inline)
     }
@@ -255,15 +252,16 @@ struct QuickActionConfirmView: View {
         let text = action.isEmail
             ? "Sends a real email"
             : "Sends from \(formattedHandle(thread.linePhone)) in this conversation"
-        return Label(text, systemImage: action.isEmail ? "exclamationmark.triangle.fill" : "antenna.radiowaves.left.and.right")
-            .font(.caption.weight(.medium))
-            .foregroundStyle(action.isEmail ? Theme.warning : Theme.secondaryText)
+        return HStack(spacing: 6) {
+            if action.isEmail { StatusLight(.attention) }
+            Label(text, systemImage: action.isEmail ? "exclamationmark.triangle.fill" : "antenna.radiowaves.left.and.right")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.secondaryText)
+        }
     }
 
     private func sectionLabel(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(Theme.tertiaryText)
+        Text(text).skeuoLabel()
     }
 
     private func send() {

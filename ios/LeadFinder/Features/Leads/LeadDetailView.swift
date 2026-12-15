@@ -33,7 +33,7 @@ struct LeadDetailView: View {
             }
             .padding(.bottom, 12)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .sheet(item: $openListing) { LeadListingSheet(listing: $0, agent: group.agent) }
         .navigationTitle(group.best.address?.nilIfBlank ?? "Lead")
         .titleDisplay(.inline)
@@ -108,7 +108,7 @@ struct LeadDetailView: View {
             .foregroundStyle(Theme.secondaryText)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Theme.cardRaised, in: Capsule())
+            .background(RecessedWell(shape: Capsule()))
     }
 
     /// Each badge as its name in the badge's own colour, with the server's
@@ -121,9 +121,12 @@ struct LeadDetailView: View {
 
             ForEach(group.cardBadges, id: \.kind) { badge in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(badge.label)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(badge.badgeTint(photoScore: group.best.score))
+                    HStack(spacing: 6) {
+                        StatusLight(tint: badge.badgeTint(photoScore: group.best.score), size: 7)
+                        Text(badge.label)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.primaryText)
+                    }
 
                     if let detail = badge.detail?.nilIfBlank {
                         Text(detail)
@@ -175,7 +178,7 @@ struct LeadDetailView: View {
                 Button { openListing = listing } label: { ListingRow(listing: listing, showsChevron: true) }
                     .buttonStyle(.plain)
                 if listing.id != group.others.last?.id {
-                    Divider().overlay(Theme.hairline)
+                    SkeuoDivider()
                 }
             }
         }
@@ -185,9 +188,6 @@ struct LeadDetailView: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(Theme.tertiaryText)
-            .kerning(0.6)
+        SkeuoSectionHeader(text)
     }
 }

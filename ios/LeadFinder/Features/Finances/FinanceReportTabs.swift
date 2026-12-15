@@ -5,7 +5,34 @@ import SwiftUI
 
 private let twoColumns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
-/// A card with a title over a grid of StatTiles, the web's Card + Stat grid.
+/// A headline total: a flip-number stat with its context line underneath.
+struct HeadlineStat: View {
+    let label: String
+    let value: String
+    let sub: String
+    var size: CGFloat = 22
+
+    init(_ label: String, _ value: String, _ sub: String, size: CGFloat = 22) {
+        self.label = label
+        self.value = value
+        self.sub = sub
+        self.size = size
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SkeuoStat(label, value: value, size: size)
+            Text(sub)
+                .font(.caption2)
+                .foregroundStyle(Theme.tertiaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A card with a title over a grid of headline stats, the web's Card + Stat grid.
 private struct StatCard<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
@@ -14,8 +41,9 @@ private struct StatCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.primaryText)
+                .embossed()
             LazyVGrid(columns: twoColumns, spacing: 14) { content }
+                .skeuoWell(padding: 12)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: 14)
@@ -46,17 +74,17 @@ struct FinanceOverviewTab: View {
 
         VStack(alignment: .leading, spacing: 14) {
             StatCard(title: "\(FinanceFormat.monthLabel(report.month, withYear: false)) so far") {
-                StatTile("Revenue", FinanceFormat.dollars(month.revenue), "\(month.jobs) jobs")
-                StatTile("Costs", FinanceFormat.dollars(month.costs), "\(FinanceFormat.dollars(month.gas)) of it gas")
-                StatTile("Real profit", FinanceFormat.dollars(month.profit), "revenue − gas − expenses")
-                StatTile("Per hour", FinanceFormat.perHour(month.perHour), "\(Int(month.hours.rounded())) h worked")
+                HeadlineStat("Revenue", FinanceFormat.dollars(month.revenue), "\(month.jobs) jobs")
+                HeadlineStat("Costs", FinanceFormat.dollars(month.costs), "\(FinanceFormat.dollars(month.gas)) of it gas")
+                HeadlineStat("Real profit", FinanceFormat.dollars(month.profit), "revenue − gas − expenses")
+                HeadlineStat("Per hour", FinanceFormat.perHour(month.perHour), "\(Int(month.hours.rounded())) h worked")
             }
 
             StatCard(title: "\(String(report.year)) so far") {
-                StatTile("Revenue", FinanceFormat.dollars(year.revenue), "\(year.jobs) jobs")
-                StatTile("Costs", FinanceFormat.dollars(year.costs), "\(FinanceFormat.dollars(year.gas)) of it gas")
-                StatTile("Real profit", FinanceFormat.dollars(year.profit), year.perHour.map { FinanceFormat.perHour($0) } ?? "")
-                StatTile("Tax on it (est.)", FinanceFormat.dollars(report.yearTaxOwed), "set aside, see Taxes")
+                HeadlineStat("Revenue", FinanceFormat.dollars(year.revenue), "\(year.jobs) jobs")
+                HeadlineStat("Costs", FinanceFormat.dollars(year.costs), "\(FinanceFormat.dollars(year.gas)) of it gas")
+                HeadlineStat("Real profit", FinanceFormat.dollars(year.profit), year.perHour.map { FinanceFormat.perHour($0) } ?? "")
+                HeadlineStat("Tax on it (est.)", FinanceFormat.dollars(report.yearTaxOwed), "set aside, see Taxes")
             }
 
             if let shooters, !shooters.owed.isEmpty || !shooters.byShooter.isEmpty {
@@ -76,7 +104,7 @@ struct FinanceOverviewTab: View {
         return VStack(alignment: .leading, spacing: 0) {
             Text("By month")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.primaryText)
+                .embossed()
                 .padding(.bottom, 8)
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, m in
                 if index > 0 { Divider().overlay(Theme.hairline) }
@@ -114,7 +142,7 @@ struct FinanceOverviewTab: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text("Where the money went in \(String(report.year))")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.primaryText)
+                .embossed()
             ForEach(report.spend) { row in
                 HStack(spacing: 10) {
                     Text(row.label)
@@ -124,7 +152,7 @@ struct FinanceOverviewTab: View {
                         .frame(width: 112, alignment: .leading)
                     GeometryReader { proxy in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Theme.cardRaised)
+                            RecessedWell(shape: Capsule())
                             Capsule()
                                 .fill(Theme.primaryText.opacity(0.7))
                                 .frame(width: max(4, proxy.size.width * row.amount / biggest))
@@ -155,7 +183,7 @@ private struct ShootersCard: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Shooters")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.primaryText)
+                    .embossed()
                 Spacer()
                 if summary.owedTotal > 0 {
                     BadgeChip(text: "Owed \(FinanceFormat.dollars(summary.owedTotal))", tint: Theme.amber, filled: true)
@@ -177,9 +205,13 @@ private struct ShootersCard: View {
                                 .foregroundStyle(Theme.secondaryText)
                         }
                         Spacer()
-                        Text(FinanceFormat.dollars(Double(o.pay)))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.amber)
+                        Label {
+                            Text(FinanceFormat.dollars(Double(o.pay)))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.primaryText)
+                        } icon: {
+                            StatusLight(.attention)
+                        }
                     }
                 }
             }
@@ -213,10 +245,7 @@ private struct ShootersCard: View {
     }
 
     private func label(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(Theme.tertiaryText)
-            .kerning(0.6)
+        SkeuoSectionHeader(text)
     }
 }
 
@@ -230,9 +259,7 @@ struct FinanceJobsTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !report.multiJobDays.isEmpty {
-                Text("Days with several jobs")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.primaryText)
+                SkeuoSectionHeader("Days with several jobs")
                 ForEach(report.multiJobDays) { day in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline) {
@@ -341,16 +368,16 @@ struct FinanceTaxesTab: View {
 
         VStack(alignment: .leading, spacing: 14) {
             StatCard(title: "\(String(report.year)) so far, the way the tax return sees it") {
-                StatTile("Revenue", FinanceFormat.dollars(report.revenue), "")
-                StatTile("Deductible expenses", "−\(FinanceFormat.dollars(report.deductibleExpenses))", "")
-                StatTile("Mileage deduction", "−\(FinanceFormat.dollars(report.mileageDeduction))", FinanceFormat.miles(report.miles))
-                StatTile("Taxable profit", FinanceFormat.dollars(report.taxableProfit), "")
+                HeadlineStat("Revenue", FinanceFormat.dollars(report.revenue), "")
+                HeadlineStat("Deductible expenses", "−\(FinanceFormat.dollars(report.deductibleExpenses))", "")
+                HeadlineStat("Mileage deduction", "−\(FinanceFormat.dollars(report.mileageDeduction))", FinanceFormat.miles(report.miles))
+                HeadlineStat("Taxable profit", FinanceFormat.dollars(report.taxableProfit), "")
             }
 
             VStack(alignment: .leading, spacing: 12) {
                 Text("What the business owes on that (estimate)")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.primaryText)
+                    .embossed()
                 LazyVGrid(columns: twoColumns, spacing: 14) {
                     StatTile("Self-employment", FinanceFormat.dollars(tax.selfEmployment), "")
                     StatTile("Federal income", FinanceFormat.dollars(tax.federal), "")
@@ -382,7 +409,7 @@ struct FinanceTaxesTab: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Settings")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.primaryText)
+                .embossed()
             field("Car MPG", $mpg)
             field("Other wages a month ($)", $wages)
             HStack {
@@ -393,8 +420,9 @@ struct FinanceTaxesTab: View {
                 Button {
                     Task { await save() }
                 } label: {
-                    if saving { ProgressView() } else { Text("Save").fontWeight(.semibold) }
+                    if saving { ProgressView().tint(Skeuo.well) } else { Text("Save").fontWeight(.semibold) }
                 }
+                .buttonStyle(.skeuo(prominent: true))
                 .disabled(saving || !changed || ExpenseFormSheet.parse(mpg) == nil || ExpenseFormSheet.parse(wages) == nil)
             }
             footnote("MPG prices each trip's gas. The wages from other jobs set which tax bracket the business's profit lands in.")
@@ -412,6 +440,7 @@ struct FinanceTaxesTab: View {
             TextField("—", text: value)
                 .keyboard(.decimal)
                 .multilineTextAlignment(.trailing)
+                .textFieldStyle(.skeuo)
                 .frame(width: 90)
         }
     }

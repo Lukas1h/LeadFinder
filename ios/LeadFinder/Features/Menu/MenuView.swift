@@ -13,24 +13,24 @@ struct MenuView: View {
         NavigationStack(path: $path) {
             List {
                 Section("Outreach") {
-                    link("Leads", icon: "sparkles", tint: Theme.emerald, value: LeadsRoute())
-                    link("Sent messages & templates", icon: "text.bubble", tint: Theme.slate, value: SentMessagesRoute())
-                    link("Follow up", icon: "arrow.triangle.2.circlepath", tint: Theme.violet, value: FollowUpRoute())
+                    link("Leads", icon: "sparkles", value: LeadsRoute())
+                    link("Sent messages & templates", icon: "text.bubble", value: SentMessagesRoute())
+                    link("Follow up", icon: "arrow.triangle.2.circlepath", value: FollowUpRoute())
                 }
 
                 Section("Money & jobs") {
-                    link("Bookings", icon: "calendar.badge.checkmark", tint: Theme.amber, value: BookingsRoute())
-                    link("Finances", icon: "dollarsign.circle", tint: Theme.emerald, value: FinancesRoute())
+                    link("Bookings", icon: "calendar.badge.checkmark", value: BookingsRoute())
+                    link("Finances", icon: "dollarsign.circle", value: FinancesRoute())
                 }
 
                 Section("Tools") {
-                    link("Flambient", icon: "camera.aperture", tint: Theme.orange, value: FlambientRoute())
+                    link("Flambient", icon: "camera.aperture", value: FlambientRoute())
                 }
 
                 Section("Settings") {
                     Button { showTextingLine = true } label: {
                         HStack {
-                            row("Texting line", icon: "iphone.gen3", tint: Theme.slate)
+                            row("Texting line", icon: "iphone.gen3")
                             Spacer()
                             if !textingMarkets.isEmpty {
                                 Text(TextingLine.parse(textingMarkets).sorted().joined(separator: ", "))
@@ -40,12 +40,11 @@ struct MenuView: View {
                             }
                         }
                     }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
                 }
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .skeuoList()
             .navigationTitle("More")
             .appDestinations()
             .sheet(isPresented: $showTextingLine) { TextingLineSettingsView() }
@@ -53,20 +52,20 @@ struct MenuView: View {
         .environment(\.openRoute) { route in path.append(route) }
     }
 
-    private func link<Route: Hashable>(_ title: String, icon: String, tint: Color, value: Route) -> some View {
+    private func link<Route: Hashable>(_ title: String, icon: String, value: Route) -> some View {
         NavigationLink(value: value) {
-            row(title, icon: icon, tint: tint)
+            row(title, icon: icon)
         }
-        .listRowBackground(Theme.card)
+        .skeuoRow()
     }
 
-    private func row(_ title: String, icon: String, tint: Color) -> some View {
+    private func row(_ title: String, icon: String) -> some View {
         Label {
             Text(title).foregroundStyle(Theme.primaryText)
         } icon: {
             Image(systemName: icon)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(Theme.secondaryText)
         }
     }
 }

@@ -74,7 +74,7 @@ struct PortfolioLinksView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle("Portfolio links")
         .titleDisplay(.inline)
         .toolbar {
@@ -136,9 +136,13 @@ struct PortfolioLinksView: View {
                     .multilineTextAlignment(.trailing)
             }
             if !highlights.isEmpty {
-                Text(highlights.joined(separator: " · "))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.emerald)
+                Label {
+                    Text(highlights.joined(separator: " · "))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.primaryText)
+                } icon: {
+                    StatusLight(.ok)
+                }
             }
             Text(link.url)
                 .font(.caption.monospaced())
@@ -195,8 +199,7 @@ struct PortfolioLinksView: View {
         .foregroundStyle(Theme.primaryText)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 7)
-        .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
+        .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 9, style: .continuous)))
     }
 }
 
@@ -256,7 +259,7 @@ struct PortfolioActivityView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle("Activity")
         .titleDisplay(.inline)
         .sheet(item: $builder) { start in
@@ -280,7 +283,7 @@ struct PortfolioActivityView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(activity.agentName?.nilIfBlank ?? "No agent attached")
                 .font(.title2.weight(.semibold))
-                .foregroundStyle(Theme.primaryText)
+                .embossed()
             Text(((activity.area?.nilIfBlank).map { "\($0) · " } ?? "") + "made \(PortfolioFormat.when(activity.createdAt))")
                 .font(.subheadline)
                 .foregroundStyle(Theme.secondaryText)
@@ -319,8 +322,7 @@ struct PortfolioActivityView: View {
             .foregroundStyle(Theme.primaryText)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(Theme.cardRaised, in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 0.5))
+            .background(RaisedGloss(shape: Capsule()))
     }
 
     private func totals(_ activity: PortfolioActivity) -> some View {
@@ -366,9 +368,9 @@ struct PortfolioActivityView: View {
                                 .frame(width: 112, alignment: .leading)
                             GeometryReader { proxy in
                                 ZStack(alignment: .leading) {
-                                    Capsule().fill(Theme.cardRaised)
+                                    RecessedWell(shape: Capsule())
                                     Capsule()
-                                        .fill(Theme.sky.opacity(0.75))
+                                        .fill(Theme.primaryText.opacity(0.7))
                                         .frame(width: max(4, proxy.size.width * Double(seconds) / Double(most)))
                                 }
                             }
@@ -395,7 +397,7 @@ struct PortfolioActivityView: View {
                                 .frame(width: 74, alignment: .leading)
                             Image(systemName: info.symbol)
                                 .font(.caption)
-                                .foregroundStyle(strong ? Theme.emerald : Theme.secondaryText)
+                                .foregroundStyle(strong ? Theme.primaryText : Theme.secondaryText)
                                 .frame(width: 18)
                             (Text(info.label).fontWeight(strong ? .medium : .regular)
                                 + Text(event.detail?.nilIfBlank.map { " · \($0)" } ?? "").foregroundColor(Theme.secondaryText))

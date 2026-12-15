@@ -240,7 +240,7 @@ struct LeadCard: View {
 
     private var othersDisclosure: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Divider().overlay(Theme.hairline)
+            SkeuoDivider()
             Button {
                 withAnimation(.snappy(duration: 0.22)) { showOthers.toggle() }
             } label: {
@@ -282,8 +282,8 @@ struct LeadTextActionLabel: View {
             .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 9)
-            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .foregroundStyle(Theme.background)
+            .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 9, style: .continuous)))
+            .foregroundStyle(Skeuo.ink)
             .opacity(busy ? 0.6 : 1)
     }
 }
@@ -299,10 +299,10 @@ struct LeadActionIcon: View {
             .font(.callout)
             .foregroundStyle(tint)
             .frame(width: 38, height: 36)
-            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 9, style: .continuous)))
             .overlay {
                 if busy {
-                    ProgressView().controlSize(.mini)
+                    ProgressView().controlSize(.mini).tint(Skeuo.ink)
                 }
             }
     }

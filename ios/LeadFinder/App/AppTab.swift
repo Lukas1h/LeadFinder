@@ -132,7 +132,7 @@ struct InboxTab: View {
             .navigationDestination(for: AgentsRoute.self) { _ in AgentsView(embedded: true) }
             .navigationDestination(for: PortfolioLinksRoute.self) { _ in PortfolioLinksView() }
         }
-        .background(Theme.background)
+        .skeuoBackground()
         #if DEBUG
         .task { if DebugLaunchArguments.followUpTab != nil { segmentRaw = Segment.followUp.rawValue } }
         #endif

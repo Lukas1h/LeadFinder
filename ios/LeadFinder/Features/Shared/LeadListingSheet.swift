@@ -25,7 +25,7 @@ struct LeadListingSheet: View {
                 }
                 .padding(.bottom, 12)
             }
-            .background(Theme.background)
+            .skeuoBackground()
             .navigationTitle(listing.address?.nilIfBlank ?? "Listing")
             .titleDisplay(.inline)
             .toolbar {
@@ -84,6 +84,7 @@ struct LeadListingSheet: View {
                 Link(destination: url) {
                     Label("Open the listing", systemImage: "arrow.up.right.square")
                         .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.primaryText)
                 }
             }
         }
@@ -94,10 +95,7 @@ struct LeadListingSheet: View {
 
     private func agentRow(_ agent: Agent) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("AGENT")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Theme.tertiaryText)
-                .kerning(0.6)
+            SkeuoSectionHeader("Agent")
             TappableAgentRow(
                 agent: agent,
                 subtitle: listing.brokerName,
@@ -115,6 +113,6 @@ struct LeadListingSheet: View {
             .foregroundStyle(Theme.secondaryText)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Theme.cardRaised, in: Capsule())
+            .background(RecessedWell(shape: Capsule()))
     }
 }

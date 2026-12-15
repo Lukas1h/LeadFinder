@@ -31,33 +31,24 @@ struct ProfitFirstTab: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Move on \(Self.day(report.nextAllocationDate))")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.primaryText)
+                    .embossed()
                 Spacer()
                 Text("since \(Self.day(report.lastAllocationDate))")
                     .font(.caption)
                     .foregroundStyle(Theme.tertiaryText)
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Collected")
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondaryText)
-                Text(FinanceFormat.dollars(since.collected))
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(Theme.primaryText)
-                Text(collectedSub(since))
-                    .font(.caption2)
-                    .foregroundStyle(Theme.tertiaryText)
-            }
+            HeadlineStat("Collected", FinanceFormat.dollars(since.collected), collectedSub(since), size: 26)
             Divider().overlay(Theme.hairline)
             LazyVGrid(columns: twoColumns, spacing: 14) {
                 ForEach(PfAccount.allCases) { account in
-                    StatTile(
+                    HeadlineStat(
                         account.label,
                         FinanceFormat.dollars(account.amount(in: since.allocations)),
                         "\(Self.percent(account.percent(in: report.percents))) of real revenue"
                     )
                 }
             }
+            .skeuoWell(padding: 12)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: 14)
@@ -78,7 +69,7 @@ struct ProfitFirstTab: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.primaryText)
+                .embossed()
             LazyVGrid(columns: twoColumns, spacing: 14) {
                 StatTile("Collected", FinanceFormat.dollars(p.collected), "\(p.jobs) paid job\(p.jobs == 1 ? "" : "s")")
                 StatTile(
@@ -118,9 +109,9 @@ struct ProfitFirstTab: View {
             }
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.cardRaised)
+                    RecessedWell(shape: Capsule())
                     Capsule()
-                        .fill(over ? Theme.danger : Theme.accent)
+                        .fill(Theme.primaryText.opacity(0.7))
                         .frame(width: proxy.size.width * fraction)
                 }
             }
@@ -142,14 +133,20 @@ struct ProfitFirstTab: View {
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
                 Spacer()
-                Text("\(FinanceFormat.dollars(p.allocations.tax)) vs \(FinanceFormat.dollars(report.taxOwedYtd)) estimated owed")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(short > 0 ? Theme.warning : Theme.primaryText)
+                HStack(spacing: 5) {
+                    if short > 0 { StatusLight(.attention) }
+                    Text("\(FinanceFormat.dollars(p.allocations.tax)) vs \(FinanceFormat.dollars(report.taxOwedYtd)) estimated owed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.primaryText)
+                }
             }
             if short > 0 {
-                Text("\(FinanceFormat.dollars(short)) short of the estimate")
-                    .font(.caption2)
-                    .foregroundStyle(Theme.warning)
+                HStack(spacing: 5) {
+                    StatusLight(.attention, size: 7)
+                    Text("\(FinanceFormat.dollars(short)) short of the estimate")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.primaryText)
+                }
             }
         }
     }
@@ -160,7 +157,7 @@ struct ProfitFirstTab: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("By month")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.primaryText)
+                .embossed()
                 .padding(.bottom, 8)
             ForEach(Array(report.months.enumerated()), id: \.element.start) { index, m in
                 if index > 0 { Divider().overlay(Theme.hairline) }
@@ -239,7 +236,7 @@ private struct ProfitFirstPercentsEditor: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Percentages")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.primaryText)
+                .embossed()
             field("Profit", $profit)
             field("Owner's pay", $ownerPay)
             field("Tax", $tax)
@@ -269,9 +266,7 @@ private struct ProfitFirstPercentsEditor: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
-            .foregroundStyle(Theme.background)
+            .buttonStyle(.skeuo(prominent: true))
             .disabled(!isValid || !isChanged || isSaving)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -292,10 +287,8 @@ private struct ProfitFirstPercentsEditor: View {
             TextField("0", text: value)
                 .keyboard(.decimal)
                 .multilineTextAlignment(.trailing)
-                .frame(width: 70)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .textFieldStyle(.skeuo)
+                .frame(width: 90)
             Text("%")
                 .font(.subheadline)
                 .foregroundStyle(Theme.secondaryText)

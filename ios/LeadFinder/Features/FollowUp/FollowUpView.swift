@@ -47,7 +47,7 @@ struct FollowUpView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle(title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -205,9 +205,7 @@ struct FollowUpView: View {
             if !coldOrdered.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        Text("Cold")
-                            .font(.headline)
-                            .foregroundStyle(Theme.primaryText)
+                        SkeuoSectionHeader("Cold")
                         BadgeChip(text: "\(coldOrdered.reduce(0) { $0 + $1.itemCount })", tint: Theme.slate)
                         Spacer(minLength: 0)
                     }
@@ -216,7 +214,7 @@ struct FollowUpView: View {
                         .foregroundStyle(Theme.secondaryText)
                     VStack(spacing: 0) {
                         ForEach(Array(coldOrdered.enumerated()), id: \.element.key) { index, feed in
-                            if index > 0 { Divider().padding(.leading, 14) }
+                            if index > 0 { SkeuoDivider().padding(.leading, 14) }
                             NavigationLink(value: FollowUpFeedRoute(key: feed.key)) {
                                 categoryRow(title: feed.title, count: feed.itemCount, stats: feed.stats)
                             }
@@ -232,14 +230,14 @@ struct FollowUpView: View {
     private func warmCategories(_ ordered: [FollowUpResponse.Feed], upcoming: Int) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(ordered.enumerated()), id: \.element.key) { index, feed in
-                if index > 0 { Divider().padding(.leading, 14) }
+                if index > 0 { SkeuoDivider().padding(.leading, 14) }
                 NavigationLink(value: FollowUpFeedRoute(key: feed.key)) {
                     categoryRow(title: feed.title, count: feed.itemCount, stats: feed.stats)
                 }
                 .buttonStyle(.plain)
             }
             if upcoming > 0 {
-                Divider().padding(.leading, 14)
+                SkeuoDivider().padding(.leading, 14)
                 NavigationLink(value: FollowUpFeedRoute(key: Self.comingUp)) {
                     categoryRow(title: "Coming up", count: upcoming, stats: nil, muted: true)
                 }
@@ -270,8 +268,8 @@ struct FollowUpView: View {
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3)
-                .background(count == 0 ? Theme.cardRaised : Theme.accent.opacity(muted ? 0.15 : 0.9), in: Capsule())
-                .foregroundStyle(count == 0 || muted ? Theme.secondaryText : Theme.background)
+                .background(RecessedWell(shape: Capsule()))
+                .foregroundStyle(count == 0 || muted ? Theme.secondaryText : Theme.primaryText)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.tertiaryText)
@@ -297,14 +295,14 @@ struct FollowUpView: View {
     private func counter(_ label: String, _ count: FollowUpResponse.Stats.Count) -> some View {
         let met = count.done >= count.target
         return VStack(alignment: .leading, spacing: 6) {
-            Text(label.uppercased())
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.secondaryText)
-                .kerning(0.5)
+            HStack(spacing: 5) {
+                StatusLight(met ? .ok : .off, size: 6)
+                Text(label).skeuoLabel()
+            }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text("\(count.done)")
                     .font(.title2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(met ? Theme.emerald : Theme.primaryText)
+                    .foregroundStyle(Theme.primaryText)
                 Text("/ \(count.target)")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondaryText)
@@ -313,7 +311,7 @@ struct FollowUpView: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.cardRaised)
                     Capsule()
-                        .fill(met ? Theme.emerald : Theme.primaryText.opacity(0.8))
+                        .fill(Theme.primaryText)
                         .frame(width: max(6, proxy.size.width * min(1, Double(count.done) / Double(max(1, count.target)))))
                 }
             }
@@ -494,10 +492,7 @@ struct FollowUpView: View {
 
     /// The web's section heading: small, bold, uppercase, muted.
     private func webHeading(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Theme.secondaryText)
-            .kerning(0.5)
+        SkeuoSectionHeader(title)
     }
 
     // MARK: - Agent card (the web's AgentCard)
@@ -519,7 +514,7 @@ struct FollowUpView: View {
                     let quiet = muted || item.reason == "quiet"
                     Text(headline)
                         .font(.subheadline.weight(quiet ? .regular : .medium))
-                        .foregroundStyle(quiet ? Theme.secondaryText : Theme.emerald)
+                        .foregroundStyle(quiet ? Theme.secondaryText : Theme.primaryText)
                 }
                 HStack(spacing: 8) {
                     Button { openAgent = agent } label: {
@@ -668,7 +663,7 @@ struct FollowUpView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
         }
         .buttonStyle(.plain)
         .disabled(digits == nil)
@@ -679,8 +674,7 @@ struct FollowUpView: View {
             .font(.callout)
             .foregroundStyle(Theme.primaryText)
             .frame(width: 40, height: 36)
-            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
+            .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 9, style: .continuous)))
     }
 
     private func iconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -867,9 +861,7 @@ struct FollowUpView: View {
 
     private func sectionHeader(_ title: String, count: Int) -> some View {
         HStack(spacing: 8) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(Theme.primaryText)
+            SkeuoSectionHeader(title)
             BadgeChip(text: "\(count)", tint: Theme.secondaryText)
             Spacer(minLength: 0)
         }
@@ -894,7 +886,7 @@ struct FollowUpView: View {
                         // A reason to text is green; "quiet" is only the lack of one.
                         Text(headline)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(item.reason == "quiet" ? Theme.secondaryText : Theme.emerald)
+                            .foregroundStyle(item.reason == "quiet" ? Theme.secondaryText : Theme.primaryText)
                     }
                     if let listing = item.listing {
                         Text(listing.priceLine)
@@ -990,16 +982,10 @@ struct FollowUpView: View {
                     .foregroundStyle(Theme.tertiaryText)
                     .multilineTextAlignment(.center)
             }
-            Button {
+            Button("Try again") {
                 Task { await appState.followUp.load(force: true) }
-            } label: {
-                Text("Try again")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
-                    .background(Theme.accent.opacity(0.18), in: Capsule())
-                    .foregroundStyle(Theme.accent)
             }
+            .buttonStyle(.skeuo)
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1036,7 +1022,7 @@ private struct FollowUpAgentRow: View {
                             .font(.callout)
                             .foregroundStyle(Theme.tertiaryText)
                             .frame(width: 38, height: 36)
-                            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 9, style: .continuous)))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Snooze \(agent.displayName)")

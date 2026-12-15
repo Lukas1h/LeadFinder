@@ -40,7 +40,7 @@ struct DashboardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .refreshable { await reload() }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle("Outreach")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -100,7 +100,7 @@ struct DashboardView: View {
                         VStack(spacing: 0) {
                             ForEach(Array(dashboard.markets.enumerated()), id: \.element.id) { index, market in
                                 if index > 0 {
-                                    Divider().overlay(Theme.hairline).padding(.leading, 14)
+                                    SkeuoDivider().padding(.leading, 14)
                                 }
                                 Button { openRoute(LeadsRoute(market: market.key)) } label: {
                                     MarketRow(market: market, sample: dashboard.replySample)
@@ -168,7 +168,7 @@ private struct MarketRow: View {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Theme.cardRaised)
-                        Capsule().fill(Theme.accent)
+                        Capsule().fill(Theme.primaryText)
                             .frame(width: max(0, proxy.size.width * progress))
                     }
                 }
@@ -176,10 +176,13 @@ private struct MarketRow: View {
             }
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let line = auto.statusLine(now: context.date)
-                Text(line)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(line.hasPrefix("Paused") ? Theme.amber : Theme.tertiaryText)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    StatusLight(line.hasPrefix("Paused") ? .attention : .off, size: 7)
+                    Text(line)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
+                }
             }
         }
     }
@@ -188,9 +191,12 @@ private struct MarketRow: View {
         VStack(alignment: .trailing, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 if let delta = market.replyDeltaPoints, delta != 0 {
-                    Text("\(delta > 0 ? "\u{25B2}" : "\u{25BC}") \(abs(delta))%")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(delta > 0 ? Theme.emerald : Theme.red)
+                    HStack(spacing: 3) {
+                        StatusLight(delta > 0 ? .ok : .error, size: 6)
+                        Text("\(delta > 0 ? "\u{25B2}" : "\u{25BC}") \(abs(delta))%")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Theme.secondaryText)
+                    }
                 }
                 Text(market.replyRate.rate.map { "\(Int(($0 * 100).rounded()))%" } ?? "\u{2014}")
                     .font(.title3.weight(.semibold).monospacedDigit())

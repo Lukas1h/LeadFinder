@@ -55,7 +55,7 @@ struct AgentsView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle("Agents")
         // Detail is a sheet, not a push: it's a look at one agent, not a
         // place you keep navigating from.
@@ -108,10 +108,10 @@ struct AgentsView: View {
                         AgentDirectoryRow(agent: agent)
                     }
                     .buttonStyle(.plain)
-                    .listRowBackground(Theme.background)
+                    .skeuoRow()
                 }
                 .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .skeuoList()
                 .refreshable { await appState.agents.load(force: true) }
             }
         }
@@ -152,13 +152,16 @@ struct AgentsView: View {
                     } label: {
                         Text(option.title)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(filter == option ? Theme.background : Theme.secondaryText)
+                            .foregroundStyle(filter == option ? Skeuo.ink : Theme.secondaryText)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
-                            .background(
-                                filter == option ? Theme.accent : Theme.card,
-                                in: Capsule()
-                            )
+                            .background {
+                                if filter == option {
+                                    RaisedGloss(shape: Capsule())
+                                } else {
+                                    RaisedPanel(shape: Capsule())
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
                 }
@@ -167,7 +170,7 @@ struct AgentsView: View {
             .padding(.bottom, 8)
         }
         .scrollIndicators(.hidden)
-        .background(Theme.background)
+        .background(LinenBackground())
     }
 
     private var loadFailure: some View {
@@ -180,8 +183,7 @@ struct AgentsView: View {
             Button("Try again") {
                 Task { await appState.agents.load(force: true) }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .buttonStyle(.skeuo(prominent: true))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -312,7 +314,7 @@ struct AgentDirectoryDetail: View {
             }
             .padding(.vertical, 12)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle(agent.displayName)
         .titleDisplay(.inline)
         .toolbar {
@@ -482,11 +484,14 @@ private var header: some View {
             .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity)
             .frame(height: 44)
-            .background(
-                prominent ? Theme.accent : Theme.cardRaised,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .foregroundStyle(prominent ? Theme.background : Theme.primaryText)
+            .background {
+                if prominent {
+                    RaisedGloss(shape: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    RaisedPanel(shape: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .foregroundStyle(Theme.primaryText)
     }
 
     /// Opens Messages to this agent with nothing written. Only a text that
@@ -565,7 +570,7 @@ private var header: some View {
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .frame(height: 30)
-                        .background(Theme.cardRaised, in: Capsule())
+                        .background(RaisedGloss(shape: Capsule()))
                         .foregroundStyle(Theme.primaryText)
                 }
                 .buttonStyle(.plain)
@@ -691,10 +696,7 @@ private var header: some View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(Theme.tertiaryText)
-            .kerning(0.6)
+        SkeuoSectionHeader(text)
     }
 
     /// After something was logged: the timeline has a new row.

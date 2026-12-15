@@ -45,10 +45,12 @@ struct BookingMoneySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("TIME & MONEY", systemImage: "clock")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Theme.tertiaryText)
-                .kerning(0.6)
+            Label {
+                Text("Time & money").skeuoLabel()
+            } icon: {
+                Image(systemName: "clock")
+                    .foregroundStyle(Theme.tertiaryText)
+            }
 
             ForEach(recordedHours, id: \.0) { label, value in
                 row(label, FinanceFormat.hours(value))
@@ -75,7 +77,7 @@ struct BookingMoneySection: View {
             }
 
             if hasCosts || !recordedHours.isEmpty {
-                Rectangle().fill(Theme.hairline).frame(height: 1)
+                SkeuoDivider()
                 row("Profit", FinanceFormat.dollars(job?.profit ?? Double(booking.total - (booking.additionalCosts ?? 0))), bold: true)
                 if let perHour = job?.perHour {
                     row("Per hour", FinanceFormat.perHour(perHour), bold: true)
@@ -100,7 +102,7 @@ struct BookingMoneySection: View {
                         if joining == trip.id { ProgressView() } else { Text("Add to it") }
                     }
                     .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.skeuo(compact: true))
                     .disabled(joining != nil)
                 }
             }
@@ -176,8 +178,8 @@ struct BookingMoneySection: View {
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(Theme.accent.opacity(0.18), in: Capsule())
-                .foregroundStyle(Theme.accent)
+                .background(RaisedGloss(shape: Capsule()))
+                .foregroundStyle(Skeuo.ink)
         }
         .buttonStyle(.plain)
     }

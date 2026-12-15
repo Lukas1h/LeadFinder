@@ -14,9 +14,7 @@ struct HomeSectionHeader: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Theme.primaryText)
+            SkeuoSectionHeader(title)
             Spacer()
             if let see {
                 HStack(spacing: 3) {
@@ -24,7 +22,7 @@ struct HomeSectionHeader: View {
                     Image(systemName: "chevron.right")
                 }
                 .font(.subheadline)
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(Theme.primaryText)
             }
         }
     }
@@ -70,9 +68,10 @@ struct PortfolioActivitySection: View {
                     "avg depth"
                 )
             }
+            .skeuoWell(padding: 14)
 
             if !overview.events.isEmpty {
-                Divider().overlay(Theme.cardRaised)
+                SkeuoDivider()
                 HStack(spacing: 6) {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.caption)
@@ -164,7 +163,7 @@ struct TodayToDoSection: View {
     }
 
     private var divider: some View {
-        Divider().overlay(Theme.hairline).padding(.leading, 48)
+        SkeuoDivider().padding(.leading, 48)
     }
 
     private func row(
@@ -188,7 +187,7 @@ struct TodayToDoSection: View {
         return HStack(spacing: 12) {
             Image(systemName: met ? "checkmark.circle.fill" : icon)
                 .font(.body)
-                .foregroundStyle(met ? Theme.emerald : Theme.secondaryText)
+                .foregroundStyle(met ? Theme.primaryText : Theme.secondaryText)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -210,7 +209,7 @@ struct TodayToDoSection: View {
             if let done, let target {
                 Text("\(done) of \(target)")
                     .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(met ? Theme.emerald : Theme.primaryText)
+                    .foregroundStyle(Theme.primaryText)
             }
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
@@ -278,7 +277,7 @@ struct PortfolioEventRow: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: info.symbol)
                 .font(.callout)
-                .foregroundStyle(info.strong ? Theme.emerald : Theme.tertiaryText)
+                .foregroundStyle(info.strong ? Theme.primaryText : Theme.tertiaryText)
                 .frame(width: 22)
 
             VStack(alignment: .leading, spacing: 2) {

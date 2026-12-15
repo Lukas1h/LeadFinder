@@ -84,10 +84,10 @@ struct LeadFinderComposeSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 header
-                Divider().overlay(Theme.hairline)
+                SkeuoDivider()
                 history
             }
-            .background(Theme.background)
+            .skeuoBackground()
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .navigationTitle("New Message")
             .navigationBarTitleDisplayMode(.inline)
@@ -97,7 +97,6 @@ struct LeadFinderComposeSheet: View {
                         .disabled(isSending)
                 }
             }
-            .toolbarBackground(Theme.card, for: .navigationBar)
             .alert("Files are too large to send through LeadFinder", isPresented: $tooLarge) {
                 Button("Send from my iPhone instead") {
                     fallback(parts, files.map(\.attachment))
@@ -140,11 +139,11 @@ struct LeadFinderComposeSheet: View {
             .font(.subheadline)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            Divider().overlay(Theme.hairline).padding(.leading, 16)
+            SkeuoDivider().padding(.leading, 16)
             HStack(spacing: 6) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.caption)
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(Theme.secondaryText)
                 Text("from \(lineLabel)")
                     .foregroundStyle(Theme.secondaryText)
                 Spacer(minLength: 0)
@@ -153,7 +152,7 @@ struct LeadFinderComposeSheet: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
-        .background(Theme.card)
+        .background(RaisedGloss(shape: Rectangle()))
     }
 
     // MARK: - Existing conversation
@@ -230,11 +229,7 @@ struct LeadFinderComposeSheet: View {
                             .focused($focused)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 19, style: .continuous)
-                                    .strokeBorder(Theme.border, lineWidth: 0.5)
-                            )
+                            .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 19, style: .continuous)))
                         if drafts.first?.id != draft.id {
                             Button {
                                 drafts.removeAll { $0.id == draft.id }
@@ -257,22 +252,28 @@ struct LeadFinderComposeSheet: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background(RaisedGloss(shape: Rectangle()))
     }
 
     private var sendButton: some View {
         Button(action: send) {
             Group {
                 if isSending {
-                    ProgressView().tint(Theme.background)
+                    ProgressView().tint(Skeuo.ink)
                 } else {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 15, weight: .bold))
                 }
             }
-            .foregroundStyle(Theme.background)
+            .foregroundStyle(parts.isEmpty || isSending ? Theme.tertiaryText : Theme.primaryText)
             .frame(width: 34, height: 34)
-            .background(parts.isEmpty || isSending ? Theme.tertiaryText : Theme.accent, in: Circle())
+            .background {
+                if parts.isEmpty || isSending {
+                    RecessedWell(shape: Circle())
+                } else {
+                    RaisedGloss(shape: Circle())
+                }
+            }
         }
         .buttonStyle(.plain)
         .disabled(parts.isEmpty || isSending)
@@ -293,7 +294,7 @@ struct LeadFinderComposeSheet: View {
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
                     .frame(width: 28, height: 28)
-                    .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 6, style: .continuous)))
             }
             Text(file.attachment.filename)
                 .font(.caption)
@@ -312,8 +313,7 @@ struct LeadFinderComposeSheet: View {
         }
         .padding(4)
         .padding(.trailing, 4)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
+        .background(RaisedPanel(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
     }
 
     private func send() {

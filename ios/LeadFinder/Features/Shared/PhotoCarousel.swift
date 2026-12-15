@@ -80,10 +80,10 @@ struct PhotoCarousel: View {
             if photos.count > 1 {
                 Text("\(index + 1)/\(photos.count)")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Skeuo.ink)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(.black.opacity(0.55), in: Capsule())
+                    .background(RecessedWell(shape: Capsule()))
                     .padding(8)
             }
         }
@@ -103,9 +103,9 @@ struct PhotoCarousel: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.caption.weight(.bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Skeuo.ink)
                 .frame(width: 26, height: 26)
-                .background(.black.opacity(0.55), in: Circle())
+                .background(RaisedGloss(shape: Circle()))
         }
         .buttonStyle(.plain)
     }

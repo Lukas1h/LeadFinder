@@ -113,7 +113,7 @@ struct FlambientDashboard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .refreshable { actions.refresh() }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle("Flambient")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: FlambientShootRoute.self) { route in
@@ -148,9 +148,7 @@ struct FlambientDashboard: View {
     // MARK: Sections
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.headline)
-            .foregroundStyle(Theme.primaryText)
+        SkeuoSectionHeader(title)
     }
 
     private func importsSection(_ imports: [RemoteImport]) -> some View {
@@ -161,13 +159,13 @@ struct FlambientDashboard: View {
                     HStack {
                         Text(item.shootName)
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(Theme.primaryText)
+                            .embossed()
                             .lineLimit(1)
                         Spacer()
                         BadgeChip(text: item.state.capitalized, tint: Self.importTint(item.state))
                     }
                     ProgressView(value: min(max(item.progress, 0), 1))
-                        .tint(Self.importTint(item.state))
+                        .tint(Skeuo.ink)
                     HStack {
                         Text(item.detail ?? "\(Int(item.progress * 100))%")
                             .font(.caption)
@@ -176,8 +174,7 @@ struct FlambientDashboard: View {
                         Spacer()
                         if Self.isActive(item.state) {
                             Button("Cancel", role: .destructive) { actions.cancelImport(item.id) }
-                                .buttonStyle(.bordered)
-                                .tint(Theme.danger)
+                                .buttonStyle(.skeuo)
                         }
                     }
                 }
@@ -199,10 +196,10 @@ struct FlambientDashboard: View {
             ForEach(cards) { card in
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Image(systemName: "sdcard.fill").foregroundStyle(Theme.sky)
+                        Image(systemName: "sdcard.fill").foregroundStyle(Theme.secondaryText)
                         Text(card.name)
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(Theme.primaryText)
+                            .embossed()
                         if card.isScanning {
                             ProgressView().controlSize(.small)
                         }
@@ -212,8 +209,7 @@ struct FlambientDashboard: View {
                         } label: {
                             Label("Eject", systemImage: "eject.fill")
                         }
-                        .buttonStyle(.bordered)
-                        .tint(Theme.secondaryText)
+                        .buttonStyle(.skeuo(compact: true))
                     }
                     ForEach(card.sessions) { session in
                         sessionRow(session, cardID: card.id)
@@ -267,9 +263,7 @@ struct FlambientDashboard: View {
                 Button("Import") {
                     importTarget = ImportTarget(cardID: cardID, session: session)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-                .foregroundStyle(.black)
+                .buttonStyle(.skeuo(prominent: true))
             }
         }
     }
@@ -315,8 +309,7 @@ struct FlambientDashboard: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
+                .background(RaisedPanel(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
             }
         }
     }
@@ -329,12 +322,14 @@ struct FlambientDashboard: View {
                     get: { status.autoImport },
                     set: { actions.setAutoImport($0) }
                 ))
+                .toggleStyle(.skeuo)
                 Divider().overlay(Theme.hairline)
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Keep Mac awake (lid closed)", isOn: Binding(
                         get: { status.stayingAwake },
                         set: { actions.setStayAwake($0) }
                     ))
+                    .toggleStyle(.skeuo)
                     .disabled(!status.stayAwakeReady)
                     if !status.stayAwakeReady {
                         Text("Set up once in Flambient on the Mac")
@@ -391,17 +386,20 @@ struct FlambientHeader: View {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(Skeuo.ink)
                     .frame(width: 44, height: 44)
-                    .background(tint.opacity(0.15), in: Circle())
+                    .background(RaisedGloss(shape: Circle()))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(status?.macName ?? connection.macName ?? "Flambient")
                         .font(.title3.weight(.bold))
-                        .foregroundStyle(Theme.primaryText)
+                        .embossed()
                         .lineLimit(1)
-                    Text(stateLabel)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(tint)
+                    HStack(spacing: 6) {
+                        StatusLight(Self.light(connection))
+                        Text(stateLabel)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Theme.primaryText)
+                    }
                 }
                 Spacer()
                 if !connection.isConnected, connection != .idle {
@@ -428,10 +426,10 @@ struct FlambientHeader: View {
                     }
                 }
                 if !["nominal", "fair"].contains(status.thermal.lowercased()) {
-                    banner("Mac is running hot (\(status.thermal))", icon: "thermometer.high", tint: Theme.orange)
+                    banner("Mac is running hot (\(status.thermal))", icon: "thermometer.high")
                 }
                 if let reason = status.pausedReason?.nilIfBlank {
-                    banner("Paused: \(reason)", icon: "pause.circle.fill", tint: Theme.warning)
+                    banner("Paused: \(reason)", icon: "pause.circle.fill")
                 }
             } else if !connection.isConnected {
                 Text("Turn on Wi-Fi and Bluetooth on both; no network needed. Flambient must be running on the Mac.")
@@ -448,17 +446,18 @@ struct FlambientHeader: View {
         .card(padding: 16)
     }
 
-    private func banner(_ text: String, icon: String, tint: Color) -> some View {
-        Label(text, systemImage: icon)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(tint)
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    private func banner(_ text: String, icon: String) -> some View {
+        HStack(spacing: 8) {
+            StatusLight(.attention)
+            Label(text, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.primaryText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .skeuoWell()
     }
 
     private var stateLabel: String { Self.label(connection) }
-    private var tint: Color { Self.tint(connection) }
     private var icon: String {
         switch connection {
         case .connected: "laptopcomputer"
@@ -479,12 +478,12 @@ struct FlambientHeader: View {
         }
     }
 
-    static func tint(_ connection: FlambientLink.Connection) -> Color {
+    static func light(_ connection: FlambientLink.Connection) -> StatusLight.State {
         switch connection {
-        case .connected: Theme.emerald
-        case .needsPairing: Theme.amber
-        case .failed: Theme.danger
-        default: Theme.sky
+        case .connected: .ok
+        case .needsPairing: .attention
+        case .failed: .error
+        default: .off
         }
     }
 
@@ -518,8 +517,7 @@ struct PairingCard: View {
                 .font(.system(size: 34, weight: .bold, design: .monospaced))
                 .multilineTextAlignment(.center)
                 .focused($focused)
-                .padding(.vertical, 10)
-                .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .textFieldStyle(.skeuo)
                 .onChange(of: code) { _, new in
                     let digits = String(new.filter(\.isNumber).prefix(6))
                     if digits != new { code = digits }
@@ -533,9 +531,7 @@ struct PairingCard: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
-            .foregroundStyle(.black)
+            .buttonStyle(.skeuo(prominent: true))
             .disabled(code.count != 6)
         }
         .card(padding: 16)
@@ -563,6 +559,7 @@ struct FlambientImportSheet: View {
                 } header: {
                     Text(FlambientDashboard.timeRange(session) + " · " + FlambientDashboard.counts(session))
                 }
+                .skeuoRow()
                 if !bookings.isEmpty {
                     Section("Bookings that day") {
                         ForEach(bookings) { booking in
@@ -582,16 +579,16 @@ struct FlambientImportSheet: View {
                                     }
                                     Spacer()
                                     if bookingId == booking.id {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.primaryText)
                                     }
                                 }
                             }
                         }
                     }
+                    .skeuoRow()
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .skeuoList()
             .navigationTitle("Import")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -654,9 +651,7 @@ struct FlambientShootDetailView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
-                        .foregroundStyle(.black)
+                        .buttonStyle(.skeuo(prominent: true))
                     }
                 }
                 if let detail {
@@ -673,7 +668,7 @@ struct FlambientShootDetailView: View {
             }
             .padding(16)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle(route.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { actions.requestShootDetail(route.path) }
@@ -706,10 +701,13 @@ private struct AngleTile: View {
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
             if !angle.flags.isEmpty {
-                Text(angle.flags.joined(separator: " · "))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Theme.warning)
-                    .lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    StatusLight(.attention, size: 7)
+                    Text(angle.flags.joined(separator: " · "))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.primaryText)
+                        .lineLimit(2)
+                }
             }
         }
         .card(padding: 8)
@@ -774,10 +772,10 @@ struct FlambientCardThumb: View {
                 if let caption {
                     Text(caption)
                         .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Skeuo.ink)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(.black.opacity(0.55), in: Capsule())
+                        .background(RecessedWell(shape: Capsule()))
                         .padding(5)
                 }
             }
@@ -835,7 +833,7 @@ struct FlambientCardSessionView: View {
             }
             .padding(16)
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .navigationTitle(session.map { $0.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? "Card")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { actions.requestSessionPreview(route.cardID, route.sessionID, Self.gridLimit) }
@@ -866,7 +864,7 @@ struct FlambientCardSessionView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(FlambientDashboard.timeRange(session))
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(Theme.primaryText)
+                    .embossed()
                 Text(FlambientDashboard.counts(session))
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
@@ -890,9 +888,7 @@ struct FlambientCardSessionView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-                .foregroundStyle(.black)
+                .buttonStyle(.skeuo(prominent: true))
             }
         }
         .card(padding: 14)
@@ -951,24 +947,23 @@ struct FlambientCardPhotoPager: View {
                     Text([current.name, current.date?.formatted(date: .omitted, time: .standard)]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Skeuo.inkSecondary)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Skeuo.ink)
             }
             Spacer()
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Skeuo.ink)
                     .frame(width: 36, height: 36)
-                    .background(.white.opacity(0.15), in: Circle())
+                    .background(RaisedGloss(shape: Circle()))
             }
             .accessibilityLabel("Close")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
-        .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
-            .ignoresSafeArea())
+        .background(RaisedGloss(shape: Rectangle()).ignoresSafeArea(edges: .top))
     }
 
     @ViewBuilder private func page(_ frame: RemoteCardFrame) -> some View {
@@ -979,10 +974,10 @@ struct FlambientCardPhotoPager: View {
             } else {
                 Image(systemName: frame.kind == "video" ? "video.fill" : "photo")
                     .font(.largeTitle)
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(Skeuo.inkTertiary)
             }
             if full == nil, frame.kind != "video" {
-                ProgressView().tint(.white)
+                ProgressView().tint(Skeuo.ink)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1000,13 +995,13 @@ struct FlambientHomeCard: View {
             HStack(spacing: 12) {
                 Image(systemName: link.connection.isConnected ? "laptopcomputer" : "antenna.radiowaves.left.and.right")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(FlambientHeader.tint(link.connection))
+                    .foregroundStyle(Skeuo.ink)
                     .frame(width: 36, height: 36)
-                    .background(FlambientHeader.tint(link.connection).opacity(0.15), in: Circle())
+                    .background(RaisedGloss(shape: Circle()))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(link.status?.macName ?? link.connection.macName ?? "Flambient")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(Theme.primaryText)
+                        .embossed()
                         .lineLimit(1)
                     if let active = link.status?.imports.first(where: { FlambientDashboard.isActive($0.state) }) {
                         Text("\(active.state.capitalized) \(active.shootName)")
@@ -1014,11 +1009,14 @@ struct FlambientHomeCard: View {
                             .foregroundStyle(Theme.secondaryText)
                             .lineLimit(1)
                         ProgressView(value: min(max(active.progress, 0), 1))
-                            .tint(FlambientDashboard.importTint(active.state))
+                            .tint(Skeuo.ink)
                     } else {
-                        Text(subtitle)
-                            .font(.caption)
-                            .foregroundStyle(FlambientHeader.tint(link.connection))
+                        HStack(spacing: 6) {
+                            StatusLight(FlambientHeader.light(link.connection))
+                            Text(subtitle)
+                                .font(.caption)
+                                .foregroundStyle(Theme.secondaryText)
+                        }
                     }
                 }
                 Spacer()

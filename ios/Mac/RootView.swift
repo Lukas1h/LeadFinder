@@ -22,9 +22,9 @@ struct RootView: View {
             PageHost(page: navigator.page)
                 .frame(maxWidth: 768)
                 .frame(maxWidth: .infinity)
-                .background(Theme.background)
+                .skeuoBackground()
         }
-        .background(Theme.background)
+        .skeuoBackground()
         .tint(Theme.accent)
     }
 }
@@ -65,12 +65,12 @@ private struct Sidebar: View {
             HStack(spacing: 9) {
                 Image(systemName: "camera.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.background)
+                    .foregroundStyle(Skeuo.ink)
                     .frame(width: 28, height: 28)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(RaisedGloss(shape: RoundedRectangle(cornerRadius: 8, style: .continuous)))
                 Text("LeadFinder")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.primaryText)
+                    .embossed()
             }
             .padding(.horizontal, 10)
             .padding(.top, 14)
@@ -97,7 +97,7 @@ private struct Sidebar: View {
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.background)
+        .skeuoBackground()
     }
 
     /// Open work worth seeing from anywhere, as the web's header does for the
@@ -136,7 +136,7 @@ private struct SidebarRow: View {
                 Image(systemName: page.icon)
                     .font(.system(size: 14, weight: .medium))
                     .frame(width: 20)
-                    .foregroundStyle(isSelected ? Theme.accent : Theme.secondaryText)
+                    .foregroundStyle(isSelected ? Theme.primaryText : Theme.secondaryText)
                 Text(page.title)
                     .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? Theme.primaryText : Theme.secondaryText)
@@ -149,10 +149,14 @@ private struct SidebarRow: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(
-                isSelected ? Theme.cardRaised : hovering ? Theme.card : Color.clear,
-                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-            )
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                if isSelected {
+                    RaisedGloss(shape: shape)
+                } else if hovering {
+                    shape.fill(Theme.card)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

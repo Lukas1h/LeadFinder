@@ -38,7 +38,7 @@ struct MessagesView: View {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .background(Theme.background)
+            .skeuoBackground()
             .navigationTitle(embedded ? "Sent & templates" : "Messages")
             .sheet(item: $openSend) { send in
                 MessageDetailView(send: send, startsQuickActions: quickActionsOnOpen)
@@ -157,7 +157,7 @@ struct MessagesView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .background(RecessedWell(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
     }
 
     private func history(_ sends: [MessagesResponse.Send], height: CGFloat) -> some View {
@@ -243,8 +243,7 @@ struct MessagesView: View {
             Button("Try again") {
                 Task { await appState.messages.load(force: true) }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .buttonStyle(.skeuo(prominent: true))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

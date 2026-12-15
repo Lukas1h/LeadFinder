@@ -58,31 +58,31 @@ struct EditAgentSheet: View {
                         .autocorrectionDisabled()
                     TextField("Brokerage", text: $brokerage)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section("Relationship") {
                     Picker("Status", selection: $status) {
                         ForEach(Self.statuses, id: \.value) { Text($0.label).tag($0.value) }
                     }
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section("Listing averages") {
                     numberField("Listings per year", $avgListingsPerYear)
                     numberField("Avg price $", $avgListingPrice)
                     numberField("Days between listings", $avgDaysBetween)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section("Notes") {
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(3...)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 if let error {
                     Section { Text(error).font(.caption).foregroundStyle(Theme.danger) }
-                        .listRowBackground(Theme.card)
+                        .skeuoRow()
                 }
 
                 Section {
@@ -90,10 +90,9 @@ struct EditAgentSheet: View {
                 } footer: {
                     Text("Their bookings and past messages stay, just unlinked from them.")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .skeuoList()
             .tint(Theme.accent)
             .navigationTitle("Edit agent")
             .titleDisplay(.inline)

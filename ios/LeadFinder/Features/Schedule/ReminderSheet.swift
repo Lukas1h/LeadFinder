@@ -39,11 +39,12 @@ struct ReminderSheet: View {
                 Section {
                     TextField("What needs doing?", text: $title)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section {
                     DatePicker("Day", selection: $date, displayedComponents: .date)
                     Toggle("Specific time", isOn: $hasTime.animation())
+                        .toggleStyle(.skeuo)
                     if hasTime {
                         DatePicker("Starts", selection: $time, displayedComponents: .hourAndMinute)
                         Picker("Length", selection: $duration) {
@@ -53,28 +54,29 @@ struct ReminderSheet: View {
                         }
                     }
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
-                Section("Notes") {
+                Section {
                     TextField("Optional", text: $notes, axis: .vertical)
                         .lineLimit(2...)
+                } header: {
+                    SkeuoSectionHeader("Notes")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 if let error {
                     Section { Text(error).font(.caption).foregroundStyle(Theme.danger) }
-                        .listRowBackground(Theme.card)
+                        .skeuoRow()
                 }
 
                 if existing?.reminderId != nil {
                     Section {
                         Button("Delete reminder", role: .destructive) { confirmDelete = true }
                     }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .skeuoList()
             .tint(Theme.accent)
             .navigationTitle(existing == nil ? "New reminder" : "Reminder")
             .titleDisplay(.inline)

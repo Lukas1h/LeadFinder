@@ -32,6 +32,7 @@ struct AutoOutreachPanel: View {
             .padding(.vertical, 12)
         }
         .refreshable { await store.refresh(market: market) }
+        .skeuoBackground()
         .alert("Turn on automatic texting?", isPresented: $confirmingOn) {
             Button("Cancel", role: .cancel) {}
             Button("Turn on") { setAutoSend(true) }
@@ -60,37 +61,47 @@ struct AutoOutreachPanel: View {
 
     private func headerCard(_ status: AutoOutreachStatus) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(status.cap.map { "\(status.sentToday) / \($0)" } ?? "\(status.sentToday)")
-                        .font(.title3.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Theme.primaryText)
-                    Text("texts sent today")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.secondaryText)
-                    Spacer(minLength: 0)
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                SkeuoStat(
+                    "Texts sent today",
+                    value: "\(status.sentToday)",
+                    suffix: status.cap.map { "of \($0)" }
+                )
                 if let progress = status.progress {
                     GeometryReader { proxy in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Theme.cardRaised)
-                            Capsule().fill(Theme.accent)
+                            Capsule().fill(Theme.primaryText)
                                 .frame(width: max(0, proxy.size.width * progress))
                         }
                     }
                     .frame(height: 4)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .skeuoWell(padding: 14)
 
             TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(status.statusLine(now: context.date))
-                    .font(.subheadline.weight(.medium).monospacedDigit())
-                    .foregroundStyle(statusTint(status))
+                let line = status.statusLine(now: context.date)
+                HStack(spacing: 8) {
+                    StatusLight(statusLightState(status))
+                    if line.hasPrefix("Next text in ") {
+                        Text("Next text in")
+                            .font(.subheadline.weight(.medium).monospacedDigit())
+                            .foregroundStyle(Theme.primaryText)
+                        DotMatrixText(String(line.dropFirst("Next text in ".count)), size: 22)
+                            .dotMatrixPanel(padding: 8)
+                    } else {
+                        Text(line)
+                            .font(.subheadline.weight(.medium).monospacedDigit())
+                            .foregroundStyle(Theme.primaryText)
+                    }
+                }
             }
 
             if let line = status.line {
                 lineRow(line)
-                Divider().overlay(Theme.hairline)
+                SkeuoDivider()
                 Toggle(isOn: Binding(
                     get: { line.autoSend },
                     set: { on in
@@ -101,26 +112,26 @@ struct AutoOutreachPanel: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.primaryText)
                 }
-                .tint(Theme.accent)
+                .toggleStyle(.skeuo)
                 .disabled(working)
             }
         }
         .card(padding: 14)
     }
 
-    private func statusTint(_ status: AutoOutreachStatus) -> Color {
-        if status.line?.pausedReason?.nilIfBlank != nil { return Theme.warning }
+    private func statusLightState(_ status: AutoOutreachStatus) -> StatusLight.State {
+        if status.line?.pausedReason?.nilIfBlank != nil || status.phase == .paused { return .attention }
+        if status.line == nil || status.line?.autoSend == false || status.phase == .off || status.phase == nil { return .off }
         switch status.phase {
-        case .due, .waitingGap: return Theme.accent
-        default: return Theme.secondaryText
+        case .due: return .ok
+        case .waitingGap: return .attention
+        default: return .off
         }
     }
 
     private func lineRow(_ line: AutoOutreachStatus.Line) -> some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(line.online ? Theme.positive : Theme.tertiaryText)
-                .frame(width: 7, height: 7)
+            StatusLight(line.online ? .ok : .off, size: 8)
             Text(formattedHandle(line.phone))
                 .font(.footnote.weight(.medium).monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
@@ -141,12 +152,11 @@ struct AutoOutreachPanel: View {
 
     private func pausedBanner(_ reason: String) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "pause.circle.fill")
-                .foregroundStyle(Theme.warning)
+            StatusLight(.attention)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Paused")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.warning)
+                    .foregroundStyle(Theme.primaryText)
                 Text(reason)
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
@@ -161,17 +171,10 @@ struct AutoOutreachPanel: View {
                     working = false
                 }
             }
-            .font(.subheadline.weight(.semibold))
-            .buttonStyle(.bordered)
-            .tint(Theme.warning)
+            .buttonStyle(.skeuo(compact: true))
             .disabled(working)
         }
-        .padding(12)
-        .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Theme.warning.opacity(0.28), lineWidth: 0.5)
-        )
+        .skeuoWell(padding: 12)
     }
 
     // MARK: - Queue
@@ -179,15 +182,13 @@ struct AutoOutreachPanel: View {
     @ViewBuilder
     private func queue(_ entries: [AutoOutreachStatus.QueueEntry]) -> some View {
         HStack(spacing: 6) {
-            Text("Queue")
-                .font(.headline)
-                .foregroundStyle(Theme.primaryText)
+            SkeuoSectionHeader("Queue")
             Text("\(entries.count)")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.tertiaryText)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .background(Theme.cardRaised, in: Capsule())
+                .background(RecessedWell(shape: Capsule()))
             Spacer(minLength: 0)
         }
         .padding(.top, 6)
@@ -197,7 +198,7 @@ struct AutoOutreachPanel: View {
         } else {
             VStack(spacing: 0) {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { offset, entry in
-                    if offset > 0 { Divider().overlay(Theme.hairline).padding(.leading, 84) }
+                    if offset > 0 { SkeuoDivider().padding(.leading, 84) }
                     QueueRow(number: offset + 1, entry: entry)
                 }
             }

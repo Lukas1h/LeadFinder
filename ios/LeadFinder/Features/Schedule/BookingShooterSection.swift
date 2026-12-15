@@ -54,14 +54,11 @@ struct BookingShooterSection: View {
         let shot = booking.currentStage.index >= BookingStage.editing.index
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("SHOOTER")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .kerning(0.6)
+                SkeuoSectionHeader("Shooter")
                 Spacer(minLength: 0)
                 Button("Change") { showSheet = true }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(Theme.primaryText)
                     .buttonStyle(.plain)
             }
 
@@ -82,33 +79,25 @@ struct BookingShooterSection: View {
                         Task { await run { try await APIClient.shared.setShooterPaid(bookingId: booking.id, paid: false) } }
                     } label: {
                         Label("Mark unpaid", systemImage: "arrow.uturn.backward")
-                            .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
-                            .frame(height: 40)
-                            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .foregroundStyle(Theme.primaryText)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.skeuo)
                 } else {
                     Button {
                         Task { await run { try await APIClient.shared.setShooterPaid(bookingId: booking.id, paid: true) } }
                     } label: {
                         Label("Paid \(shooter.name)", systemImage: "dollarsign.circle.fill")
-                            .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .foregroundStyle(Theme.background)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.skeuo(prominent: true))
                     Text("Logs \(BookingFormat.price(shooter.pay ?? 0)) as a Subcontractors expense on this job.")
                         .font(.caption)
                         .foregroundStyle(Theme.tertiaryText)
                 }
             }
 
-            Divider().overlay(Theme.cardRaised)
+            SkeuoDivider()
 
             if showsEditor(shooter) {
                 editorBlock(shooter, shot: shot)
@@ -161,14 +150,11 @@ struct BookingShooterSection: View {
         let name = editorName(shooter)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("EDITOR")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .kerning(0.6)
+                SkeuoSectionHeader("Editor")
                 Spacer(minLength: 0)
                 Button("Change") { showEditorSheet = true }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(Theme.primaryText)
                     .buttonStyle(.plain)
             }
 
@@ -200,26 +186,18 @@ struct BookingShooterSection: View {
                         Task { await run { try await APIClient.shared.setEditorPaid(bookingId: booking.id, paid: false) } }
                     } label: {
                         Label("Mark unpaid", systemImage: "arrow.uturn.backward")
-                            .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
-                            .frame(height: 40)
-                            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .foregroundStyle(Theme.primaryText)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.skeuo)
                 } else {
                     Button {
                         Task { await run { try await APIClient.shared.setEditorPaid(bookingId: booking.id, paid: true) } }
                     } label: {
                         Label("Paid \(name)", systemImage: "dollarsign.circle.fill")
-                            .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .foregroundStyle(Theme.background)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.skeuo(prominent: true))
                     Text("Logs $\(Self.money(cost)) as a Subcontractors expense on this job.")
                         .font(.caption)
                         .foregroundStyle(Theme.tertiaryText)
@@ -294,8 +272,14 @@ private struct ShooterSheet: View {
                                             .font(.subheadline.weight(.medium))
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 6)
-                                            .background(selected ? Theme.accent : Theme.accent.opacity(0.15), in: Capsule())
-                                            .foregroundStyle(selected ? Theme.background : Theme.accent)
+                                            .background {
+                                                if selected {
+                                                    RaisedGloss(shape: Capsule())
+                                                } else {
+                                                    RecessedWell(shape: Capsule())
+                                                }
+                                            }
+                                            .foregroundStyle(selected ? Theme.primaryText : Theme.secondaryText)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -303,8 +287,9 @@ private struct ShooterSheet: View {
                         }
                     }
                 } header: {
-                    Text("Shooter")
+                    SkeuoSectionHeader("Shooter")
                 }
+                .skeuoRow()
 
                 Section {
                     HStack {
@@ -315,10 +300,11 @@ private struct ShooterSheet: View {
                             #endif
                     }
                 } header: {
-                    Text("Agreed pay")
+                    SkeuoSectionHeader("Agreed pay")
                 } footer: {
                     Text("Whole dollars. Logged as a Subcontractors expense when you mark them paid.")
                 }
+                .skeuoRow()
 
                 if booking.shooter != nil {
                     Section {
@@ -326,12 +312,15 @@ private struct ShooterSheet: View {
                             Task { await save(name: "", pay: nil) }
                         }
                     }
+                    .skeuoRow()
                 }
 
                 if let error {
                     Section { Text(error).foregroundStyle(Theme.danger) }
+                        .skeuoRow()
                 }
             }
+            .skeuoList()
             .navigationTitle(booking.shooter == nil ? "Add shooter" : "Shooter")
             .titleDisplay(.inline)
             .toolbar {
@@ -411,8 +400,14 @@ private struct EditorSheet: View {
                                             .font(.subheadline.weight(.medium))
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 6)
-                                            .background(selected ? Theme.accent : Theme.accent.opacity(0.15), in: Capsule())
-                                            .foregroundStyle(selected ? Theme.background : Theme.accent)
+                                            .background {
+                                                if selected {
+                                                    RaisedGloss(shape: Capsule())
+                                                } else {
+                                                    RecessedWell(shape: Capsule())
+                                                }
+                                            }
+                                            .foregroundStyle(selected ? Theme.primaryText : Theme.secondaryText)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -420,8 +415,9 @@ private struct EditorSheet: View {
                         }
                     }
                 } header: {
-                    Text("Editor")
+                    SkeuoSectionHeader("Editor")
                 }
+                .skeuoRow()
 
                 Section {
                     HStack {
@@ -432,10 +428,11 @@ private struct EditorSheet: View {
                             #endif
                     }
                 } header: {
-                    Text("Cost")
+                    SkeuoSectionHeader("Cost")
                 } footer: {
                     Text("Leave blank for the default ($18 HDR, $0 flambient). Logged as an expense when you mark them paid.")
                 }
+                .skeuoRow()
 
                 if hasEditor {
                     Section {
@@ -444,12 +441,15 @@ private struct EditorSheet: View {
                             Task { await save(name: "", cost: 0) }
                         }
                     }
+                    .skeuoRow()
                 }
 
                 if let error {
                     Section { Text(error).foregroundStyle(Theme.danger) }
+                        .skeuoRow()
                 }
             }
+            .skeuoList()
             .navigationTitle(hasEditor ? "Editor" : "Add editor")
             .titleDisplay(.inline)
             .toolbar {

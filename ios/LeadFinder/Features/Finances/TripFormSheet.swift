@@ -79,7 +79,7 @@ struct TripFormSheet: View {
                     TextField("What it was for (Shoot for January Finch, Klamath Falls)", text: $purpose, axis: .vertical)
                         .lineLimit(1...3)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section {
                     TextField("111 Hunter Ct, Klamath Falls, OR", text: $stops, axis: .vertical)
@@ -104,7 +104,7 @@ struct TripFormSheet: View {
                 } footer: {
                     Text(estimateNote ?? "Starts and ends at home.")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section {
                     HStack {
@@ -126,7 +126,7 @@ struct TripFormSheet: View {
                 } footer: {
                     if milesEstimated { Text("Miles from the route estimate.") }
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section("Jobs it was for") {
                     if nearbyBookings.isEmpty {
@@ -145,30 +145,30 @@ struct TripFormSheet: View {
                                 }
                             }
                         }
+                        .toggleStyle(.skeuo)
                     }
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 Section("Notes") {
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(2...)
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 if let error {
                     Section { Text(error).font(.caption).foregroundStyle(Theme.danger) }
-                        .listRowBackground(Theme.card)
+                        .skeuoRow()
                 }
 
                 if isEditing {
                     Section {
                         Button("Delete trip", role: .destructive) { confirmDelete = true }
                     }
-                    .listRowBackground(Theme.card)
+                    .skeuoRow()
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .skeuoList()
             .tint(Theme.accent)
             .navigationTitle(isEditing ? "Edit trip" : "Log a trip")
             .titleDisplay(.inline)

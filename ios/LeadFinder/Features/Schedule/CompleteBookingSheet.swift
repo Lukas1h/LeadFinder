@@ -25,19 +25,18 @@ struct CompleteBookingSheet: View {
                     field("Editing hours", $editingHours)
                     field("Logistics hours", $logisticsHours)
                 } header: {
-                    Text("Hours")
+                    SkeuoSectionHeader("Hours")
                 } footer: {
                     Text("Marks the invoice paid and the job completed. Hours are all optional. Leave one blank if you didn't track it. Driving and costs come from the trip and expenses logged for the job.")
                 }
-                .listRowBackground(Theme.card)
+                .skeuoRow()
 
                 if let error {
                     Section { Text(error).font(.caption).foregroundStyle(Theme.danger) }
-                        .listRowBackground(Theme.card)
+                        .skeuoRow()
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .skeuoList()
             .tint(Theme.accent)
             .navigationTitle("Mark paid")
             .titleDisplay(.inline)

@@ -116,12 +116,7 @@ struct LogInteractionSheet: View {
                         TextField("Note (optional) — what did you talk about?", text: $note, axis: .vertical)
                             .font(.subheadline)
                             .lineLimit(3...)
-                            .padding(12)
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(Theme.border, lineWidth: 1)
-                            )
+                            .textFieldStyle(.skeuo)
                     }
 
                     if let error {
@@ -133,7 +128,7 @@ struct LogInteractionSheet: View {
                 .animation(.snappy(duration: 0.2), value: channel)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Theme.background)
+            .skeuoBackground()
             .navigationTitle(afterCall ? "Call with \(firstName)" : "Log an interaction")
             .titleDisplay(.inline)
             .toolbar {
@@ -162,9 +157,7 @@ struct LogInteractionSheet: View {
 
     private func step<Choices: View>(_ label: String, @ViewBuilder choices: () -> Choices) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(Theme.secondaryText)
+            Text(label).skeuoLabel()
             HStack(spacing: 6) { choices() }
         }
     }
@@ -182,12 +175,14 @@ struct LogInteractionSheet: View {
             .frame(maxWidth: .infinity)
             .frame(minHeight: 44)
             .padding(.horizontal, 6)
-            .background(selected ? Theme.accent.opacity(0.16) : Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selected ? Theme.accent.opacity(0.6) : Theme.border, lineWidth: 1)
-            )
-            .foregroundStyle(selected ? Theme.accent : Theme.secondaryText)
+            .background {
+                if selected {
+                    RaisedGloss(shape: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    RaisedPanel(shape: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+            .foregroundStyle(selected ? Skeuo.ink : Theme.secondaryText)
         }
         .buttonStyle(.plain)
     }
