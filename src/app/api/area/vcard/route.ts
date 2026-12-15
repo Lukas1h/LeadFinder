@@ -7,7 +7,7 @@ import { LUKAS_PHONE_971 } from "@/lib/lukasPhones";
  * website), every area in its note.
  */
 export function GET() {
-  return new Response(lukasVcard(null, LUKAS_PHONE_971, "Oregon\\, SW Washington & Sacramento."), {
+  return new Response(lukasVcard(null, LUKAS_PHONE_971, "Oregon\\, SW Washington\\, Sacramento & Southern California."), {
     headers: {
       "Content-Type": "text/vcard; charset=utf-8",
       "Content-Disposition": 'inline; filename="Lukas Hahn Photographer.vcf"',

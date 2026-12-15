@@ -10,7 +10,7 @@ export const viewport: Viewport = { themeColor: "#ffffff" };
 export const metadata: Metadata = {
   title: "Book a Shoot | Hahn Media",
   description:
-    "Book real estate photography, drone and walkthrough video in Oregon, Washington or Sacramento. Pick what you need, where and which days work. Photos edited by hand and delivered the next morning.",
+    "Book real estate photography, drone and walkthrough video in Oregon, Washington, Sacramento or Southern California. Pick what you need, where and which days work. Photos edited by hand and delivered the next morning.",
   alternates: { canonical: "https://www.lukashahn.media/book" },
 };
 

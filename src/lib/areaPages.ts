@@ -128,6 +128,104 @@ export const AREA_PAGES: AreaPage[] = [
     towns: ["Sacramento", "Roseville", "Folsom", "Elk Grove", "Rocklin", "Citrus Heights", "Rancho Cordova", "Davis", "El Dorado Hills"],
     region: "California",
   },
+  {
+    // The Inland Empire market (labelled "Southern California" in the markets
+    // table, whose area_page carries the same words; the constant fills
+    // area/label/templateTown there and stands alone if the slug ever clears).
+    slug: "inland-empire",
+    label: "Southern California",
+    intro:
+      "Real estate photography, walkthrough video and drone for listing agents in Riverside, San Bernardino, Corona, Ontario and Temecula. Usually scheduled the same or next day, with hand-edited photos the next morning.",
+    area: "Southern California",
+    templateTown: "riverside",
+    title: "Real Estate Photography & Video in Southern California | Hahn Media",
+    description:
+      "Real estate photography, walkthrough video, drone and floor plans for listing agents in Riverside, San Bernardino, Ontario, Rancho Cucamonga, Temecula and surrounding Southern California.",
+    towns: ["Riverside", "San Bernardino", "Ontario", "Rancho Cucamonga", "Corona", "Temecula", "Murrieta", "Moreno Valley", "Redlands"],
+    region: "California",
+  },
+  // City pages for the Inland Empire's own sub-areas (each town's {{area}}
+  // phrase group in the market's town_phrases), 2026-12-14. Every templateTown
+  // is a town in the Inland Empire template, so each page carries that
+  // template's prices, video and badges.
+  {
+    slug: "riverside",
+    label: "Riverside",
+    intro:
+      "Listing photos, walkthrough video and drone for agents in Riverside, Corona, Moreno Valley and Jurupa Valley — the heart of the Inland Empire. Usually shot the same or next day, edited by hand and delivered the next morning.",
+    area: "the Riverside area",
+    templateTown: "riverside",
+    title: "Real Estate Photography & Video in Riverside, CA | Hahn Media",
+    description:
+      "Real estate photography, walkthrough video, drone and floor plans for listing agents in Riverside, Corona, Moreno Valley, Jurupa Valley and the surrounding Riverside area.",
+    towns: ["Riverside", "Corona", "Moreno Valley", "Jurupa Valley", "Eastvale", "Norco", "Temescal Canyon"],
+    region: "California",
+  },
+  {
+    slug: "san-bernardino",
+    label: "San Bernardino",
+    intro:
+      "Real estate photography and walkthrough video for agents in San Bernardino, Redlands, Rialto and Colton, out toward Yucaipa and Beaumont. Booked fast, edited by hand, and delivered the next morning so your listing goes live on time.",
+    area: "the San Bernardino area",
+    templateTown: "san bernardino",
+    title: "Real Estate Photography & Video in San Bernardino, CA | Hahn Media",
+    description:
+      "Real estate photography, walkthrough video, drone and floor plans for listing agents in San Bernardino, Redlands, Rialto, Colton and the surrounding San Bernardino area.",
+    towns: ["San Bernardino", "Redlands", "Rialto", "Colton", "Highland", "Loma Linda", "Yucaipa", "Beaumont"],
+    region: "California",
+  },
+  {
+    slug: "ontario",
+    label: "Ontario",
+    intro:
+      "Photos, walkthrough video and drone for listing agents across the northwest Inland Empire — Ontario, Rancho Cucamonga, Chino and Fontana. Usually scheduled the same or next day, with hand-edited photos the next morning.",
+    area: "the Ontario area",
+    templateTown: "ontario",
+    title: "Real Estate Photography & Video in Ontario & Rancho Cucamonga, CA | Hahn Media",
+    description:
+      "Real estate photography, walkthrough video, drone and floor plans for listing agents in Ontario, Rancho Cucamonga, Chino, Chino Hills and the surrounding Ontario area.",
+    towns: ["Ontario", "Rancho Cucamonga", "Chino", "Chino Hills", "Fontana", "Upland", "Montclair", "Alta Loma"],
+    region: "California",
+  },
+  {
+    slug: "temecula",
+    label: "Temecula",
+    intro:
+      "Real estate photography, walkthrough video and drone for agents in Temecula, Murrieta, Menifee and Lake Elsinore — from wine-country acreage to the lake communities of southwest Riverside County. Hand-edited, no AI, and delivered the next morning.",
+    area: "the Temecula area",
+    templateTown: "temecula",
+    title: "Real Estate Photography & Video in Temecula & Murrieta, CA | Hahn Media",
+    description:
+      "Real estate photography, walkthrough video, drone and floor plans for listing agents in Temecula, Murrieta, Menifee, Lake Elsinore and surrounding southwest Riverside County.",
+    towns: ["Temecula", "Murrieta", "Menifee", "Lake Elsinore", "Hemet", "Perris", "Wildomar", "San Jacinto", "Canyon Lake"],
+    region: "California",
+  },
+  {
+    slug: "palm-springs",
+    label: "Palm Springs",
+    intro:
+      "Listing photography, walkthrough video and drone across the Coachella Valley — Palm Springs, Palm Desert, Rancho Mirage, La Quinta and Indio. Desert light, pools and mountain views shot for the indoor-outdoor lifestyle, with hand-edited photos delivered the next morning.",
+    area: "the Palm Springs area",
+    templateTown: "palm springs",
+    title: "Real Estate Photography & Video in Palm Springs & the Coachella Valley, CA | Hahn Media",
+    description:
+      "Real estate photography, walkthrough video, drone and floor plans for listing agents in Palm Springs, Palm Desert, Cathedral City, Rancho Mirage, La Quinta, Indio and the Coachella Valley.",
+    towns: ["Palm Springs", "Palm Desert", "Cathedral City", "Rancho Mirage", "La Quinta", "Indian Wells", "Indio", "Coachella", "Desert Hot Springs"],
+    region: "California",
+  },
+  {
+    slug: "victorville",
+    label: "Victorville",
+    intro:
+      "Real estate photos, walkthrough video and drone for agents in Victorville, Apple Valley and Hesperia, out to Adelanto, Barstow and the rest of the High Desert. Usually shot the same or next day, edited by hand and delivered the next morning.",
+    area: "the Victorville area",
+    templateTown: "victorville",
+    title: "Real Estate Photography & Video in Victorville & the High Desert, CA | Hahn Media",
+    description:
+      "Real estate photography, walkthrough video, drone and floor plans for listing agents in Victorville, Apple Valley, Hesperia, Adelanto, Barstow and the surrounding High Desert.",
+    towns: ["Victorville", "Apple Valley", "Hesperia", "Adelanto", "Barstow", "Phelan", "Oak Hills"],
+    region: "California",
+  },
 ];
 
 export function getAreaPage(slug: string): Promise<AreaPage | null> {

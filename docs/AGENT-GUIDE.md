@@ -246,9 +246,13 @@ reads `markets.phone` / `website_phone`: an agent's area code → a market whose
 `area_codes` contains it → that market's number; else the page's market; else
 the old code constants. Public area pages read `markets.area_slug` /
 `area_page` (`src/lib/areaPages.ts`) when a market has one (Portland,
-Sacramento, Coast, and Roseburg for local); `AREA_PAGES` fills the rest,
-including Eugene / Salem / Medford, which regional covers without a single
-slug.
+Sacramento, Coast, Roseburg for local, and the Inland Empire — labelled
+Southern California, its slug still `inland-empire`); `AREA_PAGES` fills the
+rest, including Eugene / Salem / Medford, which regional covers without a
+single slug, and the six Inland Empire city pages (Riverside, San Bernardino,
+Ontario, Temecula, Palm Springs, Victorville — 2026-12-14; each one's
+template town is in the Inland Empire template, and its towns are that
+town's `town_phrases` group in the market).
 
 Every listing is in one market, computed (never stored) in this order: a
 shooter market whose `cities` has its town (and whose states include the
@@ -278,17 +282,16 @@ four calls of 50, since `/v1/listings` returns at most 50 a call) added 128
 listings for 238 credits. A cold agent there whose number isn't a cell can be
 skip-traced: their DRE address of record (`CurrList.zip`, any licence type)
 → Tracerfy → Twilio, as for new licensees (6 of 11 got a verified cell)), and
-`inland_empire`, labelled **Inland Empire** (Testing since 2026-12-10: Riverside
+`inland_empire`, labelled **Southern California** (the Inland Empire; Testing since 2026-12-10: Riverside
 + San Bernardino counties — the #1 pick in `exports/market-research/report.html`,
 4,577 new listings/mo — base Riverside with 106 towns in `cities` plus a
 corridor `pointArea` (box −117.70…−114.40 / 33.42…34.75, 70 mi) that keeps LA
 and San Diego county towns out; $400k floor; pricing cloned from Sacramento's
 2026-12-10 menu ($259 / $329 featured / $359, video/reel/3D off). No shooters
 yet (recruit north Ontario/Rancho/Riverside + south Temecula/Murrieta before any
-outreach) and no phone yet: Lukas is getting a **909** on a dedicated iPhone +
-own Apple ID + bridge user like Sacramento's 916, and `phone`/`websitePhone`
-stay null until then (CA fallback 916; the pricing sheet's footer shows 916
-until the sheet is re-run with the 909 in `LUKAS_PHONES`). Its Zillow alerts
+outreach). Its **909** (+19094965572) now sits in `phone`/`websitePhone`
+(the pricing sheet's footer still shows 916 until the sheet is re-run with
+the 909 in `LUKAS_PHONES`). Its Zillow alerts
 (created 2026-12-10 on the leadfinder-zillow account, Instant): 15 Riverside
 County just-listed bands (400–450k in 50k steps to 600k with 25k steps
 450–600k, then 600–650k … 900–1M, 1–1.5M, 1.5M+; sized from Dec doz=7 counts —
@@ -1977,7 +1980,10 @@ next listing comes up (usually 1–4 weeks after first contact).
 #### Public area pages (SEO, 2026-11-29)
 
 - One per area at `lukashahn.media/<slug>` (portland, eugene, salem,
-  roseburg, medford, oregon-coast, sacramento), for search. Defined in
+  roseburg, medford, oregon-coast, sacramento, inland-empire — labelled
+  Southern California — and, since 2026-12-14, the Inland Empire city pages
+  riverside, san-bernardino, ontario, temecula, palm-springs, victorville),
+  for search. Defined in
   `src/lib/areaPages.ts` (`AREA_PAGES`: area, template town, title,
   description, towns, intro); served by `src/app/area/[slug]`, card photos
   and vCard under `/api/area/[slug]/…`. The main site (lukashahnart repo)
