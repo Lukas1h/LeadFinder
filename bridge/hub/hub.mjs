@@ -139,6 +139,10 @@ async function main() {
   const smsSyncScheduler = createSmsSyncScheduler(ctx);
 
   const supervisors = new Map();
+  // A backup revokes WebDriverAgent's UI-testing authorization on iOS 26
+  // ("Not authorized for performing UI testing actions") and it never comes
+  // back on its own, so smssync restarts the phone's WDA after each backup.
+  ctx.restartWda = (phoneId, reason) => supervisors.get(phoneId)?.restart(reason);
   function addSupervisor(phone) {
     if (supervisors.has(phone.id)) return supervisors.get(phone.id);
     const supervisor = createWdaSupervisor(ctx, phone.id);

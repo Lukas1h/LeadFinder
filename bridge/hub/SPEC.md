@@ -252,6 +252,10 @@ Called every 10 s. Per tick, for its phone:
      into `config.smsBackupDir` (default `~/.leadfinder-hub/backups`, incremental,
      kept between runs). Non-zero/timeout → failure: error = last 300 chars of
      stderr/stdout, ANSI stripped.
+     Afterwards (success or not) `ctx.restartWda(phoneId)`: on iOS 26 the backup
+     leaves WDA "Not authorized for performing UI testing actions" until it
+     restarts. `--only sms` still transfers the whole backup (~16 min for the
+     12 Pro); it only discards the rest locally.
   2. Find sms.db via `sqlite3 "file:<backupDir>/<udid>/Manifest.db?immutable=1" "select
      fileID from Files where domain='HomeDomain' and relativePath='Library/SMS/sms.db'"`
      → `<backupDir>/<udid>/<fileID[0:2]>/<fileID>` (expected

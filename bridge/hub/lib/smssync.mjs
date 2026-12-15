@@ -434,7 +434,19 @@ async function postWithRetry(ctx, body, phoneId) {
 }
 
 async function collectMessages(ctx, cfgPhone, since) {
-  const backupDir = await runBackup(ctx, cfgPhone);
+  let backupDir;
+  try {
+    backupDir = await runBackup(ctx, cfgPhone);
+  } finally {
+    // The backup leaves WDA unauthorized for UI testing (see hub.mjs); a
+    // restart re-authorizes it. Best effort — a failure here is WDA's own
+    // supervisor's problem, not the text check's.
+    try {
+      await ctx.restartWda?.(cfgPhone.id, "after text-check backup");
+    } catch (err) {
+      logWarn(ctx, `WDA restart after backup failed for ${cfgPhone.id}: ${errorText(err, 200)}`);
+    }
+  }
   const backupFinishedAt = nowDate(ctx).toISOString();
   const sqlite3 = sqlite3For(ctx);
 

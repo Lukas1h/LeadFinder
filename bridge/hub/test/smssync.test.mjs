@@ -821,3 +821,20 @@ test("applySmsSyncState merges persisted records and computes nextAt", async () 
   const empty = makeHarness();
   assert.deepEqual(await loadSmsSyncState(empty.ctx), {});
 });
+
+test("runSmsSync restarts the phone's WDA after the backup, whether it succeeded or not", async () => {
+  const reply = { ok: true, checked: 0, matched: 0, missing: 0, newMissing: 0, failedDelivery: 0, skippedNonAgent: 0 };
+  for (const backupCode of [0, 2]) {
+    const restarts = [];
+    const h = makeHarness({
+      runHandler: ({ args }) =>
+        args[0] === "backup2" && backupCode !== 0
+          ? { code: backupCode, stdout: "", stderr: "boom", timedOut: false }
+          : undefined,
+      fetchHandler: async () => response(reply),
+    });
+    h.ctx.restartWda = async (phoneId, reason) => restarts.push({ phoneId, reason });
+    await runSmsSync(h.ctx, "p1", { reason: "test" });
+    assert.deepEqual(restarts, [{ phoneId: "p1", reason: "after text-check backup" }]);
+  }
+});
