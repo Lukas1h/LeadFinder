@@ -5,6 +5,7 @@ import {
   agentInteractions,
   agents,
   bookings,
+  bridgeEvents,
   galleryViews,
   imessageMessages,
   imessageOutbox,
@@ -23,6 +24,7 @@ import { parseUserAgent } from "@/lib/galleryViews";
 import type { RenderedCandidate, RenderedReplyStep } from "@/lib/autoReply/types";
 import { PORTFOLIO_LINK_PLACEHOLDER } from "@/lib/messageTemplate";
 import { portfolioUrl } from "@/lib/portfolioLink";
+import { formatDuration } from "@/lib/bridgeEvents";
 
 /**
  * One glance at everything that has actually happened lately, for the
@@ -41,12 +43,19 @@ import { portfolioUrl } from "@/lib/portfolioLink";
  * - auto-reply lifecycle: reply_runs joined to the outbox rows and messages
  *   they produced (scheduled, sent, cancelled, needs attention, and a failed
  *   outbox row whose run itself didn't fail)
+ * - bridge events: bridge_events (Bluetooth drops/reconnects and bridge
+ *   restarts from the map bridge heartbeats, phone-hub alerts, Bluetooth-line
+ *   alerts, and the nightly sms.db text check). Brief (< 60 s) Bluetooth drops
+ *   collapse to one item per line per Pacific day; an agent filter leaves
+ *   bridge events out entirely because they aren't agent activity.
  *
  * Plus an `attention` section for the things that stall without a nudge and
  * that the activity alone doesn't surface: invoices out but not paid (with
  * each job's last gallery view, so "has she even looked?" is answered in the
- * same call), jobs shot but not invoiced yet, and auto-reply runs currently
- * flagged for Lukas. Open reminders are included for the same reason.
+ * same call), jobs shot but not invoiced yet, auto-reply runs currently
+ * flagged for Lukas, and the latest nightly text check per phone when it
+ * found missing texts or failed. Open reminders are included for the same
+ * reason.
  *
  * Read-only. Nothing here sends, schedules or otherwise contacts anyone.
  *
@@ -60,7 +69,7 @@ import { portfolioUrl } from "@/lib/portfolioLink";
  *   is still unpaid.
  * - `agent` (optional): a name fragment, matched case-insensitively, to
  *   narrow every section to one agent — e.g. `?agent=Melissa` when checking
- *   on one client's payment and gallery views.
+ *   on one client's payment and gallery views. Bridge events are omitted.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -171,6 +180,41 @@ function location(city: string | null, region: string | null, country: string | 
   return [city, region, country && country !== "US" ? country : null].filter(Boolean).join(", ") || null;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value != null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+const PACIFIC_DAY_FORMAT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** YYYY-MM-DD in America/Los_Angeles, for collapsing Bluetooth blips per local day. */
+function pacificDay(at: Date): string {
+  const parts = PACIFIC_DAY_FORMAT.formatToParts(at);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/** The sms_sync timeline detail: missing agent texts as `Jane Doe ← "…"`, else the event's own detail. */
+function smsSyncDetail(data: unknown, fallback: string | null): string | null {
+  const missing = asRecord(data)?.missing;
+  if (!Array.isArray(missing) || missing.length === 0) return fallback;
+  const parts: string[] = [];
+  for (const raw of missing) {
+    const row = asRecord(raw);
+    if (!row) continue;
+    const name = typeof row.agentName === "string" && row.agentName ? row.agentName : row.handle;
+    const who = typeof name === "string" && name ? name : "Agent";
+    const arrow = row.direction === "out" ? "→" : "←";
+    const text = typeof row.text === "string" ? row.text.slice(0, 60) : "";
+    parts.push(`${who} ${arrow} "${text}"`);
+  }
+  return parts.length > 0 ? parts.join("; ") : fallback;
+}
+
 export async function GET(req: Request) {
   const denied = requireAppAuth(req);
   if (denied) return denied;
@@ -201,6 +245,7 @@ export async function GET(req: Request) {
     lastGalleryRows,
     replyRunRows,
     flaggedRunRows,
+    bridgeEventRows,
   ] = await Promise.all([
     db
       .select({
@@ -372,6 +417,22 @@ export async function GET(req: Request) {
       .where(eq(replyRuns.status, "flagged"))
       .orderBy(desc(replyRuns.decidedAt), desc(replyRuns.createdAt))
       .limit(SECTION_LIMIT),
+    db
+      .select({
+        id: bridgeEvents.id,
+        kind: bridgeEvents.kind,
+        severity: bridgeEvents.severity,
+        at: bridgeEvents.at,
+        lineId: bridgeEvents.lineId,
+        phoneId: bridgeEvents.phoneId,
+        title: bridgeEvents.title,
+        detail: bridgeEvents.detail,
+        data: bridgeEvents.data,
+      })
+      .from(bridgeEvents)
+      .where(gte(bridgeEvents.at, since))
+      .orderBy(desc(bridgeEvents.at))
+      .limit(1000),
   ]);
 
   const gallery = galleryRows
@@ -648,6 +709,71 @@ export async function GET(req: Request) {
       scheduledFor: r.scheduledFor,
     }));
 
+  // Hardware/bridge history: brief Bluetooth drops collapse per line per
+  // Pacific day; everything else is one item per event. An agent filter omits
+  // the whole section since none of it is agent activity.
+  const bridgeTimeline: ActivityItem[] = [];
+  if (!agentFilter) {
+    const blipGroups = new Map<
+      string,
+      { lineName: string; count: number; newestAt: Date; longestSec: number }
+    >();
+    for (const row of bridgeEventRows) {
+      if (row.kind === "bt_drop" && row.severity === "info") {
+        const lineName = row.title.split(": ")[0] || "Line";
+        const key = `${row.lineId ?? lineName}\u0000${pacificDay(row.at)}`;
+        const rawDuration = asRecord(row.data)?.durationSec;
+        const durationSec = typeof rawDuration === "number" && Number.isFinite(rawDuration) ? rawDuration : 0;
+        const group = blipGroups.get(key);
+        if (!group) {
+          blipGroups.set(key, { lineName, count: 1, newestAt: row.at, longestSec: durationSec });
+        } else {
+          group.count++;
+          if (row.at > group.newestAt) group.newestAt = row.at;
+          if (durationSec > group.longestSec) group.longestSec = durationSec;
+        }
+        continue;
+      }
+      const detail = row.kind === "sms_sync" ? smsSyncDetail(row.data, row.detail) : row.detail;
+      bridgeTimeline.push(item(`bridge_${row.kind}`, row.at, null, null, null, null, row.title, detail));
+    }
+    for (const group of blipGroups.values()) {
+      bridgeTimeline.push(
+        item(
+          "bridge_bt_blips",
+          group.newestAt,
+          null,
+          null,
+          null,
+          null,
+          `${group.lineName}: ${group.count} brief Bluetooth blip(s) (longest ${formatDuration(group.longestSec)})`,
+          null,
+        ),
+      );
+    }
+  }
+
+  // Per phone, the latest nightly text check inside 48 h, only when it needs
+  // attention (missing texts or a failed check).
+  const textCheck: { phoneId: string; at: Date; title: string; detail: string | null; missing: unknown }[] = [];
+  if (!agentFilter) {
+    const cutoff48 = now.getTime() - 48 * 60 * 60 * 1000;
+    const seenPhones = new Set<string>();
+    for (const row of bridgeEventRows) {
+      if (row.kind !== "sms_sync" || !row.phoneId) continue;
+      if (row.at.getTime() < cutoff48 || seenPhones.has(row.phoneId)) continue;
+      seenPhones.add(row.phoneId);
+      if (row.severity !== "warn" && row.severity !== "error") continue;
+      textCheck.push({
+        phoneId: row.phoneId,
+        at: row.at,
+        title: row.title,
+        detail: row.detail,
+        missing: asRecord(row.data)?.missing,
+      });
+    }
+  }
+
   // One timeline, newest first, across every history source.
   const timeline: ActivityItem[] = [
     ...capItems(autoReplyScheduled, since),
@@ -756,6 +882,7 @@ export async function GET(req: Request) {
         );
       return events;
     }),
+    ...bridgeTimeline,
   ]
     .filter((e) => e.at != null && e.at >= since)
     .sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0))
@@ -799,12 +926,26 @@ export async function GET(req: Request) {
       galleryViews: gallery,
       portfolioSessions: sessions,
       portfolioEvents: portfolioEventsList,
+      bridgeEvents: agentFilter
+        ? []
+        : bridgeEventRows.slice(0, SECTION_LIMIT).map((row) => ({
+            id: row.id,
+            kind: row.kind,
+            severity: row.severity,
+            at: row.at,
+            lineId: row.lineId,
+            phoneId: row.phoneId,
+            title: row.title,
+            detail: row.detail,
+            data: row.data,
+          })),
     },
     attention: {
       waitingForPayment,
       editing: editingList,
       openReminders,
       flaggedReplies,
+      textCheck,
     },
   });
 }

@@ -2359,3 +2359,29 @@ export const phones = pgTable("phones", {
 });
 
 export type Phone = typeof phones.$inferSelect;
+
+// What happened on the texting lines' hardware, for the activity feed
+// (/api/app/v1/activity): Bluetooth drops and reconnects and bridge restarts
+// (read from each map-bridge heartbeat's `info.bluetooth`), phone-hub alerts
+// (/api/hub/v1/alert), the 5-minute Bluetooth-line alerts
+// (lib/autoOutreach/phoneAlerts.ts), and the nightly sms.db check
+// (/api/hub/v1/sms-sync, kind "sms_sync", `data` = counts + missing texts).
+// `dedupe_key` makes every writer idempotent (insert … on conflict do nothing).
+export const bridgeEvents = pgTable("bridge_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // bt_drop | bt_down | bridge_started | hub_alert | line_alert | sms_sync
+  kind: text("kind").notNull(),
+  // info | warn | error
+  severity: text("severity").notNull().default("info"),
+  at: timestamp("at", { withTimezone: true }).notNull(),
+  lineId: uuid("line_id").references(() => imessageLines.id, { onDelete: "set null" }),
+  phoneId: text("phone_id").references(() => phones.id, { onDelete: "set null" }),
+  hostId: text("host_id").references(() => phoneHosts.id, { onDelete: "set null" }),
+  title: text("title").notNull(),
+  detail: text("detail"),
+  data: jsonb("data").$type<Record<string, unknown>>(),
+  dedupeKey: text("dedupe_key").notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type BridgeEvent = typeof bridgeEvents.$inferSelect;

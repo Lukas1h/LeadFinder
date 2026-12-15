@@ -32,6 +32,8 @@ bridge/hub/
   lib/usb.mjs             usbmux device list, lockdown info, battery over USB
   lib/wda.mjs             per-phone WebDriverAgent supervisor (runner + forwards + health)
   lib/resign.mjs          re-sign + reinstall WDA (free Apple ID), nightly scheduler
+  lib/smssync.mjs         nightly sms.db backup + text check, nightly scheduler
+  lib/attributed-body.mjs copy of bridge/imessage's attributedBody decoder
   lib/bluetooth.mjs       paired/connected via `btctl list`; connect/pair
   lib/pairing.mjs         pair via btctl + WDA taps the iPhone's alert; Show Notifications
   lib/bridges.mjs         map-bridge LaunchAgents: status file, running, kickstart
@@ -61,6 +63,11 @@ bridge/hub/
   "wdaApp": "/Users/phonectl/wda/wda-ci/WebDriverAgentRunner-Runner.app",
   "btctl": "/Users/phonectl/phonehub/btctl/btctl",
   "resignHour": 1,
+  "smsSyncHour": 3,
+  "smsBackupDir": "/Users/phonectl/.leadfinder-hub/backups",
+  "sqlite3": "/usr/bin/sqlite3",
+  "smsSyncSince": "2026-12-14T00:00:00-08:00",
+  "smsSyncDays": 7,
   "phones": [
     {
       "id": "iphone-12-pro", "label": "iPhone 12 Pro",
@@ -122,6 +129,8 @@ PhoneState = {
   wda:  { state: "unplugged"|"paused"|"starting"|"ready"|"down"|"resigning"|"disabled",
           since, lastError, restarts24h, lastReadyAt, wdaPort, mjpegPort },
   resign: { lastAt, lastOk, lastError, nextAt, profileExpiresAt } | null,
+  smsSync: { state: "idle"|"queued"|"running", lastAt, lastOk, lastError,
+             lastResult, nextAt },                         // lastResult = server reply
   bluetooth: { paired, connected, name } | null,           // from btctl list (ACL link)
   pairing: { state: "pairing"|"ok"|"failed", at, error } | null,  // last BT pairing run
   map: { bridgeLoaded, bridgeRunning, pid, connected, connectedSince,
@@ -209,6 +218,44 @@ Called every 10 s. Per tick, for its phone:
 - Extra alert `profile-expiring:<id>` when `profileExpiresAt` is under 48 h away.
 - Pure helper exported for tests: `nextRunAt(now, hour) → Date`.
 
+### smssync.mjs
+- **Scheduler**: every day at `smsSyncHour`:00 local time (default 3), check
+  every configured phone that is on USB and not paused, one phone at a time
+  across the hub. A phone that is re-signing (`isResigning`) is waited for.
+  Missed run: 5 min after startup, check phones whose `lastAt` is over 26 h old.
+  A phone unplugged at the hour is retried on a later tick once plugged in.
+  Pure helper exported for tests: `nextRunAt(now, hour) → Date`.
+- **One check** for a phone:
+  1. `run(config.pmd, ["backup2","backup","--udid",udid,"--only","sms",backupDir], { timeoutMs: 3h })`
+     into `config.smsBackupDir` (default `~/.leadfinder-hub/backups`, incremental,
+     kept between runs). Non-zero/timeout → failure: error = last 300 chars of
+     stderr/stdout, ANSI stripped.
+  2. Find sms.db via `sqlite3 "file:<backupDir>/<udid>/Manifest.db?immutable=1" "select
+     fileID from Files where domain='HomeDomain' and relativePath='Library/SMS/sms.db'"`
+     → `<backupDir>/<udid>/<fileID[0:2]>/<fileID>` (expected
+     `3d0d7e5fb2ce288813306e4d4636395e047a3d28`).
+  3. Copy sms.db (+ `-wal`/`-shm` if present) to a fresh temp dir under
+     `~/.leadfinder-hub/tmp/`, query the copy with `config.sqlite3 -json`
+     (default `/usr/bin/sqlite3`), delete the temp dir in `finally`. Apple dates
+     are ns since 2001-01-01 UTC (< 1e12 = seconds); `date_delivered` 0 → null.
+     `since` = max(`config.smsSyncSince` default `2026-12-14T00:00:00-08:00`,
+     now − `config.smsSyncDays` default 7 days).
+  4. Map rows: skip style 43 (group chats), missing handles and duplicate guids;
+     text = `m.text` if non-empty, else decoded with the copied attributed-body
+     decoder, else null.
+  5. POST `/api/hub/v1/sms-sync` with `{ phoneId, udid, ok: true,
+     backupStartedAt, backupFinishedAt, since, messages }` (failure in steps
+     1–4 → `ok: false, error, messages: []`). A failed POST is retried up to 3
+     times, 1 min apart, then logged and given up. Logs carry counts only —
+     never message text or phone numbers.
+- State: `state.phones[i].smsSync = { state, lastAt, lastOk, lastError,
+  lastResult, nextAt }`; persists `{ lastAt, lastOk, lastError, lastResult }`
+  per phone in `~/.leadfinder-hub/smssync-state.json`.
+- `requestSmsSync(phoneId)` → `{ ok: true, started: true }` immediately
+  (`{ ok: false, error }` for unknown/unplugged), used by the dashboard's
+  "Check texts" button (`POST /api/phones/:id/sms-sync`). A manual check is
+  queued behind a running one.
+
 ### bluetooth.mjs
 - `btctl list` prints JSON `[{ "address": "E8-A7-30-12-CF-D3", "name": "…", "connected": true, "paired": true }]`
   (paired devices only). Polled every 15 s → `phone.bluetooth`
@@ -278,6 +325,7 @@ that alert's "Pair" is tapped within ~20 s, which WebDriverAgent does.
   LeadFinder overrides the config label in state (not in the file).
 - Errors → `state.leadfinder.lastError`, retried next tick; never throws.
 - `POST /api/hub/v1/alert` body `{ key, phoneId, title, body }`.
+- Exports `postJson(ctx, path, body, timeoutMs)` for other modules (sms-sync).
 
 ### http.mjs — listens on every `bindIps` entry, `port`
 - `GET /` → `web/index.html`; `GET /web/*` static (no directory traversal).

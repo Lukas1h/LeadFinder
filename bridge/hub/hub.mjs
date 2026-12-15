@@ -29,6 +29,7 @@ import {
   createResignScheduler,
   resignPhone,
 } from "./lib/resign.mjs";
+import { createSmsSyncScheduler } from "./lib/smssync.mjs";
 import { createState } from "./lib/state.mjs";
 import { battery, listUsb } from "./lib/usb.mjs";
 import { createWdaSupervisor } from "./lib/wda.mjs";
@@ -135,6 +136,7 @@ async function main() {
 
   const resignScheduler = createResignScheduler(ctx);
   ctx.resign = createResignController(ctx);
+  const smsSyncScheduler = createSmsSyncScheduler(ctx);
 
   const supervisors = new Map();
   function addSupervisor(phone) {
@@ -270,6 +272,10 @@ async function main() {
     await resignScheduler.tick();
   }
 
+  async function tickSmsSyncOnce() {
+    await smsSyncScheduler.tick();
+  }
+
   async function pollBluetoothOnce() {
     await pollBluetooth(ctx);
   }
@@ -387,6 +393,7 @@ async function main() {
     btConnect: (phoneId) => btConnect(ctx, phoneId),
     pairBluetooth: (phoneId) => pairPhone(ctx, phoneId),
     showNotifications: (phoneId) => showNotifications(ctx, phoneId),
+    smsSync: (phoneId) => smsSyncScheduler.requestSmsSync(phoneId),
     pause: (phoneId) => setPaused(phoneId, true),
     resume: (phoneId) => setPaused(phoneId, false),
     adopt,
@@ -416,6 +423,7 @@ async function main() {
   startLoop("battery", 60_000, pollBatteryOnce);
   startLoop("wda", 10_000, tickWdaOnce);
   startLoop("resign", 30_000, tickResignOnce);
+  startLoop("smssync", 30_000, tickSmsSyncOnce);
   startLoop("bluetooth", 15_000, pollBluetoothOnce);
   startLoop("bridges", 15_000, pollBridgesOnce);
   startLoop("report", 60_000, reportOnce);

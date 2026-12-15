@@ -1140,6 +1140,36 @@ or test-send to an agent without his explicit ask).
   `market_key` its market; both are set from the phone cards on /server
   (`app/server/actions.ts`). The card's Control phone button opens the hub
   dashboard at `#<phone id>`.
+- **Bridge events (`bridge_events`, since 2026-12-14) — the lines' hardware
+  history in the activity feed.** One row per thing that happened, idempotent
+  by `dedupe_key` (`lib/bridgeEvents.ts`, `recordBridgeEvents` = insert … on
+  conflict do nothing). Writers: the bridge heartbeat (from
+  `info.bluetooth.events`: `bt_drop` per drop+reconnect with its duration,
+  `info` under 60 s / `warn` over; `bt_down` while still off Bluetooth after
+  2 min; `bridge_started`), `/api/hub/v1/alert` (`hub_alert`), the 5-minute
+  Bluetooth-line alerts in `cron/imessage-lines` (`line_alert`), and the
+  nightly text check (`sms_sync`). `GET /api/app/v1/activity` puts them on the
+  timeline as `bridge_<kind>` (brief `info` drops collapsed into one
+  `bridge_bt_blips` item per line per day), lists the raw rows in
+  `sections.bridgeEvents`, and flags a failed check or missing texts in
+  `attention.textCheck`. Left out when `?agent=` is set.
+- **Nightly text check (sms.db sync, since 2026-12-14).** MAP only sees texts
+  while the phone is connected, so a text that arrives during a drop never
+  reaches LeadFinder. At 03:00 the hub (`bridge/hub/lib/smssync.mjs`) makes an
+  incremental local backup of each USB phone (`pymobiledevice3 backup2 backup
+  --only sms`, into `~/.leadfinder-hub/backups/<udid>`; unencrypted, the
+  phones' backup encryption is off), copies `sms.db` out of it
+  (`HomeDomain/Library/SMS/sms.db`, file id `3d0d7e5f…`), reads the 1:1
+  messages since `max(smsSyncSince = 2026-12-14, now − 7 d)` and POSTs them
+  to `/api/hub/v1/sms-sync`. The server keeps only conversations with a known
+  agent (non-agent texts are never stored), matches them to the line's
+  `imessage_messages` (same handle and direction, same text within 6 h —
+  MAP guids differ from the phone's), and records one `sms_sync` event with
+  the still-missing texts and outbound texts the phone marks as failed
+  (`error ≠ 0`). Newly missing texts (not already reported in the last 14
+  days) push kind `sms-sync`; so does a failed check. It reports only — it
+  never inserts the missing texts. Run one by hand from the hub dashboard
+  ("Check texts") or `POST :8790/api/phones/<id>/sms-sync`.
 - **Bridge** (`bridge/imessage/`, Node, no deps, LaunchAgent): runs as the
   line's macOS user, only calls out to `/api/bridge/v1/*` with the line's
   token (`imessage_lines.token_hash` = sha256; `lib/autoOutreach/bridgeAuth.ts`).

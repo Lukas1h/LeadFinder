@@ -30,6 +30,11 @@ export const DEFAULTS = Object.freeze({
   wdaApp: "~/wda/wda-ci/WebDriverAgentRunner-Runner.app",
   btctl: "~/phonehub/btctl/btctl",
   resignHour: 1,
+  smsSyncHour: 3,
+  smsBackupDir: "~/.leadfinder-hub/backups",
+  sqlite3: "/usr/bin/sqlite3",
+  smsSyncSince: "2026-12-14T00:00:00-08:00",
+  smsSyncDays: 7,
   phones: [],
 });
 
@@ -181,6 +186,27 @@ function normalizeConfig(parsed) {
     throw new Error("config.resignHour must be an integer between 0 and 23");
   }
 
+  const smsSyncHour =
+    parsed.smsSyncHour === undefined || parsed.smsSyncHour === null
+      ? DEFAULTS.smsSyncHour
+      : Number(parsed.smsSyncHour);
+  if (!Number.isInteger(smsSyncHour) || smsSyncHour < 0 || smsSyncHour > 23) {
+    throw new Error("config.smsSyncHour must be an integer between 0 and 23");
+  }
+
+  const smsSyncDays =
+    parsed.smsSyncDays === undefined || parsed.smsSyncDays === null
+      ? DEFAULTS.smsSyncDays
+      : Number(parsed.smsSyncDays);
+  if (!Number.isFinite(smsSyncDays) || smsSyncDays <= 0) {
+    throw new Error("config.smsSyncDays must be a positive number");
+  }
+
+  const smsSyncSince = str(parsed.smsSyncSince) || DEFAULTS.smsSyncSince;
+  if (!Number.isFinite(Date.parse(smsSyncSince))) {
+    throw new Error("config.smsSyncSince must be an ISO date");
+  }
+
   const phones = (parsed.phones ?? []).map((phone, index) => normalizePhone(phone, index));
   const ids = new Set();
   const udids = new Set();
@@ -206,6 +232,11 @@ function normalizeConfig(parsed) {
     wdaApp: expandHome(str(parsed.wdaApp) || DEFAULTS.wdaApp),
     btctl: expandHome(str(parsed.btctl) || DEFAULTS.btctl),
     resignHour,
+    smsSyncHour,
+    smsBackupDir: expandHome(str(parsed.smsBackupDir) || DEFAULTS.smsBackupDir),
+    sqlite3: expandHome(str(parsed.sqlite3) || DEFAULTS.sqlite3),
+    smsSyncSince,
+    smsSyncDays,
     phones,
   };
   return config;

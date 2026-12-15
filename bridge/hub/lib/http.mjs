@@ -39,6 +39,7 @@ const ACTION_METHODS = {
   "bt-connect": "btConnect",
   "pair-bluetooth": "pairBluetooth",
   "show-notifications": "showNotifications",
+  "sms-sync": "smsSync",
   pause: "pause",
   resume: "resume",
 };

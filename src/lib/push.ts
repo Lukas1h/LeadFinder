@@ -20,9 +20,11 @@ function ensureConfigured() {
  * The only notification kinds that still reach a device (2026-12-09):
  * auto-reply scheduled/going-out, needs-attention (flagged runs and
  * replies automation didn't handle), contact-saved, book-shoot (an agent
- * tapped Book a shoot) and line-offline (a sending Mac stopped checking in).
- * Everything else LeadFinder used to push is deliberately silent now — the
- * inbox dot and the in-app activity feed carry it instead.
+ * tapped Book a shoot), line-offline (a sending Mac stopped checking in),
+ * line-phone/phone-hub (line and hub hardware) and sms-sync (the nightly
+ * text check found missing texts or failed). Everything else LeadFinder used
+ * to push is deliberately silent now — the inbox dot and the in-app activity
+ * feed carry it instead.
  */
 export type PushKind =
   | "auto-reply-scheduled"
@@ -35,7 +37,9 @@ export type PushKind =
   // 2026-12-11: a Bluetooth line's phone dropped off, has the wrong number or a low battery.
   | "line-phone"
   // 2026-12-13: the phone hub raised an alert (WDA down, re-sign failed, bridge stopped).
-  | "phone-hub";
+  | "phone-hub"
+  // 2026-12-14: the nightly sms.db check found texts LeadFinder doesn't have, or failed.
+  | "sms-sync";
 
 export interface PushPayload {
   title: string;
@@ -58,6 +62,7 @@ const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set([
   "line-offline",
   "line-phone",
   "phone-hub",
+  "sms-sync",
 ]);
 
 /**
@@ -313,6 +318,14 @@ export async function notifyLinePhone(title: string, body: string): Promise<void
  */
 export async function notifyPhoneHub(title: string, body: string): Promise<void> {
   await broadcast({ kind: "phone-hub", title, body, url: "/server" });
+}
+
+/**
+ * The nightly sms.db check (api/hub/v1/sms-sync): texts are missing from
+ * LeadFinder, or the check itself failed. Opens the inbox where they live.
+ */
+export async function notifySmsSync(title: string, body: string): Promise<void> {
+  await broadcast({ kind: "sms-sync", title, body, url: "/inbox" });
 }
 
 /** An automated line's Mac stopped checking in during sending hours (cron/imessage-lines). */

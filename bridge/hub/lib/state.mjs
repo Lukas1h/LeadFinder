@@ -21,6 +21,8 @@ export function hubPaths(ctx) {
     logs: path.join(root, "logs"),
     resign: path.join(root, "resign"),
     resignStateFile: path.join(root, "resign-state.json"),
+    smsSyncStateFile: path.join(root, "smssync-state.json"),
+    tmp: path.join(root, "tmp"),
     configFile: path.join(root, "config.json"),
   };
 }
@@ -91,6 +93,14 @@ function phoneStateFromConfig(phone, at) {
       mjpegPort: phone.mjpegPort ?? null,
     },
     resign: null,
+    smsSync: {
+      state: "idle",
+      lastAt: null,
+      lastOk: null,
+      lastError: null,
+      lastResult: null,
+      nextAt: null,
+    },
     bluetooth: null,
     map: null,
     assignment: null,

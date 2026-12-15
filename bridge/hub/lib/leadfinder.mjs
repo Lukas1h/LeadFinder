@@ -67,6 +67,56 @@ export function buildReport(ctx, wantQueues) {
   };
 }
 
+/** POST JSON to LeadFinder with the hub bearer token; returns the parsed body. */
+export async function postJson(ctx, pathname, body, timeoutMs = REPORT_TIMEOUT_MS) {
+  const config = ctx?.config ?? {};
+  const url = `${baseUrl(config)}${pathname}`;
+  if (!baseUrl(config)) throw new Error("config.url is empty");
+  if (!config.token) throw new Error("config.token is empty");
+
+  const fetchFn = typeof ctx.fetch === "function" ? ctx.fetch : globalThis.fetch;
+  if (typeof fetchFn !== "function") throw new Error("fetch is not available");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetchFn(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${config.token}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    text = "";
+  }
+
+  let parsed = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}${text ? `: ${text.slice(0, 200)}` : ""}`);
+  }
+  return parsed;
+}
+
 /**
  * @param {object} ctx same shared ctx as the other modules; `ctx.fetch` is
  *   injectable for tests, `ctx.pendingPushes`/`ctx.markPushed` come from
@@ -75,55 +125,10 @@ export function buildReport(ctx, wantQueues) {
  */
 export function createReporter(ctx) {
   const log = ctx?.log ?? silent;
-  const config = ctx?.config ?? {};
   let running = false;
 
-  async function post(pathname, body, timeoutMs) {
-    const url = `${baseUrl(config)}${pathname}`;
-    if (!baseUrl(config)) throw new Error("config.url is empty");
-    if (!config.token) throw new Error("config.token is empty");
-
-    const fetchFn = typeof ctx.fetch === "function" ? ctx.fetch : globalThis.fetch;
-    if (typeof fetchFn !== "function") throw new Error("fetch is not available");
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response;
-    try {
-      response = await fetchFn(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Authorization: `Bearer ${config.token}`,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    let text = "";
-    try {
-      text = await response.text();
-    } catch {
-      text = "";
-    }
-
-    let parsed = null;
-    if (text) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = null;
-      }
-    }
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}${text ? `: ${text.slice(0, 200)}` : ""}`);
-    }
-    return parsed;
+  function post(pathname, body, timeoutMs) {
+    return postJson(ctx, pathname, body, timeoutMs);
   }
 
   function applyReportResponse(response) {

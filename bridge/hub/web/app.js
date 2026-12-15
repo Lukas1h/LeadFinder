@@ -130,6 +130,7 @@ const ACTIONS = [
   ['bt-connect', 'Reconnect BT', ''],
   ['pair-bluetooth', 'Pair Bluetooth', 'warn', 'Pair Bluetooth? The iPhone shows a pairing alert for about 20 s; the hub taps Pair for you.'],
   ['show-notifications', 'Show Notifications', ''],
+  ['sms-sync', 'Check texts', ''],
 ];
 
 class Column {
@@ -367,7 +368,20 @@ function renderFoot(p) {
       row('Phone', `${bars(s.signal != null ? s.signal : s.signalBars)} ${esc(s.carrier || '')} ${match}`);
     }
   }
+  row('Text check', renderSmsSync(p.smsSync));
   return rows.join('');
+}
+
+function renderSmsSync(sc) {
+  if (!sc) return '<span class="muted">—</span>';
+  if (sc.state === 'running' || sc.state === 'queued') return '<span class="muted">running…</span>';
+  if (sc.lastError) {
+    const when = sc.lastAt ? esc(ago(sc.lastAt)) + ' — ' : '';
+    return `<span class="bad" title="${esc(sc.lastError)}">${when}${esc(sc.lastError)}</span>`;
+  }
+  if (!sc.lastAt) return '<span class="muted">never</span>';
+  const missing = sc.lastResult && sc.lastResult.missing != null ? sc.lastResult.missing : 0;
+  return `${esc(ago(sc.lastAt))} — ${esc(missing)} missing`;
 }
 
 // ---------- top bar & adopt ----------

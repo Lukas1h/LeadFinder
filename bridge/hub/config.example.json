@@ -12,6 +12,11 @@
   "wdaApp": "/Users/phonectl/wda/wda-ci/WebDriverAgentRunner-Runner.app",
   "btctl": "/Users/phonectl/phonehub/btctl/btctl",
   "resignHour": 1,
+  "smsSyncHour": 3,
+  "smsBackupDir": "/Users/phonectl/.leadfinder-hub/backups",
+  "sqlite3": "/usr/bin/sqlite3",
+  "smsSyncSince": "2026-12-14T00:00:00-08:00",
+  "smsSyncDays": 7,
   "phones": [
     {
       "id": "iphone-12-pro",

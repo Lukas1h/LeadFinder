@@ -4,6 +4,7 @@ import { imessageLines } from "@/db/schema";
 import { dispatchDueRuns } from "@/lib/autoReply/dispatch";
 import { isInWindow } from "@/lib/autoOutreach/pacing";
 import { isBluetoothLine, phoneAlertsFor } from "@/lib/autoOutreach/phoneAlerts";
+import { recordBridgeEvents } from "@/lib/bridgeEvents";
 import { notifyLineOffline, notifyLinePhone } from "@/lib/push";
 
 /** A Mac quiet this long is offline (it heartbeats every 60 s). */
@@ -44,6 +45,21 @@ export async function GET(request: NextRequest) {
         phoneAlerts.push(`${line.phone}: ${alert.title}`);
       } catch (err) {
         console.error("line phone alert failed", line.phone, err);
+      }
+      try {
+        await recordBridgeEvents([
+          {
+            kind: "line_alert",
+            severity: "warn",
+            at: now,
+            lineId: line.id,
+            title: alert.title,
+            detail: alert.body,
+            dedupeKey: `line_alert:${line.id}:${alert.title}:${Math.floor(now.getTime() / 300000)}`,
+          },
+        ]);
+      } catch (err) {
+        console.error("line alert event failed", line.id, alert.title, err);
       }
     }
   }
