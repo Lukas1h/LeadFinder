@@ -3,48 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LF Transit · Phone hub</title>
+<title>Phone hub</title>
 <link rel="stylesheet" href="/web/style.css">
 </head>
 <body>
-<div id="board">
+<div id="wall">
   <header id="hdr">
-    <div class="brand">
-      <div class="logo">LF</div>
-      <div class="brandtxt">
-        <div class="b1">LEADFINDER TRANSIT</div>
-        <div class="b2" id="hostline">PHONE HUB · CONNECTING…</div>
-      </div>
-    </div>
-    <div class="title">
-      <span class="plane">&#x2708;&#xFE0E;</span>
-      <span class="tw">LINE STATUS</span>
-      <span class="tsub">COLD TEXTS OUTBOUND<br>REPLIES INBOUND</span>
-    </div>
     <div class="clock">
-      <div class="time"><span id="clk-hm">--:--</span><span class="sec" id="clk-s">--</span><span class="ampm" id="clk-ap"></span></div>
-      <div class="date" id="clk-date"></div>
+      <div class="dm dm-clock"><div class="dm-lit" id="clk"></div></div>
+      <div class="clock-side"><div class="clock-date" id="clk-date"></div><div id="hostline"></div></div>
     </div>
+    <div class="overall" id="overall"></div>
   </header>
-  <section id="totals"></section>
   <main id="main">
-    <div id="gates"></div>
-    <aside id="side">
-      <section class="fids" id="arrivals">
-        <div class="fh"><span class="fic">&#x25BC;</span><span class="ft">ARRIVALS</span><span class="fs">REPLIES RECEIVED</span><span class="fx" id="arr-x"></span></div>
-        <div class="fcols"><span class="c-t">TIME</span><span class="c-f">FLIGHT</span><span class="c-w">FROM · MESSAGE</span><span class="c-s">STATUS</span></div>
-        <div class="frows" id="arr-rows"></div>
-      </section>
-      <section class="fids" id="departures">
-        <div class="fh"><span class="fic">&#x25B2;</span><span class="ft">DEPARTURES</span><span class="fs">NEXT COLD TEXTS</span><span class="fx" id="dep-x"></span></div>
-        <div class="fcols"><span class="c-t">TIME</span><span class="c-f">FLIGHT</span><span class="c-d">DESTINATION</span><span class="c-a">AGENT</span><span class="c-g">GATE</span><span class="c-r">REMARKS</span></div>
-        <div class="frows" id="dep-rows"></div>
-      </section>
+    <div id="lines"></div>
+    <aside id="replies" class="well">
+      <div class="well-title">Recent replies</div>
+      <div id="reply-list"></div>
     </aside>
   </main>
-  <footer id="ticker"><div class="tk-lbl">INFO</div><div class="tk-win"><div class="tk-strip" id="tk"></div></div></footer>
+  <footer id="foot">
+    <div class="dm dm-ticker"><div class="tk-strip" id="tk"></div></div>
+  </footer>
 </div>
-<div id="announce" class="hidden"></div>
 <div id="adopt"></div>
 <div id="toasts"></div>
 <script type="module" src="/web/app.js"></script>

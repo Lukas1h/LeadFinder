@@ -357,13 +357,17 @@ that alert's "Pair" is tapped within ~20 s, which WebDriverAgent does.
 
 ### http.mjs — listens on every `bindIps` entry, `port`
 - `GET /` → `web/index.html`; `GET /web/*` static (no directory traversal).
-  The dashboard ("LF Transit") is a wall display for the always-on iMac:
-  departures-board style, one "gate" per phone (live screen, Home and Wake
-  keys only — Wake = `POST /p/:id/wda/wda/unlock`, falling back to the session
-  route; tap/drag on the screen still works), per-line stats, ARRIVALS
-  (replies) and DEPARTURES (next cold texts) boards, a ticker, and a "now
-  arriving" banner when a new reply lands. Sized in rem off the viewport
-  (2560×1440 native, 1920×1080 scales). The other action endpoints below are
+  The dashboard is a wall display for the always-on iMac: monochrome,
+  iOS 6-style skeuomorphic (linen, recessed panels, flip-tile numbers, a
+  dot-matrix clock and a dot-matrix ticker; color only in status lights).
+  One panel per phone: market name and number, status + next-text
+  countdown, sent today / replies / 7-day rate, the live screen (all phones
+  scaled to the same height) with Home and Wake only — Wake =
+  `POST /p/:id/wda/wda/unlock`, falling back to the session route; tap/drag
+  on the screen still works — and one warning line only when something is
+  wrong. Plus a "Recent replies" list (5, first name + last initial). Sized in
+  rem off the viewport (2560×1440 native, 1920×1080 scales). The other
+  action endpoints below are
   no longer in the UI but stay for scripts and the /server page.
 - `GET /api/state` → state JSON (marks "dashboard active").
 - `POST /api/phones/:id/restart-wda` | `/resign` | `/restart-bridge` |
