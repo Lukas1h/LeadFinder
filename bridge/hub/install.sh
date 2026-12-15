@@ -115,3 +115,35 @@ launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 for _ in $(seq 1 30); do launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break; sleep 1; done
 launchctl bootstrap "$DOMAIN" "$PLIST"
 say "loaded $LABEL → $LOG"
+
+# 6. The iMac is also the office wall display (2026-12-14): HubDisplay.app
+# (kiosk/kiosk.swift, a full-screen web view on the dashboard, kept open by
+# launchd — ⌘M minimizes it) and a caffeinate agent so the display never
+# sleeps. On this OpenCore-patched iMac the panel can come back from a display
+# sleep lit but black; `pmset displaysleepnow; caffeinate -u -t 3` recovers it.
+install_agent() {
+  agent_label="$1"; shift
+  agent_plist="$HOME_DIR/Library/LaunchAgents/$agent_label.plist"
+  {
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+    printf '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+    printf '<plist version="1.0"><dict>\n  <key>Label</key><string>%s</string>\n  <key>ProgramArguments</key><array>' "$agent_label"
+    for arg in "$@"; do printf '<string>%s</string>' "$arg"; done
+    printf '</array>\n  <key>LimitLoadToSessionType</key><string>Aqua</string>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>\n  <key>ThrottleInterval</key><integer>10</integer>\n</dict></plist>\n'
+  } > "$agent_plist"
+  launchctl bootout "$DOMAIN/$agent_label" 2>/dev/null || true
+  for _ in $(seq 1 30); do launchctl print "$DOMAIN/$agent_label" >/dev/null 2>&1 || break; sleep 1; done
+  launchctl bootstrap "$DOMAIN" "$agent_plist"
+  say "loaded $agent_label"
+}
+
+install_agent com.leadfinder.keepawake /usr/bin/caffeinate -d -i -s
+defaults -currentHost write com.apple.screensaver idleTime -int 0
+
+if [ -f "$DEST/kiosk/build.sh" ] && command -v swiftc >/dev/null 2>&1; then
+  if sh "$DEST/kiosk/build.sh"; then
+    install_agent com.leadfinder.hubdisplay "$DEST/kiosk/HubDisplay.app/Contents/MacOS/hubdisplay" "http://127.0.0.1:$(sed -n 's/.*"port": *\([0-9]*\).*/\1/p' "$CONFIG" | head -1)/"
+  else
+    say "warning: HubDisplay.app did not build; no wall display" >&2
+  fi
+fi
