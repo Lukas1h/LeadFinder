@@ -806,6 +806,11 @@ export async function ingestBridgeMessages(
         recipientPhone: imessageOutbox.recipientPhone,
         parts: imessageOutbox.parts,
         agentId: imessageOutbox.agentId,
+        listingId: imessageOutbox.listingId,
+        presetId: imessageOutbox.presetId,
+        variantId: imessageOutbox.variantId,
+        automationRunId: imessageOutbox.automationRunId,
+        messageSendId: imessageOutbox.messageSendId,
         afterSend: imessageOutbox.afterSend,
         callerRecords: imessageOutbox.callerRecords,
         followUpFeed: imessageOutbox.followUpFeed,
@@ -824,7 +829,19 @@ export async function ingestBridgeMessages(
       .orderBy(desc(imessageOutbox.createdAt));
 
     const links = new Map<string, { messageIds: string[]; agentId: string | null }>();
-    const manualLog: { message: NormalizedMessage; agentId: string; followUpFeed?: string | null }[] = [];
+    const manualLog: {
+      message: NormalizedMessage;
+      agentId: string;
+      followUpFeed?: string | null;
+      automation?: {
+        outboxId: string;
+        presetId: string | null;
+        variantId: string | null;
+        listingId: string | null;
+        body: string;
+        followUpFeed: string | null;
+      };
+    }[] = [];
 
     const loggedOutbox = new Set<string>();
     for (const message of outbound) {
@@ -853,6 +870,7 @@ export async function ingestBridgeMessages(
         if (
           matched.kind !== "auto_cold" &&
           !bookedElsewhere &&
+          !matched.messageSendId &&
           !loggedOutbox.has(matched.id) &&
           agentId &&
           !alreadyStored.has(message.guid) &&
@@ -860,7 +878,25 @@ export async function ingestBridgeMessages(
           isLive(message.sentAt)
         ) {
           loggedOutbox.add(matched.id);
-          manualLog.push({ message, agentId, followUpFeed: matched.followUpFeed });
+          if (matched.automationRunId) {
+            // An automation send is booked here, once: an outbound interaction
+            // crediting its Follow Up feed + one message_sends row for the last
+            // template's preset/variant. It never logs an inbound reply.
+            manualLog.push({
+              message,
+              agentId,
+              automation: {
+                outboxId: matched.id,
+                presetId: matched.presetId,
+                variantId: matched.variantId,
+                listingId: matched.listingId,
+                body: matched.parts.join("\n\n"),
+                followUpFeed: matched.followUpFeed,
+              },
+            });
+          } else {
+            manualLog.push({ message, agentId, followUpFeed: matched.followUpFeed });
+          }
         }
       } else {
         const agentId = agentByHandle.get(message.handle)?.id ?? null;
@@ -890,9 +926,87 @@ export async function ingestBridgeMessages(
     // (lib/autoOutreach/record.ts). Everything else is a text Lukas wrote —
     // from the inbox or by hand on the line's iPhone — which nobody else
     // would ever record.
+    const automationEntries = manualLog.filter((entry) => entry.automation);
+    const automationPresetIds = [
+      ...new Set(
+        automationEntries
+          .map((entry) => entry.automation?.presetId)
+          .filter((id): id is string => typeof id === "string" && id.length > 0)
+      ),
+    ];
+    const automationPresets = new Map<string, { name: string; type: (typeof messagePresets.$inferSelect)["type"] }>();
+    if (automationPresetIds.length > 0) {
+      const rows = await db
+        .select({ id: messagePresets.id, name: messagePresets.name, type: messagePresets.type })
+        .from(messagePresets)
+        .where(inArray(messagePresets.id, automationPresetIds));
+      for (const row of rows) automationPresets.set(row.id, { name: row.name, type: row.type });
+    }
+
     for (const entry of manualLog) {
       try {
-        await logManualOutbound(entry.agentId, entry.message.body, entry.message.sentAt, entry.followUpFeed ?? null);
+        if (entry.automation) {
+          const auto = entry.automation;
+          const preset = auto.presetId ? automationPresets.get(auto.presetId) : undefined;
+          let sendId: string | null = null;
+          if (auto.presetId && auto.variantId && preset) {
+            const [sent] = await db
+              .insert(messageSends)
+              .values({
+                listingId: auto.listingId,
+                agentId: entry.agentId,
+                presetId: auto.presetId,
+                variantId: auto.variantId,
+                type: preset.type,
+                channel: "sms",
+                sentAt: entry.message.sentAt,
+                body: auto.body || entry.message.body,
+                recipientName: agentByHandle.get(entry.message.handle)?.name ?? null,
+              })
+              .returning({ id: messageSends.id });
+            sendId = sent?.id ?? null;
+            if (sendId) {
+              await db
+                .update(imessageOutbox)
+                .set({ messageSendId: sendId })
+                .where(eq(imessageOutbox.id, auto.outboxId));
+            }
+          } else {
+            console.error("iMessage automation send: preset/variant gone, send not logged in message_sends", auto.outboxId);
+          }
+
+          const note = `Sent "${preset?.name ?? "automation message"}".`;
+          if (sendId) {
+            const interactionId = await startPendingInteraction({
+              agentId: entry.agentId,
+              listingId: auto.listingId,
+              channel: "text",
+              messageSendId: sendId,
+              followUpFeed: auto.followUpFeed,
+            });
+            if (interactionId) await resolvePendingInteraction(interactionId, "sent", note);
+          } else {
+            // No message_sends row to attach (the preset was deleted); still
+            // record the one outbound interaction with its feed credit.
+            await db.insert(agentInteractions).values({
+              agentId: entry.agentId,
+              listingId: auto.listingId,
+              channel: "text",
+              direction: "outbound",
+              outcome: "sent",
+              occurredAt: entry.message.sentAt,
+              followUpFeed: auto.followUpFeed?.slice(0, 40) ?? null,
+              note,
+              source: "app",
+            });
+            await db
+              .update(agents)
+              .set({ lastContactedAt: entry.message.sentAt })
+              .where(eq(agents.id, entry.agentId));
+          }
+        } else {
+          await logManualOutbound(entry.agentId, entry.message.body, entry.message.sentAt, entry.followUpFeed ?? null);
+        }
         loggedOutbound++;
       } catch (err) {
         console.error("iMessage outbound log failed", line.id, entry.message.guid, err);
@@ -936,6 +1050,16 @@ export async function ingestBridgeMessages(
     const handle = bubbles[0].handle;
     const agent = agentByHandle.get(handle);
     const newestBubble = bubbles[bubbles.length - 1];
+
+    // Any reply ends every active automation run for this conversation and
+    // cancels its pending outbox rows. Best-effort: a failure here must never
+    // break ingest of the message itself.
+    try {
+      const { endRunsOnInbound } = await import("@/lib/automations/runtime");
+      await endRunsOnInbound(line.id, handle);
+    } catch (err) {
+      console.error("iMessage automation run end failed", line.id, handle, err);
+    }
 
     if (agent) {
       // The agent texted again while a reply was queued: cancel the rest and

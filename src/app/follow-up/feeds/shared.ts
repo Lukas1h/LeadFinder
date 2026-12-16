@@ -5,6 +5,18 @@ import { scoreAgent } from "@/lib/agentBadge";
 import { marketNews } from "@/lib/marketStatus";
 import { addressKey } from "../data";
 
+/**
+ * One agent from the "Portfolio link" feeds (opened/unopened/bounced): the
+ * latest link send in the 3–21 day window, after the feed's own exclusions.
+ * The link_nudge automation source reads the same candidates.
+ */
+export interface LinkSentCandidate {
+  agent: Agent;
+  messageSendId: string;
+  sentAt: Date;
+  lastReplyAt: Date | null;
+}
+
 /** What the offer feeds need to know about each agent's history with him. */
 export interface ContactHistory {
   /** Last touch either way: a send, a reply, a logged call or text. */

@@ -327,7 +327,13 @@ async function sendFrozenThreadStep(
   normalized: string,
   agentId: string,
   step: FrozenThreadStep,
-  opts: { text?: string | null; parts?: string[] | null; replyRunId?: string | null }
+  opts: {
+    text?: string | null;
+    parts?: string[] | null;
+    replyRunId?: string | null;
+    automationRunId?: string | null;
+    followUpFeed?: string | null;
+  }
 ): Promise<ThreadQuickActionSend> {
   if (step.channel === "email") {
     if (!step.subject || !step.body || !step.to) {
@@ -416,6 +422,8 @@ async function sendFrozenThreadStep(
       parts,
       partDelaysMs: delaysFor(parts),
       replyRunId: opts.replyRunId ?? null,
+      automationRunId: opts.automationRunId ?? null,
+      followUpFeed: opts.followUpFeed?.trim() || null,
       status: "pending",
       afterSend,
     })
@@ -495,6 +503,18 @@ export async function sendThreadQuickAction(
     replyRunId?: string | null;
     /** An auto-reply run's frozen step: send exactly it, with no preset/variant lookup. */
     frozen?: FrozenThreadStep;
+    /**
+     * Set when this text is a send step of an automation run. Stored on the
+     * outbox row so inbound ingest cancels it with its run, and so ingest can
+     * book the confirmed send against the run. Automation rows deliberately
+     * omit `afterSend`: the quick-action result path records an inbound reply
+     * ("Replied. Sent …") for an action Lukas tapped in answer to a message,
+     * while an automation send is outbound-only and is booked by ingest with
+     * its follow_up_feed credit and exact preset/variant.
+     */
+    automationRunId?: string | null;
+    /** Follow Up feed key the outbound interaction credits (automation sends). */
+    followUpFeed?: string | null;
   } = {}
 ): Promise<ThreadQuickActionSend> {
   const normalized = normalizeHandle(handle);
@@ -518,7 +538,7 @@ export async function sendThreadQuickAction(
   if (!detail.agent) throw new InboxError("This message has no agent attached", 400);
 
   let action = detail.quickActions.find((candidate) => candidate.presetId === presetId);
-  if (!action && (opts.parts != null || opts.replyRunId != null)) {
+  if (!action && (opts.parts != null || opts.replyRunId != null || opts.automationRunId != null)) {
     // The auto-reply dispatcher sends reply templates that were never
     // configured as quick actions of the original send, with the exact
     // rendered candidate in hand. Build the action from the preset itself
@@ -598,6 +618,8 @@ export async function sendThreadQuickAction(
         parts,
         partDelaysMs: delaysFor(parts),
         replyRunId: opts.replyRunId ?? null,
+        automationRunId: opts.automationRunId ?? null,
+        followUpFeed: opts.followUpFeed?.trim() || null,
         status: "pending",
         afterSend: { type: "portfolio_link", agentId: detail.agent.id, url: link.url },
       })
@@ -643,14 +665,23 @@ export async function sendThreadQuickAction(
       parts,
       partDelaysMs: delaysFor(parts),
       replyRunId: opts.replyRunId ?? null,
+      automationRunId: opts.automationRunId ?? null,
+      followUpFeed: opts.followUpFeed?.trim() || null,
       status: "pending",
       attachments: attachments.length > 0 ? attachments : null,
-      afterSend: {
-        type: "quick_action_text",
-        sendId,
-        presetId: action.presetId,
-        variantId,
-      },
+      // Automation sends are booked by inbound ingest (one outbound
+      // interaction with follow_up_feed + one message_sends row); the
+      // afterSend quick-action path would also log a fake inbound reply.
+      ...(opts.automationRunId
+        ? {}
+        : {
+            afterSend: {
+              type: "quick_action_text" as const,
+              sendId,
+              presetId: action.presetId,
+              variantId,
+            },
+          }),
     })
     .returning({ id: imessageOutbox.id });
   return { kind: "text", outboxId: row.id };

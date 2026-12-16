@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { imessageLines } from "@/db/schema";
 import { dispatchDueRuns } from "@/lib/autoReply/dispatch";
+import {
+  dispatchDueRuns as dispatchDueAutomationRuns,
+  enrollDue as enrollDueAutomations,
+  expireStaleApprovals,
+} from "@/lib/automations/runtime";
 import { isInWindow } from "@/lib/autoOutreach/pacing";
 import { isBluetoothLine, phoneAlertsFor } from "@/lib/autoOutreach/phoneAlerts";
 import { recordBridgeEvents } from "@/lib/bridgeEvents";
@@ -32,6 +37,28 @@ export async function GET(request: NextRequest) {
     autoReplies = await dispatchDueRuns(now);
   } catch (err) {
     console.error("auto-reply dispatch failed", err);
+  }
+
+  // Automations follow the same cron: scan sources whose interval elapsed,
+  // expire stale approvals, then dispatch due runs. Each step is isolated so
+  // one failing can never stop the others or the line alerts below.
+  let automationsEnrolled: Awaited<ReturnType<typeof enrollDueAutomations>> | null = null;
+  try {
+    automationsEnrolled = await enrollDueAutomations(now);
+  } catch (err) {
+    console.error("automation enroll failed", err);
+  }
+  let automationApprovalsExpired: Awaited<ReturnType<typeof expireStaleApprovals>> | null = null;
+  try {
+    automationApprovalsExpired = await expireStaleApprovals(now);
+  } catch (err) {
+    console.error("automation approval expiry failed", err);
+  }
+  let automationRuns: Awaited<ReturnType<typeof dispatchDueAutomationRuns>> | null = null;
+  try {
+    automationRuns = await dispatchDueAutomationRuns(now);
+  } catch (err) {
+    console.error("automation dispatch failed", err);
   }
 
   // Bluetooth (MAP) lines: phone/bridge alerts for every line, paused or not
@@ -74,5 +101,13 @@ export async function GET(request: NextRequest) {
     await notifyLineOffline(line.phone, line.lastSeenAt, line.timeZone);
     notified.push(line.phone);
   }
-  return NextResponse.json({ checked: lines.length, notified, phoneAlerts, autoReplies });
+  return NextResponse.json({
+    checked: lines.length,
+    notified,
+    phoneAlerts,
+    autoReplies,
+    automationsEnrolled,
+    automationApprovalsExpired,
+    automationRuns,
+  });
 }

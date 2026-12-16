@@ -21,7 +21,7 @@ pushes and deploys.
 
 ## How to launch
 
-**Model (Lukas, 2026-11-30):** DeepSeek V4.1 Flash 1017 on the paid **OpenCode Go**
+**Model (Lukas, 2026-11-30; 1214 since 2026-12-16):** DeepSeek V4.1 Flash 1214 on the paid **OpenCode Go**
 provider via Paseo — `provider: "opencode/opencode-go/deepseek-v4.1-flash"`, thinking
 `high` (or `max` for hard tasks). Not the `-free` model, not the `opencode/` Zen one, not
 Big Pickle, not Space Bunny. **Always launch through Paseo's `create_agent`** when Paseo

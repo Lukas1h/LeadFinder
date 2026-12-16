@@ -19,6 +19,7 @@ import { getPhotoOfferRepliesGroup } from "./photoOfferReplies";
 import { getNearShootGroup } from "./nearShoot";
 import { COLD_FEED_BLURBS, COLD_FEED_TITLES, getColdFollowUpGroups } from "./coldFollowUps";
 import { COLD_FEED_KEYS, type ColdFeedKey } from "@/lib/coldFollowUp/pool";
+import { agentsInActiveAutomation } from "@/lib/automations/active";
 import { feedAllows, loadFeedHistory, type FeedHistory } from "./history";
 import type { FeedGroup, FeedItem, FollowUpFeed, FollowUpFeedKey } from "./types";
 
@@ -62,6 +63,8 @@ export interface OfferFeeds {
   stats: Map<string, FeedStats>;
   /** Passes and who's already had each feed's text (history.ts), applied to every feed in buildFeeds. */
   history: FeedHistory;
+  /** Agents with an active automation run (lib/automations/active.ts): hidden from every feed in buildFeeds. */
+  activeAutomation: Set<string>;
 }
 
 export async function getOfferFeeds(): Promise<OfferFeeds> {
@@ -69,7 +72,7 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
   // established before any of these parallel branches touch the clock, or
   // whichever gets there first (not necessarily this one) fails the build.
   await connection();
-  const [touchUps, backOnMarket, staging, unopened, openedNoReply, openedBounced, savedContact, photoOfferReplies, nearShoot, droneBooking, flyersBooking, flyersUnopened, graphics, drone, cold, stats, history] = await Promise.all([
+  const [touchUps, backOnMarket, staging, unopened, openedNoReply, openedBounced, savedContact, photoOfferReplies, nearShoot, droneBooking, flyersBooking, flyersUnopened, graphics, drone, cold, stats, history, activeAutomation] = await Promise.all([
     live("relaunch") ? getPhotoTouchUpGroups() : [],
     live("relaunch") ? getBackOnMarketGroup() : noGroup(),
     live("staging") ? getStagingGroup() : noGroup(),
@@ -87,6 +90,7 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
     getColdFollowUpGroups(),
     getFeedStats(),
     loadFeedHistory(),
+    agentsInActiveAutomation(),
   ]);
   // A twilight gift is for an agent with nothing better on offer: not someone already in Relaunch.
   const relaunching = new Set([...touchUps, backOnMarket].flatMap((g) => g.items.map((e) => e.agent.id)));
@@ -118,6 +122,7 @@ export async function getOfferFeeds(): Promise<OfferFeeds> {
     cold,
     stats,
     history,
+    activeAutomation,
   };
 }
 
@@ -313,8 +318,13 @@ export function buildFeeds(board: Pick<FollowUpBoard, "today" | "later">, offers
       return {
         ...f,
         groups: f.groups
-          // Passed on this feed, already sent its text, or never texted (history.ts).
-          .map((g) => ({ ...g, items: g.items.filter((e) => feedAllows(offers.history, f.key, e)) }))
+          // In an active automation run, passed on this feed, already sent its text, or never texted (history.ts).
+          .map((g) => ({
+            ...g,
+            items: g.items.filter(
+              (e) => !offers.activeAutomation.has(e.agent.id) && feedAllows(offers.history, f.key, e)
+            ),
+          }))
           .filter((g) => g.items.length > 0 || g.heldBack > 0),
         ...(s ? { stats: { ...s, days: FEED_STATS_DAYS } } : {}),
       };

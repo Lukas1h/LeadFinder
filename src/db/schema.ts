@@ -16,6 +16,8 @@ import {
   jsonb,
   primaryKey,
   customType,
+  uniqueIndex,
+  index,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -2136,6 +2138,9 @@ export const imessageOutbox = pgTable("imessage_outbox", {
   // Set when this text is a step of an auto-reply run (lib/autoReply/dispatch.ts):
   // an inbound text from the agent cancels the run's still-pending rows.
   replyRunId: uuid("reply_run_id"),
+  // Set when this text is a send step of an automation run (lib/automations/):
+  // an inbound text from the agent cancels the rest of that run.
+  automationRunId: uuid("automation_run_id"),
   status: text("status").notNull().default("pending"),
   error: text("error"),
   attempts: integer("attempts").notNull().default(0),
@@ -2320,6 +2325,124 @@ export const replyRuns = pgTable("reply_runs", {
 });
 
 export type ReplyRun = typeof replyRuns.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Automations (2026-12-16). One graph per automation (cold follow-up, link
+// nudge, congrats, …): a source finds agents, filter nodes branch on facts,
+// send nodes send Lukas's templates only (deterministic — no AI-written
+// text), wait nodes pause. The graph is a JSON spec (lib/automations/spec.ts)
+// stored per version; a run is one agent's trip through one version.
+// Automations only ever act on conversations that started on an automated
+// line. Any inbound text from the agent ends every active run for them — the
+// conversation is Lukas's from then on. Mode per automation: off | shadow |
+// approve | live; only Lukas flips it. See docs/AUTOMATIONS.md.
+// ---------------------------------------------------------------------------
+
+export const AUTOMATION_MODES = ["off", "shadow", "approve", "live"] as const;
+export type AutomationMode = (typeof AUTOMATION_MODES)[number];
+
+export const automations = pgTable("automations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // Stable slug, e.g. "cold-follow-up".
+  key: text("key").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description"),
+  mode: text("mode").notNull().default("off"),
+  // The version new runs start on. Null until the first version is saved.
+  currentVersionId: uuid("current_version_id"),
+  // Last time the source was scanned for new agents (enrollment pacing).
+  lastEnrolledAt: timestamp("last_enrolled_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type Automation = typeof automations.$inferSelect;
+
+// Every saved spec, immutable. Runs pin the version they started on.
+export const automationVersions = pgTable(
+  "automation_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    automationId: uuid("automation_id")
+      .notNull()
+      .references(() => automations.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    spec: jsonb("spec").$type<Record<string, unknown>>().notNull(),
+    note: text("note"),
+    // "lukas" (dashboard), "agent" (API/script), "seed".
+    createdBy: text("created_by").notNull().default("lukas"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("automation_versions_automation_version").on(t.automationId, t.version)]
+);
+
+export type AutomationVersion = typeof automationVersions.$inferSelect;
+
+export const AUTOMATION_RUN_STATUSES = [
+  // Active — at most one per agent across all automations.
+  "awaiting_approval", // parked on a send node until Lukas approves
+  "scheduled", // a send is due at scheduled_for
+  "waiting", // parked on a wait node until scheduled_for
+  // Finished.
+  "done", // walked off the end of the graph
+  "shadow", // shadow mode: recorded what it would have sent, nothing sent
+  "replied", // the agent texted; the conversation is Lukas's
+  "handed_off", // a handoff node sent it to Lukas
+  "dismissed", // Lukas dismissed it from approval
+  "expired", // sat in approval too long; facts went stale
+  "cancelled", // a guard failed at send time (contact since, status changed…)
+  "failed", // render/send error
+] as const;
+export type AutomationRunStatus = (typeof AUTOMATION_RUN_STATUSES)[number];
+export const ACTIVE_AUTOMATION_RUN_STATUSES = ["awaiting_approval", "scheduled", "waiting"] as const;
+
+export const automationRuns = pgTable(
+  "automation_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    automationId: uuid("automation_id")
+      .notNull()
+      .references(() => automations.id, { onDelete: "cascade" }),
+    versionId: uuid("version_id")
+      .notNull()
+      .references(() => automationVersions.id, { onDelete: "cascade" }),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    // The automated line + handle of the conversation this run texts into.
+    lineId: uuid("line_id").references(() => imessageLines.id, { onDelete: "set null" }),
+    handle: text("handle").notNull(),
+    // What the source found: (automation, dedupe_key) never enrolls twice.
+    dedupeKey: text("dedupe_key").notNull(),
+    listingId: uuid("listing_id").references(() => listings.id, { onDelete: "set null" }),
+    mode: text("mode").notNull(),
+    status: text("status").notNull(),
+    // The node the run is parked on (send awaiting approval/scheduled, or wait).
+    cursor: text("cursor"),
+    scheduledFor: timestamp("scheduled_for", { withTimezone: true }),
+    // The source item's facts + render input, frozen at enrollment (RunContext).
+    context: jsonb("context").$type<Record<string, unknown>>().notNull().default({}),
+    // The rendered messages of the send the run is parked on (PendingSend).
+    pending: jsonb("pending").$type<Record<string, unknown>>(),
+    // Every node visited: [{ node, at, outcome, note }] (TraceEntry[]).
+    trace: jsonb("trace").$type<unknown[]>().notNull().default([]),
+    outboxIds: uuid("outbox_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    reason: text("reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("automation_runs_dedupe").on(t.automationId, t.dedupeKey),
+    // One active run per agent across every automation.
+    uniqueIndex("automation_runs_one_active_per_agent")
+      .on(t.agentId)
+      .where(sql`status in ('awaiting_approval', 'scheduled', 'waiting')`),
+    index("automation_runs_due").on(t.status, t.scheduledFor),
+  ]
+);
+
+export type AutomationRun = typeof automationRuns.$inferSelect;
 
 // A Mac running the phone hub (bridge/hub/): the one process that keeps each
 // plugged-in iPhone's WebDriverAgent, USB forwards, Bluetooth/MAP bridges and

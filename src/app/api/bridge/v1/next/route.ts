@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { imessageLines, imessageOutbox } from "@/db/schema";
 import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
 import { dispatchDueRuns } from "@/lib/autoReply/dispatch";
+import { dispatchDueRuns as dispatchDueAutomationRuns } from "@/lib/automations/runtime";
 import { coldSendDue, randomGapMs } from "@/lib/autoOutreach/pacing";
 import { claimNextCold } from "@/lib/autoOutreach/pick";
 import { countColdSentToday } from "@/lib/autoOutreach/status";
@@ -86,6 +87,14 @@ export async function POST(req: Request) {
       await dispatchDueRuns(now);
     } catch (err) {
       console.error("auto-reply dispatch failed", err);
+    }
+
+    // Automation runs due now become manual outbox rows on this same poll, so
+    // the claim below can pick them up without waiting for the cron.
+    try {
+      await dispatchDueAutomationRuns(now);
+    } catch (err) {
+      console.error("automation dispatch failed", err);
     }
 
     const manual = await db.execute<ClaimedJob>(sql`

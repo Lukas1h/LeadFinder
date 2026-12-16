@@ -14,6 +14,7 @@ import {
   Briefcase,
   Ellipsis,
   Server,
+  Workflow,
 } from "lucide-react";
 
 /**
@@ -25,6 +26,7 @@ export const NAV_LINKS = [
   { href: "/inbox", label: "Inbox", icon: MessageCircle, group: "Inbox" },
   { href: "/follow-up", label: "Follow up", icon: HeartHandshake, group: "Inbox" },
   { href: "/messaging", label: "Messaging", icon: Send, group: "Outreach" },
+  { href: "/automations", label: "Automations", icon: Workflow, group: "Outreach" },
   { href: "/auto-replies", label: "Auto replies", icon: Bot, group: "Outreach" },
   { href: "/agents", label: "Agents", icon: Users, group: "Agents" },
   { href: "/portfolio-links", label: "Portfolio links", icon: Link2, group: "Agents" },
@@ -54,7 +56,7 @@ const link = (href: string): NavItem => NAV_LINKS.find((l) => l.href === href)!;
 export const MOBILE_TABS: { group: NavGroup; tab: NavItem; companion?: NavItem; also?: NavItem[]; segmented?: boolean }[] = [
   // Follow up is a section of the inbox's work, a header link away.
   { group: "Inbox", tab: link("/inbox"), companion: link("/follow-up") },
-  { group: "Outreach", tab: { ...link("/messaging"), label: "Outreach" }, companion: link("/auto-replies") },
+  { group: "Outreach", tab: { ...link("/messaging"), label: "Outreach" }, companion: link("/auto-replies"), also: [link("/automations")] },
   { group: "Agents", tab: link("/agents"), companion: link("/portfolio-links") },
   // Jobs: Booked and Schedule, switched by the segment control on both pages.
   { group: "Jobs", tab: { ...link("/booked"), label: "Jobs", icon: Briefcase }, also: [link("/schedule")], segmented: true },

@@ -86,7 +86,7 @@ function ymdShort(date: string): string {
  * what they already have. A Showcase shoot says so, since that's what the pitch
  * is asking about.
  */
-function label(c: ColdCandidate, seg: AgentSegment | undefined): string {
+export function coldFollowUpLabel(c: ColdCandidate, seg: AgentSegment | undefined): string {
   const listedAt = c.listing.listedAt ?? c.listing.foundAt;
   const photos =
     seg?.segment === "has_photographer"
@@ -142,7 +142,7 @@ export async function getColdFollowUpGroups(): Promise<Record<ColdFeedKey, FeedG
         suggestion: error ? `Template error: ${error}` : messages[0],
         messages: error ? undefined : messages,
         secondText: error ? null : messages.slice(1).join("\n\n") || null,
-        label: label(c, seg),
+        label: coldFollowUpLabel(c, seg),
       });
     }
   }

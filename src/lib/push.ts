@@ -41,7 +41,9 @@ export type PushKind =
   // 2026-12-14: the nightly sms.db check found texts LeadFinder doesn't have, or failed.
   | "sms-sync"
   // 2026-12-15: a line's cold texts stopped early for the day (replies far under normal).
-  | "outreach-held";
+  | "outreach-held"
+  // 2026-12-16: automations waiting for Lukas's approval, or handing a run to him.
+  | "automation";
 
 export interface PushPayload {
   title: string;
@@ -66,6 +68,7 @@ const LIVE_PUSH_KINDS: ReadonlySet<PushKind> = new Set([
   "phone-hub",
   "sms-sync",
   "outreach-held",
+  "automation",
 ]);
 
 /**
@@ -342,6 +345,29 @@ export async function notifyOutreachHeld(title: string, body: string, marketKey:
     body,
     url: `/?market=${encodeURIComponent(marketKey)}`,
   });
+}
+
+/**
+ * A batch of automation sends is waiting on Lukas's one-tap approval
+ * (lib/automations/runtime.ts enrolls them in approve mode). One push per
+ * enrollment pass, never one per agent; deep-links straight to the approve tab.
+ */
+export async function notifyAutomationApprovals(count: number, firstLine: string): Promise<void> {
+  if (count <= 0) return;
+  const line = firstLine.trim();
+  const title = count === 1 ? "1 follow-up to approve" : `${count} follow-ups to approve`;
+  const body = count === 1 ? line || "Open Automations to review it." : `${line || "First follow-up"} and ${count - 1} more`;
+  await broadcast({
+    kind: "automation",
+    title,
+    body,
+    url: "/automations?tab=approve",
+  });
+}
+
+/** An automation handed a conversation to Lukas (handoff node). */
+export async function notifyAutomationHandoff(title: string, body: string, url: string): Promise<void> {
+  await broadcast({ kind: "automation", title, body, url });
 }
 
 /** An automated line's Mac stopped checking in during sending hours (cron/imessage-lines). */

@@ -15,11 +15,11 @@ new scripts, per-item research or scraping, test runs) to subagents — several 
 when the pieces are independent. Keep architecture, DB schema changes, anything that sends
 messages or writes production data, final review, and commits/deploys for yourself.
 
-Which worker (Lukas, 2026-11-30):
+Which worker (Lukas, 2026-11-30; model 1214 since 2026-12-16):
 
 - **Always a Paseo agent** (`mcp__paseo__create_agent`) — not the Agent tool, not
   `scripts/delegate.sh` (that's only for cloud containers with no Paseo tools).
-- **Logic, wiring, scripts, research:** DeepSeek V4.1 Flash 1017 on the **OpenCode Go**
+- **Logic, wiring, scripts, research:** DeepSeek V4.1 Flash 1214 on the **OpenCode Go**
   provider, which Lukas pays for — `provider: "opencode/opencode-go/deepseek-v4.1-flash"`,
   `thinkingOptionId: "high"` (or `"max"` for harder tasks). **Not** the `-free` model or
   the plain `opencode/` (Zen) one. Run a couple in parallel on disjoint files.

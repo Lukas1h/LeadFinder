@@ -1421,6 +1421,30 @@ or test-send to an agent without his explicit ask).
   "Agents you know" is gone (web and the iPhone API's `known` is always
   empty); warm agents' listings are worked from the Follow Up feeds.
 
+### Automations (since 2026-12-16)
+
+Graph automations for follow-ups, on `/automations` (nav: Automations). Full
+design: `docs/AUTOMATIONS.md`; code: `src/lib/automations/`. Each automation
+(`automations` row) has immutable spec versions (`automation_versions`, JSON,
+shown as YAML) and one `automation_runs` row per agent trip. A source finds
+agents (`cold_follow_up`, `link_nudge`, `listing_news`), filter nodes branch on
+facts, send nodes send **templates only** (by `system_key`, crediting a Follow
+Up feed key), wait nodes pause. Hard rules, in code: only agents whose first
+text was an automated `auto_cold` one, from that line; any inbound text ends
+every active run for the agent (`replied`) and cancels its pending outbox rows
+(`imessage_outbox.automation_run_id`); one active run per agent; send-time
+guards (mode, declined/ignored, contact since, 3-day floor, line paused/window).
+Modes `off | shadow | approve | live` per automation — **only Lukas changes
+them** (page switch; no API). Approve parks each send for one tap on
+`/automations` (push kind `automation`). Runs from `/api/cron/imessage-lines`
+(enroll, expire approvals after 72 h, dispatch) and the bridge `next` poll
+(dispatch). Sends are booked once at ingest: one outbound interaction with
+`follow_up_feed` + one `message_sends` row (the last template). Manual Follow
+Up feeds hide agents in an active run. Agents can edit specs through
+`/api/automations/[key]` (`validate`, `simulate`, `versions` — app API auth),
+or `scripts/automation-simulate.mts <key> [spec.yaml]`; seeds in
+`scripts/automation-seed.mts` (cold-follow-up, link-nudge, congrats).
+
 ### Auto replies (since 2026-12-08)
 
 The first reply to a cold text can be answered automatically, but **only with
