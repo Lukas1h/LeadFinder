@@ -16,9 +16,22 @@ const TONE: Record<string, string> = {
   approve: "border-primary/50 text-primary",
 };
 
-export function Pill({ value, className }: { value: string; className?: string }) {
+export function Pill({
+  value,
+  className,
+}: {
+  value: string;
+  className?: string;
+}) {
   return (
-    <Badge variant="outline" className={cn("font-normal", TONE[value] ?? "text-muted-foreground", className)}>
+    <Badge
+      variant="outline"
+      className={cn(
+        "font-normal",
+        TONE[value] ?? "text-muted-foreground",
+        className,
+      )}
+    >
       {value.replace(/_/g, " ")}
     </Badge>
   );
@@ -26,16 +39,33 @@ export function Pill({ value, className }: { value: string; className?: string }
 
 export const when = (d: string | Date | null | undefined) =>
   d
-    ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+    ? new Date(d).toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
     : "—";
 
 /** The exact texts a send will go out as, one bubble each. */
-export function Parts({ parts, feed }: { parts: string[] | null; feed?: string | null }) {
-  if (!parts?.length) return <p className="text-xs text-muted-foreground">No rendered messages.</p>;
+export function Parts({
+  parts,
+  feed,
+}: {
+  parts: string[] | null;
+  feed?: string | null;
+}) {
+  if (!parts?.length)
+    return (
+      <p className="text-xs text-muted-foreground">No rendered messages.</p>
+    );
   return (
     <div className="flex flex-col gap-1.5">
       {parts.map((p, i) => (
-        <p key={i} className="whitespace-pre-wrap break-words rounded-xl bg-primary/10 px-3 py-2 text-sm">
+        <p
+          key={i}
+          className="whitespace-pre-wrap break-words rounded-xl bg-primary/10 px-3 py-2 text-sm"
+        >
           {p}
         </p>
       ))}
@@ -45,7 +75,8 @@ export function Parts({ parts, feed }: { parts: string[] | null; feed?: string |
 }
 
 export function TraceTimeline({ trace }: { trace: TraceEntry[] }) {
-  if (!trace.length) return <p className="text-xs text-muted-foreground">No trace.</p>;
+  if (!trace.length)
+    return <p className="text-xs text-muted-foreground">No trace.</p>;
   return (
     <ol className="flex flex-col gap-1 border-l pl-3">
       {trace.map((t, i) => (

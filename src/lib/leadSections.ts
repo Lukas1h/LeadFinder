@@ -294,7 +294,11 @@ export const LEAD_SECTION_ORDER: LeadSection[] = ["photo", "video", "backup", "t
  * leads page, so callers hand over every id they just touched. Returns every
  * listing's settled section, so the Leads page can bucket straight from it.
  */
-export async function refreshLeadSections(ids: string[], mk?: MarketIndex): Promise<Map<string, LeadSection>> {
+export async function refreshLeadSections(
+  ids: string[],
+  mk?: MarketIndex,
+  options?: { readOnly?: boolean }
+): Promise<Map<string, LeadSection>> {
   if (ids.length === 0) return new Map();
   // The index is passed in when the caller already has one (the Leads page);
   // otherwise read it here. getMarkets() is React-cached, so this is one read
@@ -342,6 +346,7 @@ export async function refreshLeadSections(ids: string[], mk?: MarketIndex): Prom
       }),
     };
   });
+  if (options?.readOnly) return new Map(decided.map((r) => [r.id, r.section]));
   const changed = decided.filter((r) => {
     const stored = rows.find((x) => x.id === r.id)?.leadSection ?? null;
     return stored !== r.section;

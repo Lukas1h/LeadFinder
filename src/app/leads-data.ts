@@ -135,7 +135,12 @@ end`;
 export const FAR_DRIVE_MINUTES = 120;
 export const FAR_SECTION_LABEL = "Farther than 2 hours";
 
-export async function getLeadsBoard(options?: { cardPhotosOnly?: boolean; market?: Market | null }): Promise<LeadsBoard> {
+export async function getLeadsBoard(options?: {
+  cardPhotosOnly?: boolean;
+  market?: Market | null;
+  /** Read-only callers (equivalence checks) skip refreshing stored sections. */
+  readOnly?: boolean;
+}): Promise<LeadsBoard> {
   const mk = await getMarkets();
   // foundAt is transaction-time, so a batch insert gives every row in it
   // the exact same value — listings.id as a tiebreaker keeps order stable
@@ -209,7 +214,7 @@ export async function getLeadsBoard(options?: { cardPhotosOnly?: boolean; market
   // never-texted agents first.
   const [attachedRows, sectionById, lastTexted] = await Promise.all([
     attachedIds.length > 0 ? db.select().from(agents).where(inArray(agents.id, attachedIds)) : Promise.resolve([]),
-    refreshLeadSections(leads.map((l) => l.id), mk),
+    refreshLeadSections(leads.map((l) => l.id), mk, { readOnly: options?.readOnly }),
     lastTextByAgent(attachedIds),
   ]);
   const agentById = new Map(applyLastContact(attachedRows, lastContact).map((a) => [a.id, a] as const));

@@ -1,10 +1,10 @@
 "use server";
 
 import type { AttachmentMeta } from "@/lib/attachments";
-import { pickNextVariant, rotationSendCounts } from "@/lib/variantRotation";
-import { variantsForMarket, type MarketIndex } from "@/lib/markets";
+import { pickNextVariant, rotationSendCounts, type RotationEntry } from "@/lib/variantRotation";
+import { variantsForMarket, type Market, type MarketIndex } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
-import { clientOffices, officeClientFor, officeKey, sameArea } from "@/lib/clientOffices";
+import { clientOffices, officeClientFor, officeKey, sameArea, type OfficeClient } from "@/lib/clientOffices";
 import { db } from "@/db";
 import {
   listings,
@@ -18,8 +18,9 @@ import {
   type Listing,
   type PresetAttachment,
   type Agent,
+  type AgentRelationshipStatus,
 } from "@/db/schema";
-import { and, count, eq, isNull, sum } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, sum } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import {
   tryRenderMessageBody,
@@ -31,10 +32,20 @@ import {
 } from "@/lib/messageTemplate";
 import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { draftMessage } from "@/lib/draftMessage";
-import { isKnownAgent, listingAgeDays, listingMatchFacts, pickRecommendedPreset, type PresetCriteria } from "@/lib/presetCriteria";
+import {
+  isKnownAgent,
+  listingAgeDays,
+  listingMatchFacts,
+  officePresetFor,
+  pickRecommendedPreset,
+  type ListingMatchFacts,
+  type PresetCriteria,
+} from "@/lib/presetCriteria";
+import { isWarmAgentStatus } from "@/lib/pipeline";
 import { presetSections } from "@/lib/presetSections";
 import { NEW_AGENT_SECTION } from "@/lib/newAgents";
-import { isNearRecentShoot } from "@/lib/nearShoots";
+import { getRecentShoots, isNearRecentShoot, nearestShoot, type RecentShoot } from "@/lib/nearShoots";
+import { shotAddresses } from "@/app/follow-up/feeds/shared";
 import { startPendingInteraction } from "@/app/agents/interactionActions";
 import { touchAgentContact } from "@/app/actions";
 
@@ -119,6 +130,8 @@ export async function ensureAiDraftPresets(type: PresetType) {
 export interface PresetOption {
   presetId: string;
   presetName: string;
+  /** Stable template id for automations (message_presets.system_key), when the preset has one. */
+  systemKey?: string | null;
   variantId: string;
   variantLabel: string;
   text: string;
@@ -143,33 +156,13 @@ export interface MessageOptions {
   presets: PresetOption[];
 }
 
-/**
- * Loads every enabled preset for `type`, each paired with whichever of its
- * enabled variants is next in rotation (furthest behind its weighted share —
- * see pickNextVariant — tie broken by label so the rotation is a
- * deterministic A/B/A/B… sequence rather than a random pick) — the sender only chooses a preset, never a variant, so
- * split-test stats stay honest. Exactly one preset (the most specific one
- * whose photo-score/price/listing-age criteria the listing satisfies) is
- * flagged `recommended` for the dialog to default to.
- */
-export async function getMessageOptions(listingId: string, type: PresetType): Promise<MessageOptions> {
-  await ensureDefaultPresets();
-  await ensureBlankSmsPreset(type);
-  await ensureAiDraftPresets(type);
-
-  // Full row (not a curated field list) — buildAiDraftOption below feeds
-  // the AI draft literally everything we have on the listing.
-  const [listing] = await db.select().from(listings).where(eq(listings.id, listingId));
-  if (!listing) return { presets: [] };
-
-
-  // aiGenerated presets are excluded here — they have no reusable variants
-  // to rotate through (see ensureAiDraftPresets); the AI option is drafted
-  // fresh below instead.
-  const allRows = await db
+/** The enabled SMS variants of every non-AI, non-quick-action preset for `type`. */
+async function loadOutreachRows(type: PresetType) {
+  return db
     .select({
       presetId: messagePresets.id,
       presetName: messagePresets.name,
+      systemKey: messagePresets.systemKey,
       protected: messagePresets.protected,
       leadSection: messagePresets.leadSection,
       minScore: messagePresets.minScore,
@@ -206,14 +199,75 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
       )
     )
     .orderBy(messagePresets.createdAt);
+}
+
+type OutreachRow = Awaited<ReturnType<typeof loadOutreachRows>>[number];
+type AiPreset = NonNullable<Awaited<ReturnType<typeof getAiPreset>>>;
+
+/**
+ * Shared read-only data for batch callers (the cold-outreach equivalence
+ * script): every query getMessageOptions makes that depends only on the type
+ * or on the whole listing/agent set rather than one listing. Production calls
+ * leave this undefined and the normal queries run exactly as before.
+ */
+interface ListingOptionPrefetch {
+  listings: Map<string, Listing>;
+  listingAgents: Map<string, { id: string; status: AgentRelationshipStatus }>;
+  knownAgents: Map<string, boolean>;
+  mk: MarketIndex;
+  offices: Map<string, OfficeClient[]>;
+  rotation: Map<string, RotationEntry>;
+  rows: OutreachRow[];
+  aiPreset: AiPreset | null;
+  recentShoots: RecentShoot[];
+  shotKeys: Set<string>;
+}
+
+interface ListingOptionsContext {
+  listing: Listing;
+  offered: OutreachRow[][];
+  officeClient: OfficeClient | null;
+  mk: MarketIndex;
+  listingMarket: Market;
+  rotation: Map<string, RotationEntry>;
+  aiPreset: AiPreset | null;
+  facts: ListingMatchFacts;
+  nearShoot: boolean;
+  knownAgent: boolean;
+}
+
+/**
+ * Loads the listing, offered presets and decision inputs once. Extracted from
+ * getMessageOptions so the cold-queue facts helper reads the exact same
+ * office/preset/near-shoot/known-agent context without duplicating the rules.
+ */
+async function loadListingOptionsContext(
+  listingId: string,
+  type: PresetType,
+  prefetch?: ListingOptionPrefetch
+): Promise<ListingOptionsContext | null> {
+  let listing: Listing | undefined;
+  if (prefetch) {
+    listing = prefetch.listings.get(listingId);
+  } else {
+    // Full row (not a curated field list) — draftAiPresetOption below feeds
+    // the AI draft literally everything we have on the listing.
+    const [row] = await db.select().from(listings).where(eq(listings.id, listingId));
+    listing = row;
+  }
+  if (!listing) return null;
+
+  // aiGenerated presets are excluded here — they have no reusable variants
+  // to rotate through (see ensureAiDraftPresets); the AI option is drafted
+  // fresh below instead.
+  const allRows = prefetch ? prefetch.rows : await loadOutreachRows(type);
   // The "Newly licensed" template belongs to the listing-less new-agent
   // cards (newAgents.ts). It must never be offered for a listing: its copy is
   // written for someone with no property to talk about.
   const rows = allRows.filter((row) => !presetSections(row.leadSection).includes(NEW_AGENT_SECTION));
+  const rotation = prefetch ? prefetch.rotation : await rotationSendCounts();
 
-  const rotation = await rotationSendCounts();
-
-  const rowsByPreset = new Map<string, typeof rows>();
+  const rowsByPreset = new Map<string, OutreachRow[]>();
   for (const row of rows) {
     const group = rowsByPreset.get(row.presetId);
     if (group) group.push(row);
@@ -222,12 +276,21 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
 
   // Same rules as the Leads page's "Same office" group: a real agent, not the
   // client or someone who declined or never replied, near where the client works.
-  const [offices, [listingAgent]] = await Promise.all([
-    clientOffices(),
-    listing.agentId
-      ? db.select({ id: agents.id, status: agents.relationshipStatus }).from(agents).where(eq(agents.id, listing.agentId))
-      : Promise.resolve([]),
-  ]);
+  let offices: Map<string, OfficeClient[]>;
+  let listingAgent: { id: string; status: AgentRelationshipStatus } | null;
+  if (prefetch) {
+    offices = prefetch.offices;
+    listingAgent = listing.agentId ? prefetch.listingAgents.get(listing.agentId) ?? null : null;
+  } else {
+    const [fetchedOffices, [agentRow]] = await Promise.all([
+      clientOffices(),
+      listing.agentId
+        ? db.select({ id: agents.id, status: agents.relationshipStatus }).from(agents).where(eq(agents.id, listing.agentId))
+        : Promise.resolve([]),
+    ]);
+    offices = fetchedOffices;
+    listingAgent = agentRow ?? null;
+  }
   const office = listingAgent ? officeClientFor(offices, listing.brokerName, [listing.city]) : null;
   const officeClient =
     office &&
@@ -242,12 +305,12 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
   // Each template rotates through the variants written for this listing's
   // market (Portland's "I do real estate photography…"), else its regular
   // ones; a template with neither isn't offered (lib/markets.ts).
-  const mk = await getMarkets();
+  const mk = prefetch ? prefetch.mk : await getMarkets();
   const listingMarket = mk.marketFor(listing);
   const groups = Array.from(rowsByPreset.values())
     .map((group) => variantsForMarket(group, listingMarket))
     .filter((group) => group.length > 0);
-  const forThisOffice = (p: (typeof rows)[number]) =>
+  const forThisOffice = (p: OutreachRow) =>
     officeClient != null &&
     officeKey(p.officeBrokerage) === officeKey(listing.brokerName) &&
     (!p.officeCity || sameArea(listing.city, p.officeCity));
@@ -259,13 +322,35 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
     return p.officeBrokerage ? forThisOffice(p) : !officeSpecific;
   });
 
-  const aiPreset = await getAiPreset(type);
-  const facts = listingMatchFacts(listing, await isNearRecentShoot(listing));
+  const aiPreset = prefetch ? prefetch.aiPreset : await getAiPreset(type);
+  const nearShoot = prefetch
+    ? nearestShoot(listing, prefetch.recentShoots, prefetch.shotKeys) != null
+    : await isNearRecentShoot(listing);
+  const facts = listingMatchFacts(listing, nearShoot);
+  const knownAgent = prefetch
+    ? prefetch.knownAgents.get(listing.agentId ?? "") ?? false
+    : await isKnownAgent(listing.agentId);
+  return {
+    listing,
+    offered,
+    officeClient,
+    mk,
+    listingMarket,
+    rotation,
+    aiPreset,
+    facts,
+    nearShoot,
+    knownAgent,
+  };
+}
+
+function buildMessageOptionsFromContext(context: ListingOptionsContext): MessageOptions {
+  const { listing, offered, officeClient, mk, listingMarket, rotation, aiPreset, facts, knownAgent } = context;
   const recommendedPresetId = pickRecommendedPreset(
     offered.map((group) => ({ ...group[0], id: group[0].presetId })),
     aiPreset,
     facts,
-    await isKnownAgent(listing.agentId),
+    knownAgent,
     officeClient != null
   );
   // Someone he has already texted must not land on an opener, and until there
@@ -309,6 +394,7 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
     return {
       presetId: picked.presetId,
       presetName: picked.presetName,
+      systemKey: picked.systemKey ?? null,
       variantId: picked.variantId,
       variantLabel: picked.label,
       text: messages[0] ?? renderError ?? "",
@@ -320,12 +406,6 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
     };
   });
 
-  // A placeholder only — no Gemini call here. The AI draft is never the
-  // default (see draftAiPresetOption's comment), so eagerly drafting one
-  // on every dialog open regardless of whether it gets used would just be
-  // a wasted call most of the time. Appended, not unshifted, so it can't
-  // accidentally become the presets[0] fallback if nothing else is
-  // recommended either.
   // A placeholder only — no Gemini call here; drafting stays on demand so an
   // unused recommendation costs nothing. Appended, not unshifted, so it can't
   // become the presets[0] fallback if nothing else is recommended either.
@@ -333,6 +413,7 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
     presets.push({
       presetId: aiPreset.id,
       presetName: aiPreset.name,
+      systemKey: null,
       variantId: AI_DRAFT_VARIANT_SENTINEL,
       variantLabel: "AI",
       text: "",
@@ -343,6 +424,98 @@ export async function getMessageOptions(listingId: string, type: PresetType): Pr
   }
 
   return { presets };
+}
+
+/**
+ * Loads every enabled preset for `type`, each paired with whichever of its
+ * enabled variants is next in rotation (furthest behind its weighted share —
+ * see pickNextVariant — tie broken by label so the rotation is a
+ * deterministic A/B/A/B… sequence rather than a random pick) — the sender only chooses a preset, never a variant, so
+ * split-test stats stay honest. Exactly one preset (the most specific one
+ * whose photo-score/price/listing-age criteria the listing satisfies) is
+ * flagged `recommended` for the dialog to default to.
+ */
+export async function getMessageOptions(listingId: string, type: PresetType): Promise<MessageOptions> {
+  await ensureDefaultPresets();
+  await ensureBlankSmsPreset(type);
+  await ensureAiDraftPresets(type);
+  return getMessageOptionsReadOnly(listingId, type);
+}
+
+/**
+ * Read-only form of getMessageOptions (no ensure* inserts). Used by the
+ * cold-queue equivalence check; `prefetch` supplies the same batch-loaded
+ * rows/offices/rotation/near-shoot/agents so checking hundreds of leads is a
+ * handful of queries instead of one full read per lead.
+ */
+export async function getMessageOptionsReadOnly(
+  listingId: string,
+  type: PresetType,
+  prefetch?: ListingOptionPrefetch
+): Promise<MessageOptions> {
+  const context = await loadListingOptionsContext(listingId, type, prefetch);
+  return context ? buildMessageOptionsFromContext(context) : { presets: [] };
+}
+
+/**
+ * The same decision metadata getMessageOptions computes for a listing, for
+ * coldQueueFacts: officeTemplate is the name of the exact same-office preset
+ * pickRecommendedPreset would select (null when none/texted), plus the facts
+ * it decides on. Read-only.
+ */
+export async function getListingColdOutreachMeta(
+  listingId: string,
+  type: PresetType = "initial_outreach",
+  prefetch?: ListingOptionPrefetch
+) {
+  const context = await loadListingOptionsContext(listingId, type, prefetch);
+  if (!context) return null;
+  const officePreset = officePresetFor(
+    context.offered.map((group) => ({ ...group[0], id: group[0].presetId })),
+    context.facts,
+    context.officeClient != null
+  );
+  return {
+    officeTemplate: officePreset?.presetName ?? null,
+    nearShoot: context.nearShoot,
+    knownAgent: context.knownAgent,
+    listingMarket: context.listingMarket,
+    facts: context.facts,
+  };
+}
+
+/** Batch-loads the shared read-only data getMessageOptionsReadOnly accepts. */
+export async function buildMessageOptionsPrefetch(type: PresetType, listingIds: string[]): Promise<ListingOptionPrefetch> {
+  const ids = [...new Set(listingIds)];
+  const [listingRows, rows, aiPreset, rotation, mk, offices, recentShoots, shotKeys, agentRows] = await Promise.all([
+    ids.length ? db.select().from(listings).where(inArray(listings.id, ids)) : Promise.resolve([] as Listing[]),
+    loadOutreachRows(type),
+    getAiPreset(type),
+    rotationSendCounts(),
+    getMarkets(),
+    clientOffices(),
+    getRecentShoots(),
+    shotAddresses(),
+    db.select({ id: agents.id, status: agents.relationshipStatus }).from(agents),
+  ] as const);
+  const listingAgents = new Map<string, { id: string; status: AgentRelationshipStatus }>();
+  const knownAgents = new Map<string, boolean>();
+  for (const row of agentRows) {
+    listingAgents.set(row.id, { id: row.id, status: row.status });
+    knownAgents.set(row.id, isWarmAgentStatus(row.status));
+  }
+  return {
+    listings: new Map(listingRows.map((row) => [row.id, row] as const)),
+    listingAgents,
+    knownAgents,
+    mk,
+    offices,
+    rotation,
+    rows,
+    aiPreset,
+    recentShoots,
+    shotKeys,
+  };
 }
 
 async function getAiPreset(

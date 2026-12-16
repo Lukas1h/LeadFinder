@@ -23,7 +23,9 @@ const MODES: { value: AutomationMode; label: string }[] = [
   { value: "live", label: "Live" },
 ];
 
-const CONFIRM: Partial<Record<AutomationMode, { title: string; body: string; action: string }>> = {
+const CONFIRM: Partial<
+  Record<AutomationMode, { title: string; body: string; action: string }>
+> = {
   approve: {
     title: "Turn on approve?",
     body: "Agents get enrolled and their texts are prepared. Every send waits for your tap on this page, then goes to a real agent from the automated line.",
@@ -36,7 +38,13 @@ const CONFIRM: Partial<Record<AutomationMode, { title: string; body: string; act
   },
 };
 
-export function ModeSwitch({ automationKey, mode }: { automationKey: string; mode: AutomationMode }) {
+export function ModeSwitch({
+  automationKey,
+  mode,
+}: {
+  automationKey: string;
+  mode: AutomationMode;
+}) {
   const [pending, startTransition] = useTransition();
   const [confirm, setConfirm] = useState<AutomationMode | null>(null);
 
@@ -57,7 +65,11 @@ export function ModeSwitch({ automationKey, mode }: { automationKey: string; mod
   const c = confirm ? CONFIRM[confirm] : undefined;
   return (
     <>
-      <div className="inline-flex rounded-md border p-0.5" role="radiogroup" aria-label="Mode">
+      <div
+        className="inline-flex rounded-md border p-0.5"
+        role="radiogroup"
+        aria-label="Mode"
+      >
         {MODES.map((m) => (
           <button
             key={m.value}
@@ -72,14 +84,17 @@ export function ModeSwitch({ automationKey, mode }: { automationKey: string; mod
                 ? m.value === "off"
                   ? "bg-muted text-foreground"
                   : "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {m.label}
           </button>
         ))}
       </div>
-      <AlertDialog open={confirm != null} onOpenChange={(o) => !o && setConfirm(null)}>
+      <AlertDialog
+        open={confirm != null}
+        onOpenChange={(o) => !o && setConfirm(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{c?.title}</AlertDialogTitle>

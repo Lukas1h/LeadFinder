@@ -2,11 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { AUTOMATION_MODES, type AutomationMode } from "@/db/schema";
+import { AUTOMATION_MODES, type AutomationKind, type AutomationMode } from "@/db/schema";
 import { approveRun, dismissRun } from "@/lib/automations/runtime";
 import { simulate } from "@/lib/automations/simulate";
 import type { AutomationSpec, SimulateResult, SpecIssue } from "@/lib/automations/spec";
-import { getAutomationByKey, saveVersion, setMode } from "@/lib/automations/store";
+import { getAutomationByKey, saveVersion, setEngineActive, setMode } from "@/lib/automations/store";
 import { parseSpecText } from "@/lib/automations/text";
 import { validateSpecFull } from "@/lib/automations/validate";
 
@@ -32,7 +32,8 @@ const keySchema = z.string().trim().min(1).max(100);
 /** Resolves either YAML/JSON text or a stored/raw spec into a validated spec. */
 async function specFromTextOrValue(
   text: string | null | undefined,
-  value?: unknown
+  value?: unknown,
+  kind: AutomationKind = "follow_up"
 ): Promise<{ ok: true; spec: AutomationSpec } | { ok: false; error: string; issues?: SpecIssue[] }> {
   let input: unknown = value;
   if (text != null && text.trim().length > 0) {
@@ -41,7 +42,7 @@ async function specFromTextOrValue(
     input = parsed.value;
   }
   if (input === undefined) return { ok: false, error: "A spec is required" };
-  const validated = await validateSpecFull(input);
+  const validated = await validateSpecFull(input, kind);
   if (!validated.ok || !validated.spec) {
     return {
       ok: false,
@@ -91,6 +92,34 @@ export async function setModeAction(key: string, mode: AutomationMode): Promise<
   return {};
 }
 
+/** Phase 2: puts the graph in control of cold_outreach / first_reply (Lukas-only). */
+export async function setEngineActiveAction(key: string, on: boolean): Promise<{ error?: string }> {
+  const parsed = z
+    .object({ key: keySchema, on: z.boolean() })
+    .safeParse({ key, on });
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const result = await setEngineActive(parsed.data.key, parsed.data.on);
+  if (result.error) return result;
+  revalidate(parsed.data.key);
+  return {};
+}
+
+/** Checks YAML/JSON against the automation's kind rules without saving or simulating. */
+export async function validateSpecAction(
+  key: string,
+  text: string
+): Promise<{ error?: string; issues?: SpecIssue[] }> {
+  const parsed = z.object({ key: keySchema, text: z.string().min(1, "The spec is empty") }).safeParse({ key, text });
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const record = await getAutomationByKey(parsed.data.key);
+  if (!record) return { error: "Automation not found" };
+  const textParsed = parseSpecText(parsed.data.text);
+  if (!textParsed.ok) return { error: `YAML: ${textParsed.error}` };
+  const kind = (record.automation.kind as AutomationKind | undefined) ?? "follow_up";
+  const validated = await validateSpecFull(textParsed.value, kind);
+  return validated.ok ? { issues: [] } : { issues: validated.issues };
+}
+
 export async function simulateAction(
   key: string,
   text?: string | null
@@ -100,21 +129,27 @@ export async function simulateAction(
     .safeParse({ key, text });
   if (!parsed.success) return { error: firstError(parsed.error) };
 
+  const record = await getAutomationByKey(parsed.data.key);
   let specInput: unknown;
   if (parsed.data.text != null && parsed.data.text.trim().length > 0) {
     specInput = parsed.data.text;
   } else {
-    const record = await getAutomationByKey(parsed.data.key);
     if (!record) return { error: "Automation not found" };
     if (!record.current) return { error: "This automation has no saved version yet" };
     specInput = record.current.spec;
   }
+  const kind = (record?.automation.kind as AutomationKind | undefined) ?? "follow_up";
 
   const resolved = await specFromTextOrValue(
     typeof specInput === "string" ? specInput : undefined,
-    typeof specInput === "string" ? undefined : specInput
+    typeof specInput === "string" ? undefined : specInput,
+    kind
   );
   if (!resolved.ok) return { error: resolved.error, issues: resolved.issues };
+
+  // Simulate is follow-up-only. Legacy kinds still use this action to
+  // validate YAML from the dashboard, so validate and return no dry-run.
+  if (kind !== "follow_up") return { issues: [] };
 
   try {
     const result = await simulate(resolved.spec, {});

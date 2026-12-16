@@ -1,0 +1,236 @@
+{
+  "dumpedAt": "2026-12-16T11:30:00.000Z",
+  "note": "Read-only snapshot of reply_rules (all rows, ordered by position, created_at), the message_presets they reference, and markets keys. Used by scripts/automation-equivalence-reply.test.mts.",
+  "markets": [
+    "central_coast",
+    "inland_empire",
+    "local",
+    "portland",
+    "regional",
+    "sacramento"
+  ],
+  "rules": [
+    {
+      "id": "160d97ad-8873-43e6-8cc7-f3aa771beef6",
+      "name": "Needs Lukas (no template for this yet)",
+      "position": 10,
+      "enabled": true,
+      "flowStep": "first_reply",
+      "conditions": {
+        "intents": [
+          "asks_scheduling",
+          "wants_call",
+          "question_other",
+          "wrong_number",
+          "other"
+        ]
+      },
+      "candidates": [],
+      "handoff": true,
+      "stopAfter": true,
+      "createdAt": "2026-12-09T06:44:05.092Z"
+    },
+    {
+      "id": "32f63c3d-f344-416c-845d-74afc852dc20",
+      "name": "Office handles it → ask who",
+      "position": 15,
+      "enabled": true,
+      "flowStep": "first_reply",
+      "conditions": {
+        "intents": [
+          "office_handles_it"
+        ]
+      },
+      "candidates": [
+        {
+          "label": "Ask who handles photography",
+          "steps": [
+            {
+              "type": "text",
+              "presetId": "d7f15e9e-d25c-4e19-97b2-b34b170b8896"
+            },
+            {
+              "type": "set_status",
+              "relationshipStatus": "warm"
+            }
+          ]
+        }
+      ],
+      "handoff": false,
+      "stopAfter": true,
+      "createdAt": "2026-12-09T08:09:57.708Z"
+    },
+    {
+      "id": "daddff16-54d2-4226-8fcf-aff18b6f98e7",
+      "name": "Has a photographer / not interested → thanks",
+      "position": 16,
+      "enabled": false,
+      "flowStep": "first_reply",
+      "conditions": {
+        "intents": [
+          "has_photographer_no",
+          "not_interested"
+        ]
+      },
+      "candidates": [
+        {
+          "label": "Thanks anyway",
+          "steps": [
+            {
+              "type": "text",
+              "presetId": "ff8186ac-fc92-49e4-aad7-81f013db1893"
+            },
+            {
+              "type": "set_status",
+              "relationshipStatus": "declined"
+            }
+          ]
+        }
+      ],
+      "handoff": false,
+      "stopAfter": true,
+      "createdAt": "2026-12-09T08:09:57.708Z"
+    },
+    {
+      "id": "e9c841a3-e1f3-4324-ad77-5c0585e32f4e",
+      "name": "Gave an email → samples email",
+      "position": 20,
+      "enabled": true,
+      "flowStep": "first_reply",
+      "conditions": {
+        "intents": [
+          "gave_email",
+          "send_examples",
+          "has_photographer_send_examples",
+          "asks_price"
+        ],
+        "messageHasEmail": true
+      },
+      "candidates": [
+        {
+          "label": "Type it up → email → sent + portfolio link",
+          "steps": [
+            {
+              "type": "text",
+              "presetId": "903fda9f-2d9b-4f64-8b8d-aea4d7fb9450"
+            },
+            {
+              "type": "set_status",
+              "relationshipStatus": "warm"
+            },
+            {
+              "type": "wait",
+              "minutes": 10
+            },
+            {
+              "type": "email",
+              "presetId": "08e8c9ea-f6bb-46aa-8aca-3d90f34bfa2e"
+            },
+            {
+              "type": "text",
+              "presetId": "0fcacf5e-86aa-4581-af9b-eb97fa2998a5"
+            },
+            {
+              "type": "text",
+              "presetId": "5376840d-1ea5-401c-af75-25c8c4ff311b",
+              "variantId": null
+            }
+          ]
+        }
+      ],
+      "handoff": false,
+      "stopAfter": true,
+      "createdAt": "2026-12-09T06:44:05.092Z"
+    },
+    {
+      "id": "33266b74-19e8-4777-8310-d04110d46305",
+      "name": "Yes / send examples → portfolio link",
+      "position": 30,
+      "enabled": true,
+      "flowStep": "first_reply",
+      "conditions": {
+        "intents": [
+          "send_examples",
+          "has_photographer_send_examples",
+          "asks_price"
+        ]
+      },
+      "candidates": [
+        {
+          "label": "Portfolio link texts",
+          "steps": [
+            {
+              "type": "text",
+              "presetId": "e609aa4d-18ce-4621-be37-0bd9a2b17df1"
+            },
+            {
+              "type": "set_status",
+              "relationshipStatus": "warm"
+            }
+          ]
+        }
+      ],
+      "handoff": false,
+      "stopAfter": true,
+      "createdAt": "2026-12-09T06:44:05.092Z"
+    }
+  ],
+  "presets": [
+    {
+      "id": "e609aa4d-18ce-4621-be37-0bd9a2b17df1",
+      "name": "Yes to samples Portfolio Link",
+      "systemKey": "Portfolio link",
+      "channel": "sms",
+      "enabled": true,
+      "archivedAt": null
+    },
+    {
+      "id": "903fda9f-2d9b-4f64-8b8d-aea4d7fb9450",
+      "name": "Typing it up",
+      "systemKey": null,
+      "channel": "sms",
+      "enabled": true,
+      "archivedAt": null
+    },
+    {
+      "id": "d7f15e9e-d25c-4e19-97b2-b34b170b8896",
+      "name": "Who handles photography",
+      "systemKey": null,
+      "channel": "sms",
+      "enabled": true,
+      "archivedAt": null
+    },
+    {
+      "id": "ff8186ac-fc92-49e4-aad7-81f013db1893",
+      "name": "Thanks anyway",
+      "systemKey": null,
+      "channel": "sms",
+      "enabled": true,
+      "archivedAt": null
+    },
+    {
+      "id": "0fcacf5e-86aa-4581-af9b-eb97fa2998a5",
+      "name": "Sent you an email",
+      "systemKey": null,
+      "channel": "sms",
+      "enabled": true,
+      "archivedAt": null
+    },
+    {
+      "id": "08e8c9ea-f6bb-46aa-8aca-3d90f34bfa2e",
+      "name": "Samples + portfolio link",
+      "systemKey": null,
+      "channel": "email",
+      "enabled": true,
+      "archivedAt": null
+    },
+    {
+      "id": "5376840d-1ea5-401c-af75-25c8c4ff311b",
+      "name": "After Email Send Portfolio Link",
+      "systemKey": null,
+      "channel": "sms",
+      "enabled": true,
+      "archivedAt": null
+    }
+  ]
+}

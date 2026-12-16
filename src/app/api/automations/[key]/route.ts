@@ -27,6 +27,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ key: str
     name: automation.name,
     description: automation.description,
     mode: automation.mode,
+    kind: automation.kind,
+    engineActive: automation.engineActive,
     current: current
       ? {
           id: current.id,

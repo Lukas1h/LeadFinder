@@ -2339,6 +2339,8 @@ export type ReplyRun = typeof replyRuns.$inferSelect;
 // ---------------------------------------------------------------------------
 
 export const AUTOMATION_MODES = ["off", "shadow", "approve", "live"] as const;
+export const AUTOMATION_KINDS = ["follow_up", "cold_outreach", "first_reply"] as const;
+export type AutomationKind = (typeof AUTOMATION_KINDS)[number];
 export type AutomationMode = (typeof AUTOMATION_MODES)[number];
 
 export const automations = pgTable("automations", {
@@ -2348,6 +2350,18 @@ export const automations = pgTable("automations", {
   name: text("name").notNull(),
   description: text("description"),
   mode: text("mode").notNull().default("off"),
+  // What the graph drives (AUTOMATION_KINDS): "follow_up" runs on this
+  // engine's own runtime (sources, runs, approvals); "cold_outreach" decides
+  // each cold-queue lead's template (or skips it) inside claimNextCold;
+  // "first_reply" routes an agent's first reply to candidate template chains
+  // inside lib/autoReply/trigger.ts. For the last two `mode` is unused: the
+  // existing switches (imessage_lines.auto_send, markets.auto_reply_mode) stay
+  // the on/off controls.
+  kind: text("kind").notNull().default("follow_up"),
+  // cold_outreach / first_reply only: true = the graph makes the production
+  // decision; false = the legacy code (pickRecommendedPreset / reply_rules)
+  // still does. Flipped only after an equivalence check, revertible.
+  engineActive: boolean("engine_active").notNull().default(false),
   // The version new runs start on. Null until the first version is saved.
   currentVersionId: uuid("current_version_id"),
   // Last time the source was scanned for new agents (enrollment pacing).

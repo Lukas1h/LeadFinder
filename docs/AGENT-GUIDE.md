@@ -1445,6 +1445,25 @@ Up feeds hide agents in an active run. Agents can edit specs through
 or `scripts/automation-simulate.mts <key> [spec.yaml]`; seeds in
 `scripts/automation-seed.mts` (cold-follow-up, link-nudge, congrats).
 
+**Cold outreach and auto replies on the graph (since 2026-12-16).**
+`automations.kind`: `follow_up` (above), `cold_outreach` (key
+`cold-outreach`: per cold-queue lead the graph picks the template or skips
+it, inside `claimNextCold`; facts from `lib/automations/coldQueue.ts`) and
+`first_reply` (key `auto-replies`: the graph replaces `reply_rules` —
+filters on the read's intent etc. route to `choose` nodes whose candidate
+chains are template sends/waits/statuses; `lib/automations/firstReply.ts`,
+called from `lib/autoReply/trigger.ts`). Everything else stays where it was:
+queue/eligibility/pacing/recording for cold texts; read, stop/hostile/silent
+decline/low confidence, render, AI pick, modes, dispatch, `reply_runs` and the
+inbox card for replies. On/off stays `imessage_lines.auto_send` and
+`markets.auto_reply_mode`. `automations.engine_active` = the graph decides
+(false = legacy `pickRecommendedPreset` / `reply_rules`); any graph error
+falls back to legacy for that lead/reply. Equivalence checks before flipping:
+`scripts/automation-equivalence-cold.mts` (read-only, every queue entry) and
+`scripts/automation-equivalence-reply.test.mts` (exhaustive). The agent API
+cannot save versions of an engine-active cold/reply automation. `reply_rules`
+and the `/auto-replies` rule editor are legacy once `auto-replies` is active.
+
 ### Auto replies (since 2026-12-08)
 
 The first reply to a cold text can be answered automatically, but **only with

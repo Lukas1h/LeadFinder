@@ -35,8 +35,12 @@ function waitLabel(ms: number): string {
     const days = ms / DAY_MS;
     return `${Number.isInteger(days) ? days : days.toFixed(1)} day${days === 1 ? "" : "s"}`;
   }
-  const hours = ms / 3_600_000;
-  return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} hour${hours === 1 ? "" : "s"}`;
+  if (ms >= 3_600_000) {
+    const hours = ms / 3_600_000;
+    return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} hour${hours === 1 ? "" : "s"}`;
+  }
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
 export async function simulate(
@@ -218,6 +222,16 @@ export async function simulate(
       });
       continue;
     }
+    if (stop.kind === "choose") {
+      out.push({
+        ...withPath,
+        outcome: "error",
+        reason: "Choose nodes are only valid in first_reply automations.",
+        parts: null,
+        feed: null,
+      });
+      continue;
+    }
 
     const node = spec.nodes[stop.node];
     if (!node || node.type !== "send") {
@@ -247,7 +261,7 @@ export async function simulate(
       outcome: "would_send",
       reason: null,
       parts: rendered.parts,
-      feed: rendered.feed,
+      feed: rendered.feed || null,
     });
   }
 

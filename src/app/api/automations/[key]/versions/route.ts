@@ -1,7 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { requireAppAuth } from "@/lib/appApiAuth";
-import { saveVersion } from "@/lib/automations/store";
+import { getAutomationByKey, saveVersion } from "@/lib/automations/store";
 import { parseSpecText } from "@/lib/automations/text";
 import { BadBody, notFound, withErrors } from "@/app/api/app/v1/helpers";
 
@@ -40,6 +40,17 @@ export const POST = withErrors(async (req: Request, { params }: { params: Promis
 
   const { key: rawKey } = await params;
   const key = decodeKey(rawKey);
+  const record = await getAutomationByKey(key);
+  if (
+    record &&
+    (record.automation.kind === "cold_outreach" || record.automation.kind === "first_reply") &&
+    record.automation.engineActive
+  ) {
+    return NextResponse.json(
+      { ok: false, error: "Save live routing from the dashboard" },
+      { status: 403 }
+    );
+  }
   const body = await readJsonBody(req);
 
   let input: unknown;

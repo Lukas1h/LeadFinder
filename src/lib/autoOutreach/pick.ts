@@ -16,6 +16,8 @@ import { db } from "@/db";
 import {
   agentInteractions,
   agents,
+  automationVersions,
+  automations,
   bookings,
   imessageLines,
   imessageMessages,
@@ -27,6 +29,8 @@ import {
 } from "@/db/schema";
 import { getMessageOptions } from "@/app/messageActions";
 import { getLeadsBoard } from "@/app/leads-data";
+import { coldQueueFacts, decideColdTemplate, optionForTemplate } from "@/lib/automations/coldQueue";
+import { parseSpec, type AutomationSpec } from "@/lib/automations/spec";
 import { getAgentLeadOptions, getNewAgentLeads } from "@/lib/newAgents";
 import { AI_DRAFT_VARIANT_SENTINEL, checkRenderedText } from "@/lib/messageTemplate";
 import { normalizePhone } from "@/lib/normalize";
@@ -89,15 +93,10 @@ function firstRealOption<T extends { recommended: boolean; text: string }>(
   return real.find((option) => option.recommended) ?? real[0] ?? null;
 }
 
-/** Listing text: the Send dialog's recommended template, else its first real one. */
-async function renderListingText(listingId: string): Promise<RenderedColdText | null> {
-  const { presets } = await getMessageOptions(listingId, "initial_outreach");
-  const option = firstRealOption(
-    presets,
-    (preset) => !preset.blank && preset.variantId !== AI_DRAFT_VARIANT_SENTINEL
-  );
-  if (!option) return null;
-
+/** Checks the chosen option's rendered parts the way every cold send does. */
+export function renderedFromOption(
+  option: { presetId: string; variantId: string; error?: string; text: string }
+): RenderedColdText | null {
   const parts = optionParts(option);
   // A template that failed the engine (missing value, leftover tag) is a bug,
   // not a text to send: getMessageOptions marks it with `error`.
@@ -106,16 +105,94 @@ async function renderListingText(listingId: string): Promise<RenderedColdText | 
   return { presetId: option.presetId, variantId: option.variantId, parts };
 }
 
+/**
+ * The option pick.ts's legacy path chooses from an options list: first
+ * recommended real option, else the first real option. Listing options also
+ * exclude Blank and the empty AI-draft placeholder. Shared with the
+ * equivalence check so it compares against the exact same selection.
+ */
+export function firstColdOption<T extends { recommended: boolean; text: string; blank?: boolean; variantId: string }>(
+  options: T[],
+  kind: "listing" | "new_agent"
+): T | null {
+  return firstRealOption(options, (option) =>
+    kind === "listing" ? !option.blank && option.variantId !== AI_DRAFT_VARIANT_SENTINEL : !option.blank
+  );
+}
+
+/** Listing text: the Send dialog's recommended template, else its first real one. */
+async function renderListingText(listingId: string): Promise<RenderedColdText | null> {
+  const { presets } = await getMessageOptions(listingId, "initial_outreach");
+  const option = firstColdOption(presets, "listing");
+  return option ? renderedFromOption(option) : null;
+}
+
 /** New-agent text: the first recommended section template. */
 async function renderNewAgentText(agentId: string): Promise<RenderedColdText | null> {
   const options = await getAgentLeadOptions(agentId);
-  const option = firstRealOption(options, (candidate) => !candidate.blank);
-  if (!option) return null;
+  const option = firstColdOption(options, "new_agent");
+  return option ? renderedFromOption(option) : null;
+}
 
-  const parts = optionParts(option);
-  if (option.error) return null;
-  if (parts.length === 0 || parts.some((part) => checkRenderedText(part) !== null)) return null;
-  return { presetId: option.presetId, variantId: option.variantId, parts };
+/** The legacy text picker, exactly as it worked before the graph existed. */
+async function renderLegacyText(entry: ColdQueueEntry): Promise<RenderedColdText | null> {
+  return entry.kind === "listing" && entry.listingId
+    ? renderListingText(entry.listingId)
+    : renderNewAgentText(entry.agentId);
+}
+
+const COLD_AUTOMATION_KEY = "cold-outreach";
+
+/**
+ * The cold_outreach graph when it exists, the engine is switched on and its
+ * current spec parses; null means "use the legacy picker". Loaded fresh once
+ * per claimNextCold call — never cached across requests (the mode switch must
+ * take effect on the next claim). Any read error is logged and yields legacy,
+ * so a graph problem can never stop cold sending.
+ */
+async function loadColdOutreachSpec(): Promise<AutomationSpec | null> {
+  try {
+    const [row] = await db
+      .select({
+        engineActive: automations.engineActive,
+        versionId: automationVersions.id,
+        spec: automationVersions.spec,
+      })
+      .from(automations)
+      .leftJoin(automationVersions, eq(automationVersions.id, automations.currentVersionId))
+      .where(and(eq(automations.key, COLD_AUTOMATION_KEY), eq(automations.kind, "cold_outreach")))
+      .limit(1);
+    if (!row || !row.engineActive) return null;
+    if (!row.versionId || !row.spec) {
+      console.error("coldOutreach pick: cold_outreach automation has no current version; falling back to legacy");
+      return null;
+    }
+    const parsed = parseSpec(row.spec);
+    if (!parsed.ok) {
+      console.error("coldOutreach pick: cold_outreach automation spec is invalid; falling back to legacy", parsed.issues);
+      return null;
+    }
+    return parsed.spec;
+  } catch (err) {
+    console.error("coldOutreach pick: could not load cold_outreach automation; falling back to legacy", err);
+    return null;
+  }
+}
+
+/**
+ * Renders the graph-chosen template through the same options/rotation code
+ * the Send dialog uses. Throws on a missing/errored option so claimNextCold's
+ * engine wrapper can log and fall back to legacy for that lead.
+ */
+async function renderGraphText(entry: ColdQueueEntry, templateName: string): Promise<RenderedColdText> {
+  const option =
+    entry.kind === "listing" && entry.listingId
+      ? optionForTemplate((await getMessageOptions(entry.listingId, "initial_outreach")).presets, templateName)
+      : optionForTemplate(await getAgentLeadOptions(entry.agentId), templateName);
+  if (!option) throw new Error(`template "${templateName}" is not offered for this lead`);
+  const rendered = renderedFromOption(option);
+  if (!rendered) throw new Error(`template "${templateName}" did not render (${option.error ?? "invalid text"})`);
+  return rendered;
 }
 
 /**
@@ -237,10 +314,14 @@ async function removeReached(candidates: ColdQueueEntry[]): Promise<ColdQueueEnt
  * which `getColdQueue` then filtered away — leaving the line with nothing to
  * send while real untexted leads sat just past slot 60.
  */
-export async function listColdQueue(marketKey: string, limit = 60): Promise<ColdQueueEntry[]> {
+export async function listColdQueue(
+  marketKey: string,
+  limit = 60,
+  options?: { readOnly?: boolean }
+): Promise<ColdQueueEntry[]> {
   const [board, newAgents] = await Promise.all([
-    getLeadsBoard({ market: marketKey, cardPhotosOnly: true }),
-    getNewAgentLeads(marketKey),
+    getLeadsBoard({ market: marketKey, cardPhotosOnly: true, readOnly: options?.readOnly }),
+    getNewAgentLeads(marketKey, { readOnly: options?.readOnly }),
   ]);
 
   const listings: ColdQueueEntry[] = [];
@@ -368,6 +449,8 @@ export async function claimNextCold(
   if (!line.marketKey) return null;
 
   const queue = await getColdQueue(line);
+  const graph = await loadColdOutreachSpec();
+  const now = new Date();
   let checks = 0;
 
   for (const entry of queue) {
@@ -380,10 +463,29 @@ export async function claimNextCold(
     const eligibility = await coldEligibility(entry.agentId, to);
     if (!eligibility.ok) continue;
 
-    const rendered =
-      entry.kind === "listing" && entry.listingId
-        ? await renderListingText(entry.listingId)
-        : await renderNewAgentText(entry.agentId);
+    let rendered: RenderedColdText | null = null;
+    if (graph) {
+      let skipped = false;
+      try {
+        const facts = await coldQueueFacts(entry);
+        const decision = decideColdTemplate(graph, facts, now);
+        if ("skip" in decision) skipped = true;
+        else rendered = await renderGraphText(entry, decision.template);
+      } catch (err) {
+        // Never stop cold sending because of the graph: this lead falls back
+        // to the legacy picker exactly as if the engine were off.
+        console.error(
+          `coldOutreach pick: cold_outreach graph failed for ${entry.kind} lead ${entry.agentId}; falling back to legacy`,
+          err
+        );
+        rendered = await renderLegacyText(entry);
+      }
+      // A deliberate graph skip moves on to the next lead and has already
+      // counted toward MAX_ELIGIBILITY_CHECKS like an ineligible lead.
+      if (skipped) continue;
+    } else {
+      rendered = await renderLegacyText(entry);
+    }
     if (!rendered) continue;
 
     const delays = partDelaysMs(rendered.parts);

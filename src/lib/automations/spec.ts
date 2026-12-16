@@ -52,9 +52,25 @@ export const condition: z.ZodType<Condition> = z.lazy(() =>
 
 export const nodeId = z.string().regex(/^[a-z][a-z0-9_]*$/, "node ids are snake_case");
 
-/** One of Lukas's templates, by message_presets.system_key (or name when it has none). */
-export const templateRef = z.object({ template: z.string().min(1) }).strict();
-export type TemplateRef = z.infer<typeof templateRef>;
+/**
+ * One of Lukas's templates: by message_presets.system_key (or name when it
+ * has none), or — `fromFact` — the template NAME a source fact holds for this
+ * item (e.g. cold_queue's `officeTemplate`: the office-specific preset that
+ * fits this lead's office). A fromFact whose fact is missing/empty makes the
+ * send fail for that item (cold_outreach: the lead is skipped).
+ */
+export type TemplateRef = { template: string; fromFact?: undefined } | { fromFact: string; template?: undefined };
+export const templateRef: z.ZodType<TemplateRef> = z.union([
+  z.object({ template: z.string().min(1) }).strict(),
+  z.object({ fromFact: factName }).strict(),
+]) as z.ZodType<TemplateRef>;
+
+/** The template name a ref points at for these facts, or null when a fromFact is empty. */
+export function resolveTemplateRef(ref: TemplateRef, facts: Facts): string | null {
+  if (ref.template !== undefined) return ref.template;
+  const value = facts[ref.fromFact];
+  return typeof value === "string" && value.trim() ? value : null;
+}
 
 const base = { label: z.string().optional(), note: z.string().optional() };
 
@@ -71,8 +87,9 @@ export const sendNode = z
     // variant rotation is credited like any other send.
     messages: z.array(templateRef).min(1).max(3),
     // Follow Up feed key the outbound interaction credits (follow_up_feed),
-    // so funnel/feed stats and markIgnoredAgents keep working.
-    feed: z.string().min(1),
+    // so funnel/feed stats and markIgnoredAgents keep working. Required for
+    // kind follow_up (validate.ts); unused by cold_outreach / first_reply.
+    feed: z.string().min(1).optional(),
     next: nodeId,
   })
   .strict();
@@ -83,10 +100,16 @@ export const waitNode = z
     ...base,
     days: z.number().min(0).max(90).optional(),
     hours: z.number().min(0).max(24 * 90).optional(),
+    minutes: z.number().min(0).max(24 * 60).optional(),
     next: nodeId,
   })
   .strict()
-  .refine((n) => (n.days ?? 0) + (n.hours ?? 0) > 0, "a wait needs days or hours");
+  .refine((n) => (n.days ?? 0) + (n.hours ?? 0) + (n.minutes ?? 0) > 0, "a wait needs days, hours or minutes");
+
+/** A wait node's length in ms. */
+export function waitMs(n: { days?: number; hours?: number; minutes?: number }): number {
+  return (n.days ?? 0) * 86_400_000 + (n.hours ?? 0) * 3_600_000 + (n.minutes ?? 0) * 60_000;
+}
 
 export const setStatusNode = z
   .object({
@@ -102,7 +125,21 @@ export const handoffNode = z.object({ type: z.literal("handoff"), ...base, reaso
 
 export const endNode = z.object({ type: z.literal("end"), ...base }).strict();
 
-export const automationNode = z.union([filterNode, sendNode, waitNode, setStatusNode, handoffNode, endNode]);
+/**
+ * first_reply only. Each candidate is a chain of nodes (send / wait /
+ * set_status, ending in end) starting at `next`. Every chain is rendered and
+ * the AI picks the one that reads as the most natural reply — or none, which
+ * flags the run for Lukas. The AI never writes text; it only picks.
+ */
+export const chooseNode = z
+  .object({
+    type: z.literal("choose"),
+    ...base,
+    candidates: z.array(z.object({ label: z.string().min(1), next: nodeId }).strict()).min(1).max(5),
+  })
+  .strict();
+
+export const automationNode = z.union([filterNode, sendNode, waitNode, setStatusNode, handoffNode, endNode, chooseNode]);
 export type AutomationNode = z.infer<typeof automationNode>;
 export type NodeType = AutomationNode["type"];
 
@@ -165,10 +202,33 @@ export function nodeEdges(node: AutomationNode): { label: string; to: string }[]
     case "wait":
     case "set_status":
       return [{ label: "next", to: node.next }];
+    case "choose":
+      return node.candidates.map((c, i) => ({ label: c.label || `option ${i + 1}`, to: c.next }));
     case "handoff":
     case "end":
       return [];
   }
+}
+
+/**
+ * A choose candidate's chain from `fromNode`: every send / wait / set_status
+ * node in order until an end. Throws on any other node type (validate.ts
+ * rejects such specs) or a chain longer than 20.
+ */
+export function candidateChain(spec: AutomationSpec, fromNode: string): { id: string; node: AutomationNode }[] {
+  const out: { id: string; node: AutomationNode }[] = [];
+  let current = fromNode;
+  for (let i = 0; i < 20; i++) {
+    const node = spec.nodes[current];
+    if (!node) throw new Error(`candidate chain: no node "${current}"`);
+    if (node.type === "end") return out;
+    if (node.type !== "send" && node.type !== "wait" && node.type !== "set_status") {
+      throw new Error(`candidate chain: "${current}" is a ${node.type}; chains may only hold send, wait and set_status`);
+    }
+    out.push({ id: current, node });
+    current = node.next;
+  }
+  throw new Error(`candidate chain from "${fromNode}" is longer than 20 nodes`);
 }
 
 /**
@@ -223,7 +283,7 @@ export function parseSpec(input: unknown): { ok: true; spec: AutomationSpec } | 
 export function specTemplates(spec: AutomationSpec): string[] {
   const out = new Set<string>();
   for (const node of Object.values(spec.nodes)) {
-    if (node.type === "send") for (const m of node.messages) out.add(m.template);
+    if (node.type === "send") for (const m of node.messages) if (m.template !== undefined) out.add(m.template);
   }
   return [...out];
 }
@@ -346,6 +406,7 @@ export type WalkStop =
   | { kind: "send"; node: string }
   | { kind: "wait"; node: string; ms: number }
   | { kind: "handoff"; node: string; reason: string }
+  | { kind: "choose"; node: string; candidates: { label: string; next: string }[] }
   | { kind: "end"; node: string };
 
 export interface WalkResult {

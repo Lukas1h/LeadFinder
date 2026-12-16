@@ -4,8 +4,10 @@ import { db } from "@/db";
 import {
   automationVersions,
   automations,
+  AUTOMATION_KINDS,
   AUTOMATION_MODES,
   type Automation,
+  type AutomationKind,
   type AutomationMode,
   type AutomationVersion,
 } from "@/db/schema";
@@ -78,22 +80,23 @@ export async function saveVersion(
     return { error: "Invalid createdBy" };
   }
 
-  // Validate before touching the database at all.
-  const validated = await validateSpecFull(specInput);
+  // The kind determines the validation rules, so read it before validating.
+  const existing = await db
+    .select({ id: automations.id, kind: automations.kind })
+    .from(automations)
+    .where(eq(automations.key, key))
+    .limit(1);
+  if (existing.length === 0) return { error: "Automation not found" };
+  const automationId = existing[0].id;
+  const kind = existing[0].kind as AutomationKind;
+
+  const validated = await validateSpecFull(specInput, kind);
   if (!validated.ok || !validated.spec) {
     return {
       error: validated.issues[0]?.message ?? "The spec is invalid",
       issues: validated.issues,
     };
   }
-
-  const existing = await db
-    .select({ id: automations.id })
-    .from(automations)
-    .where(eq(automations.key, key))
-    .limit(1);
-  if (existing.length === 0) return { error: "Automation not found" };
-  const automationId = existing[0].id;
 
   const [latest] = await db
     .select({ version: max(automationVersions.version) })
@@ -132,6 +135,7 @@ export async function createAutomation(input: {
   name: string;
   description?: string | null;
   spec: unknown;
+  kind?: AutomationKind;
   mode?: AutomationMode;
   createdBy?: CreatedBy;
 }): Promise<{ error?: string; issues?: SpecIssue[]; automationId?: string }> {
@@ -139,6 +143,8 @@ export async function createAutomation(input: {
   if (!KEY_RE.test(key)) return { error: "Key must be a lowercase slug (letters, digits, dashes)" };
   const name = input.name.trim();
   if (!name) return { error: "Name is required" };
+  const kind = input.kind ?? "follow_up";
+  if (!(AUTOMATION_KINDS as readonly string[]).includes(kind)) return { error: "Invalid automation kind" };
   const mode = input.mode ?? "off";
   if (mode !== "off") return { error: "New automations must start off" };
   const createdBy = input.createdBy ?? "seed";
@@ -150,7 +156,7 @@ export async function createAutomation(input: {
     .limit(1);
   if (existing.length > 0) return { error: `Automation "${key}" already exists` };
 
-  const validated = await validateSpecFull(input.spec);
+  const validated = await validateSpecFull(input.spec, kind);
   if (!validated.ok || !validated.spec) {
     return {
       error: validated.issues[0]?.message ?? "The spec is invalid",
@@ -169,6 +175,7 @@ export async function createAutomation(input: {
         name,
         description: normalizeNote(input.description),
         mode: "off",
+        kind,
         currentVersionId: versionId,
       }),
       db.insert(automationVersions).values({
@@ -196,5 +203,29 @@ export async function setMode(key: string, mode: AutomationMode): Promise<{ erro
     .where(eq(automations.key, key))
     .returning({ key: automations.key });
   if (updated.length === 0) return { error: "Automation not found" };
+  return {};
+}
+
+/**
+ * Phase 2 switch: whether the graph (true) or the legacy runtime (false)
+ * decides for a cold_outreach / first_reply automation. Server-action only;
+ * follow_up automations use `mode` instead.
+ */
+export async function setEngineActive(key: string, on: boolean): Promise<{ error?: string }> {
+  if (!KEY_RE.test(key)) return { error: "Invalid automation key" };
+  if (typeof on !== "boolean") return { error: "Invalid switch value" };
+  const [existing] = await db
+    .select({ id: automations.id, kind: automations.kind })
+    .from(automations)
+    .where(eq(automations.key, key))
+    .limit(1);
+  if (!existing) return { error: "Automation not found" };
+  if (existing.kind !== "cold_outreach" && existing.kind !== "first_reply") {
+    return { error: "Only cold outreach and auto-reply automations have an engine switch" };
+  }
+  await db
+    .update(automations)
+    .set({ engineActive: on, updatedAt: new Date() })
+    .where(eq(automations.id, existing.id));
   return {};
 }

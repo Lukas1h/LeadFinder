@@ -6,8 +6,13 @@ import {
   automations,
   automationVersions,
   imessageLines,
+  imessageOutbox,
+  listings,
+  markets,
+  messagePresets,
+  replyRuns,
+  type AutomationKind,
   type AutomationMode,
-  type AutomationRunStatus,
 } from "@/db/schema";
 import { BASE_FACTS } from "@/lib/automations/facts";
 import { getSource } from "@/lib/automations/sources";
@@ -30,11 +35,21 @@ import { specToYaml } from "@/lib/automations/text";
 
 export type { SimulateItem, SimulateResult };
 
+export interface LegacySwitch {
+  market: string;
+  label: string;
+  state: string;
+  href: string;
+}
+
 export interface AutomationListItem {
   key: string;
   name: string;
   description: string | null;
   mode: AutomationMode;
+  kind: AutomationKind;
+  engineActive: boolean;
+  legacySwitches: LegacySwitch[];
   source: string | null;
   version: number | null;
   counts: { awaitingApproval: number; scheduled: number; waiting: number; sent7d: number; replied7d: number };
@@ -48,7 +63,7 @@ export interface RunRow {
   agentName: string;
   marketKey: string | null;
   handle: string;
-  status: AutomationRunStatus;
+  status: string;
   cursor: string | null;
   label: string;
   scheduledFor: string | null;
@@ -66,6 +81,9 @@ export interface AutomationDetail {
   name: string;
   description: string | null;
   mode: AutomationMode;
+  kind: AutomationKind;
+  engineActive: boolean;
+  legacySwitches: LegacySwitch[];
   current: {
     id: string;
     version: number;
@@ -126,6 +144,11 @@ interface RawRun {
   trace: unknown;
 }
 
+function inboxHref(lineId: string | null, handle: string): string | null {
+  // Same format as lib/autoReply/dispatch.ts inboxUrl().
+  return lineId ? `/inbox?line=${encodeURIComponent(lineId)}&h=${encodeURIComponent(handle)}` : null;
+}
+
 function toRunRow(r: RawRun): RunRow {
   const pending = r.pending;
   const rawParts = pending && Array.isArray(pending.parts) ? pending.parts : null;
@@ -141,7 +164,7 @@ function toRunRow(r: RawRun): RunRow {
     agentName: r.agentName ?? r.handle,
     marketKey: r.lineMarketKey ?? r.factsMarket ?? null,
     handle: r.handle,
-    status: r.status as AutomationRunStatus,
+    status: r.status,
     cursor: r.cursor,
     label: r.contextLabel ?? "",
     scheduledFor: iso(r.scheduledFor),
@@ -151,10 +174,7 @@ function toRunRow(r: RawRun): RunRow {
     parts,
     feed,
     trace,
-    // Same format as lib/autoReply/dispatch.ts inboxUrl().
-    inboxHref: r.lineId
-      ? `/inbox?line=${encodeURIComponent(r.lineId)}&h=${encodeURIComponent(r.handle)}`
-      : null,
+    inboxHref: inboxHref(r.lineId, r.handle),
   };
 }
 
@@ -179,6 +199,167 @@ async function queryRuns(
   if (limit != null) query = query.limit(limit);
   const rows = (await query) as RawRun[];
   return rows.map(toRunRow);
+}
+
+/**
+ * Phase 2 recent runs: the last 100 auto_cold outbox rows, shown on the
+ * cold_outreach automation. Only the columns a run card needs are selected.
+ */
+async function queryColdOutreachRuns(automationKey: string, automationName: string): Promise<RunRow[]> {
+  const rows = await db
+    .select({
+      id: imessageOutbox.id,
+      lineId: imessageOutbox.lineId,
+      agentId: imessageOutbox.agentId,
+      handle: imessageOutbox.recipientPhone,
+      status: imessageOutbox.status,
+      parts: imessageOutbox.parts,
+      error: imessageOutbox.error,
+      createdAt: imessageOutbox.createdAt,
+      sentAt: imessageOutbox.sentAt,
+      presetName: messagePresets.name,
+      address: listings.address,
+      agentName: agents.name,
+      lineMarketKey: imessageLines.marketKey,
+    })
+    .from(imessageOutbox)
+    .leftJoin(agents, eq(agents.id, imessageOutbox.agentId))
+    .leftJoin(listings, eq(listings.id, imessageOutbox.listingId))
+    .leftJoin(messagePresets, eq(messagePresets.id, imessageOutbox.presetId))
+    .leftJoin(imessageLines, eq(imessageLines.id, imessageOutbox.lineId))
+    .where(eq(imessageOutbox.kind, "auto_cold"))
+    .orderBy(desc(imessageOutbox.createdAt))
+    .limit(100);
+
+  return rows.map((r) => ({
+    id: r.id,
+    automationKey,
+    automationName,
+    agentId: r.agentId ?? "",
+    agentName: r.agentName ?? r.handle,
+    marketKey: r.lineMarketKey ?? null,
+    handle: r.handle,
+    status: r.status,
+    cursor: null,
+    label: [r.presetName, r.address].filter((x): x is string => !!x).join(" · "),
+    scheduledFor: null,
+    createdAt: r.createdAt.toISOString(),
+    finishedAt: r.sentAt ? r.sentAt.toISOString() : null,
+    reason: r.error ?? null,
+    parts: r.parts ?? null,
+    feed: null,
+    trace: [] as TraceEntry[],
+    inboxHref: inboxHref(r.lineId, r.handle),
+  }));
+}
+
+function chosenTextSteps(candidates: unknown, chosenIndex: number | null): string[] | null {
+  if (chosenIndex == null || !Array.isArray(candidates)) return null;
+  const chosen = candidates[chosenIndex] as { steps?: unknown } | undefined;
+  if (!chosen || !Array.isArray(chosen.steps)) return null;
+  const texts: string[] = [];
+  for (const step of chosen.steps) {
+    if (!step || typeof step !== "object") continue;
+    const value = step as { type?: unknown; text?: unknown };
+    if (value.type === "text" && typeof value.text === "string") texts.push(value.text);
+  }
+  return texts.length > 0 ? texts : null;
+}
+
+/**
+ * Phase 2 recent runs: the last 100 reply_runs, shown on the first_reply
+ * automation. Label is the intent Gemini read; parts are the chosen
+ * candidate's text steps.
+ */
+async function queryFirstReplyRuns(automationKey: string, automationName: string): Promise<RunRow[]> {
+  const rows = await db
+    .select({
+      id: replyRuns.id,
+      lineId: replyRuns.lineId,
+      agentId: replyRuns.agentId,
+      handle: replyRuns.handle,
+      status: replyRuns.status,
+      read: replyRuns.read,
+      candidates: replyRuns.candidates,
+      chosenIndex: replyRuns.chosenIndex,
+      scheduledFor: replyRuns.scheduledFor,
+      createdAt: replyRuns.createdAt,
+      decidedAt: replyRuns.decidedAt,
+      aiReason: replyRuns.aiReason,
+      flagReason: replyRuns.flagReason,
+      agentName: agents.name,
+      lineMarketKey: imessageLines.marketKey,
+    })
+    .from(replyRuns)
+    .leftJoin(agents, eq(agents.id, replyRuns.agentId))
+    .leftJoin(imessageLines, eq(imessageLines.id, replyRuns.lineId))
+    .orderBy(desc(replyRuns.createdAt))
+    .limit(100);
+
+  return rows.map((r) => {
+    const read = r.read && typeof r.read === "object" ? (r.read as Record<string, unknown>) : null;
+    const intent = typeof read?.intent === "string" ? read.intent : "";
+    return {
+      id: r.id,
+      automationKey,
+      automationName,
+      agentId: r.agentId ?? "",
+      agentName: r.agentName ?? r.handle,
+      marketKey: r.lineMarketKey ?? null,
+      handle: r.handle,
+      status: r.status,
+      cursor: null,
+      label: intent,
+      scheduledFor: r.scheduledFor ? r.scheduledFor.toISOString() : null,
+      createdAt: r.createdAt.toISOString(),
+      finishedAt: r.decidedAt ? r.decidedAt.toISOString() : null,
+      reason: r.flagReason ?? r.aiReason ?? null,
+      parts: chosenTextSteps(r.candidates, r.chosenIndex),
+      feed: null,
+      trace: [] as TraceEntry[],
+      inboxHref: inboxHref(r.lineId, r.handle),
+    };
+  });
+}
+
+/**
+ * Where the legacy on/off switch for an automation's kind actually lives:
+ * per imessage_lines row (auto_send) for cold_outreach, per market
+ * (markets.auto_reply_mode) for first_reply. Read-only; the UI links out.
+ */
+async function loadLegacySwitches(kind: AutomationKind): Promise<LegacySwitch[]> {
+  if (kind === "cold_outreach") {
+    const lines = await db
+      .select({
+        id: imessageLines.id,
+        marketKey: imessageLines.marketKey,
+        label: imessageLines.label,
+        phone: imessageLines.phone,
+        autoSend: imessageLines.autoSend,
+        pausedReason: imessageLines.pausedReason,
+      })
+      .from(imessageLines)
+      .orderBy(asc(imessageLines.phone));
+    return lines.map((line) => ({
+      market: line.marketKey ?? line.id,
+      label: line.label?.trim() || line.phone,
+      state: `auto-send ${line.autoSend ? "on" : "off"}${line.pausedReason ? ` · paused: ${line.pausedReason}` : ""}`,
+      href: line.marketKey ? `/markets/${line.marketKey}` : "/markets",
+    }));
+  }
+  if (kind === "first_reply") {
+    const rows = await db
+      .select({ key: markets.key, label: markets.label, mode: markets.autoReplyMode })
+      .from(markets)
+      .orderBy(asc(markets.sortOrder), asc(markets.label));
+    return rows.map((market) => ({
+      market: market.key,
+      label: market.label,
+      state: `auto-reply ${market.mode}`,
+      href: "/auto-replies",
+    }));
+  }
+  return [];
 }
 
 type Counts = AutomationListItem["counts"];
@@ -260,6 +441,8 @@ export async function getAutomationsOverview(): Promise<{
       name: automations.name,
       description: automations.description,
       mode: automations.mode,
+      kind: automations.kind,
+      engineActive: automations.engineActive,
       version: automationVersions.version,
       source: sql<string | null>`${automationVersions.spec}->'trigger'->>'source'`,
     })
@@ -268,20 +451,30 @@ export async function getAutomationsOverview(): Promise<{
     .orderBy(asc(automations.createdAt), asc(automations.key));
 
   const ids = rows.map((r) => r.id);
-  const [counts, approvals] = await Promise.all([
+  const kinds = new Set(rows.map((r) => r.kind as AutomationKind));
+  const [counts, approvals, coldSwitches, replySwitches] = await Promise.all([
     loadCounts(ids),
     queryRuns({ status: "awaiting_approval" }, "asc"),
+    kinds.has("cold_outreach") ? loadLegacySwitches("cold_outreach") : Promise.resolve([] as LegacySwitch[]),
+    kinds.has("first_reply") ? loadLegacySwitches("first_reply") : Promise.resolve([] as LegacySwitch[]),
   ]);
 
-  const items: AutomationListItem[] = rows.map((r) => ({
-    key: r.key,
-    name: r.name,
-    description: r.description,
-    mode: r.mode as AutomationMode,
-    source: r.source,
-    version: r.version ?? null,
-    counts: counts.get(r.id) ?? emptyCounts(),
-  }));
+  const items: AutomationListItem[] = rows.map((r) => {
+    const kind = (r.kind as AutomationKind) ?? "follow_up";
+    return {
+      key: r.key,
+      name: r.name,
+      description: r.description,
+      mode: r.mode as AutomationMode,
+      kind,
+      engineActive: r.engineActive,
+      legacySwitches:
+        kind === "cold_outreach" ? coldSwitches : kind === "first_reply" ? replySwitches : [],
+      source: r.source,
+      version: r.version ?? null,
+      counts: counts.get(r.id) ?? emptyCounts(),
+    };
+  });
 
   return { automations: items, approvals };
 }
@@ -294,14 +487,24 @@ export async function getAutomationDetail(key: string): Promise<AutomationDetail
       name: automations.name,
       description: automations.description,
       mode: automations.mode,
+      kind: automations.kind,
+      engineActive: automations.engineActive,
       currentVersionId: automations.currentVersionId,
     })
     .from(automations)
     .where(eq(automations.key, key))
     .limit(1);
   if (!row) return null;
+  const kind = (row.kind as AutomationKind) ?? "follow_up";
 
-  const [versionRows, currentRows, approvals, recentRuns] = await Promise.all([
+  const recentRunsPromise =
+    kind === "cold_outreach"
+      ? queryColdOutreachRuns(row.key, row.name)
+      : kind === "first_reply"
+        ? queryFirstReplyRuns(row.key, row.name)
+        : queryRuns({ automationId: row.id }, "desc", 100);
+
+  const [versionRows, currentRows, approvals, recentRuns, legacySwitches] = await Promise.all([
     db
       .select({
         id: automationVersions.id,
@@ -328,7 +531,8 @@ export async function getAutomationDetail(key: string): Promise<AutomationDetail
           .limit(1)
       : Promise.resolve([]),
     queryRuns({ automationId: row.id, status: "awaiting_approval" }, "asc"),
-    queryRuns({ automationId: row.id }, "desc", 100),
+    recentRunsPromise,
+    loadLegacySwitches(kind),
   ]);
 
   const cur = currentRows[0];
@@ -359,6 +563,9 @@ export async function getAutomationDetail(key: string): Promise<AutomationDetail
     name: row.name,
     description: row.description,
     mode: row.mode as AutomationMode,
+    kind,
+    engineActive: row.engineActive,
+    legacySwitches,
     current,
     versions: versionRows.map((v) => ({
       id: v.id,

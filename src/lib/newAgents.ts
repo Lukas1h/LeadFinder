@@ -262,10 +262,13 @@ function placeOf(agent: Agent): string | null {
 }
 
 /** Cards for one market's tab (null = every market), newest license first. */
-export async function getNewAgentLeads(market: Market | null): Promise<NewAgentLead[]> {
+export async function getNewAgentLeads(
+  market: Market | null,
+  options?: { readOnly?: boolean }
+): Promise<NewAgentLead[]> {
   const mk = await getMarkets();
   // Idempotent: the seeded template has to exist before its variants can be read.
-  await ensureNewAgentPreset();
+  if (!options?.readOnly) await ensureNewAgentPreset();
   const [rows, template] = await Promise.all([loadCardRows(), loadTemplate()]);
 
   const leads: NewAgentLead[] = [];
@@ -381,6 +384,8 @@ export async function passNewAgent(agentId: string): Promise<void> {
 export interface AgentLeadOption {
   presetId: string;
   presetName: string;
+  /** Stable template id for automations (message_presets.system_key), when the preset has one. */
+  systemKey?: string | null;
   variantId: string;
   variantLabel: string;
   text: string;
@@ -394,24 +399,12 @@ export interface AgentLeadOption {
   error?: string;
 }
 
-/**
- * The contact sheet's templates for a card in this section: every enabled
- * text template aimed at it (lead_section includes NEW_AGENT_SECTION), each
- * on its least-sent variant for the agent's market, rendered for them; then
- * Blank. The first section template is the recommendation. Empty when the
- * agent no longer has a card.
- */
-export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOption[]> {
-  const mk = await getMarkets();
-  await ensureNewAgentPreset();
-  const [agent] = await loadCardRows(agentId);
-  if (!agent) return [];
-  const market = mk.marketFor({ city: agent.homeCity, state: agent.licenseState });
-
-  const rows = await db
+async function loadAgentLeadRows() {
+  return db
     .select({
       presetId: messagePresets.id,
       presetName: messagePresets.name,
+      systemKey: messagePresets.systemKey,
       protected: messagePresets.protected,
       leadSection: messagePresets.leadSection,
       sameOffice: messagePresets.sameOffice,
@@ -436,26 +429,79 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
       )
     )
     .orderBy(messagePresets.createdAt);
+}
+
+type AgentLeadRow = Awaited<ReturnType<typeof loadAgentLeadRows>>[number];
+
+/** Shared read-only inputs for batch callers (cold equivalence script / coldQueueFacts). */
+export interface AgentLeadPrefetch {
+  mk?: MarketIndex;
+  offices?: Map<string, OfficeClient[]>;
+  rotation?: Map<string, RotationEntry>;
+  rows?: AgentLeadRow[];
+}
+
+interface AgentOfferData {
+  market: Market;
+  brand: ReturnType<typeof brandClientFor>;
+  officeClient: OfficeClient | null;
+  /** Offered preset groups in creation order, already narrowed to the agent's market variants. */
+  groups: AgentLeadRow[][];
+  /** The exact same-office template pick.ts would choose (if offered and non-blank). */
+  officeTemplate: string | null;
+}
+
+function agentOfferData(
+  agent: Agent,
+  mk: MarketIndex,
+  offices: Map<string, OfficeClient[]>,
+  rows: AgentLeadRow[]
+): AgentOfferData {
+  const market = mk.marketFor({ city: agent.homeCity, state: agent.licenseState });
   // A client of his at the agent's brokerage brand: then the office template
   // is true, offered and recommended; otherwise it's hidden.
-  const brand = brandClientFor(await clientOffices(), agent.brokerage);
+  const brand = brandClientFor(offices, agent.brokerage);
   const officeClient = brand?.client ?? null;
   const offered = rows.filter(
     (r) =>
       r.protected ||
       (presetSections(r.leadSection).includes(NEW_AGENT_SECTION) && (!r.sameOffice || officeClient != null))
   );
-
-  const rotation = await rotationSendCounts();
-
-  const byPreset = new Map<string, typeof offered>();
+  const byPreset = new Map<string, AgentLeadRow[]>();
   for (const r of offered) byPreset.set(r.presetId, [...(byPreset.get(r.presetId) ?? []), r]);
-
-  const options: AgentLeadOption[] = [];
+  const groups: AgentLeadRow[][] = [];
   for (const group of byPreset.values()) {
     const forMarket = variantsForMarket(group, market);
-    if (forMarket.length === 0) continue;
-    const picked = pickNextVariant(forMarket, rotation, (r) => r.variantId) ?? forMarket[0];
+    if (forMarket.length > 0) groups.push(forMarket);
+  }
+  const officeGroup = groups.find((group) => group[0].sameOffice && !group[0].protected);
+  return { market, brand, officeClient, groups, officeTemplate: officeGroup?.[0].presetName ?? null };
+}
+
+interface AgentLeadContext extends AgentOfferData {
+  agent: Agent;
+  mk: MarketIndex;
+  rotation: Map<string, RotationEntry>;
+}
+
+async function loadAgentLeadContext(agentId: string, prefetch?: AgentLeadPrefetch): Promise<AgentLeadContext | null> {
+  const mk = prefetch?.mk ?? (await getMarkets());
+  const [agent] = await loadCardRows(agentId);
+  if (!agent) return null;
+  const [rows, offices, rotation] = await Promise.all([
+    prefetch?.rows ? Promise.resolve(prefetch.rows) : loadAgentLeadRows(),
+    prefetch?.offices ? Promise.resolve(prefetch.offices) : clientOffices(),
+    prefetch?.rotation ? Promise.resolve(prefetch.rotation) : rotationSendCounts(),
+  ]);
+  const offer = agentOfferData(agent, mk, offices, rows);
+  return { agent, mk, rotation, ...offer };
+}
+
+function buildAgentLeadOptionsFromContext(context: AgentLeadContext): AgentLeadOption[] {
+  const { agent, mk, market, brand, officeClient, groups, rotation } = context;
+  const options: AgentLeadOption[] = [];
+  for (const group of groups) {
+    const picked = pickNextVariant(group, rotation, (r) => r.variantId) ?? group[0];
     const extras = {
       markets: mk,
       marketKey: market,
@@ -488,6 +534,7 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
     options.push({
       presetId: picked.presetId,
       presetName: picked.presetName,
+      systemKey: picked.systemKey ?? null,
       variantId: picked.variantId,
       variantLabel: picked.label,
       text: messages[0] ?? renderError ?? "",
@@ -508,6 +555,54 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
     (a, b) => Number(b.recommended) - Number(a.recommended) || Number(a.blank ?? false) - Number(b.blank ?? false)
   );
   return options;
+}
+
+/**
+ * The contact sheet's templates for a card in this section: every enabled
+ * text template aimed at it (lead_section includes NEW_AGENT_SECTION), each
+ * on its least-sent variant for the agent's market, rendered for them; then
+ * Blank. The first section template is the recommendation. Empty when the
+ * agent no longer has a card.
+ */
+export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOption[]> {
+  const mk = await getMarkets();
+  await ensureNewAgentPreset();
+  const context = await loadAgentLeadContext(agentId, { mk });
+  return context ? buildAgentLeadOptionsFromContext(context) : [];
+}
+
+/** Read-only getAgentLeadOptions (no ensureNewAgentPreset insert). */
+export async function getAgentLeadOptionsReadOnly(
+  agentId: string,
+  prefetch?: AgentLeadPrefetch
+): Promise<AgentLeadOption[]> {
+  const context = await loadAgentLeadContext(agentId, prefetch);
+  return context ? buildAgentLeadOptionsFromContext(context) : [];
+}
+
+/**
+ * Decision metadata for coldQueueFacts: the agent's market, brokerage info and
+ * the exact same-office new-agent template pick.ts would choose (or null).
+ * Works even when a stale queue entry is no longer a new-agent card.
+ */
+export async function getNewAgentColdOutreachMeta(
+  agentId: string,
+  prefetch?: AgentLeadPrefetch
+): Promise<{ agent: Agent; market: Market; officeTemplate: string | null } | null> {
+  const mk = prefetch?.mk ?? (await getMarkets());
+  const [cardAgent] = await loadCardRows(agentId);
+  let agent = cardAgent;
+  if (!agent) {
+    const [row] = await db.select().from(agents).where(eq(agents.id, agentId));
+    agent = row;
+  }
+  if (!agent) return null;
+  const [rows, offices] = await Promise.all([
+    prefetch?.rows ? Promise.resolve(prefetch.rows) : loadAgentLeadRows(),
+    prefetch?.offices ? Promise.resolve(prefetch.offices) : clientOffices(),
+  ]);
+  const offer = agentOfferData(agent, mk, offices, rows);
+  return { agent, market: offer.market, officeTemplate: offer.officeTemplate };
 }
 
 /**

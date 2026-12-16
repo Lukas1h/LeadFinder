@@ -1,16 +1,26 @@
 import { NextResponse } from "next/server";
 import { requireAppAuth } from "@/lib/appApiAuth";
+import type { AutomationKind } from "@/db/schema";
+import { getAutomationByKey } from "@/lib/automations/store";
 import { parseSpecText } from "@/lib/automations/text";
 import { validateSpecFull } from "@/lib/automations/validate";
 import { BadBody, readJson, withErrors } from "@/app/api/app/v1/helpers";
 
+function decodeKey(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /**
  * POST /api/automations/[key]/validate — checks a candidate spec without
  * saving it. Body is `{ text: "<yaml or json>" }` or `{ spec: <object> }`.
- * Validation doesn't depend on the stored automation, so any key is accepted
- * (useful while drafting a new spec).
+ * Validation uses the stored automation's kind when the key exists (default
+ * follow_up), so any key is still accepted while drafting a new spec.
  */
-export const POST = withErrors(async (req: Request) => {
+export const POST = withErrors(async (req: Request, { params }: { params: Promise<{ key: string }> }) => {
   const denied = requireAppAuth(req);
   if (denied) return denied;
 
@@ -28,6 +38,9 @@ export const POST = withErrors(async (req: Request) => {
     throw new BadBody("body needs `text` (YAML/JSON string) or `spec` (object)");
   }
 
-  const result = await validateSpecFull(input);
+  const { key } = await params;
+  const record = await getAutomationByKey(decodeKey(key));
+  const kind = (record?.automation.kind as AutomationKind | undefined) ?? "follow_up";
+  const result = await validateSpecFull(input, kind);
   return NextResponse.json({ ok: result.ok, issues: result.issues });
 });

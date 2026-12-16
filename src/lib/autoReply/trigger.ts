@@ -1,11 +1,14 @@
-import { and, asc, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, lte, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agents,
+  automationVersions,
+  automations,
   imessageMessages,
   imessageOutbox,
   listings,
   markets,
+  messagePresets,
   messageSends,
   portfolioLinks,
   replyRules,
@@ -16,17 +19,19 @@ import {
 } from "@/db/schema";
 import { brokerageForAgent } from "@/lib/agentBrokerage";
 import { isBigBrokerage } from "@/lib/bigBrokerages";
+import { engineCandidates, replyFactsToFacts, type FirstReplyPreset } from "@/lib/automations/firstReply";
+import { parseSpec, specTemplates } from "@/lib/automations/spec";
 import { markThreadSeenThrough } from "@/lib/imessageInbox";
 import { notifyAutoReplyScheduled, notifyNeedsAttention } from "@/lib/push";
 import { localTime } from "./modes";
-import { isLowConfidence, isSilentDecline, shouldDoNotContact } from "./intents";
+import { isLowConfidence, isSilentDecline, shouldDoNotContact, type ReplyRead } from "./intents";
 import { decideRun, type SendWindow } from "./modes";
 import { pickCandidate } from "./pick";
 import { readReply } from "./read";
 import { renderMatchedCandidates } from "./renderDb";
-import { gatherCandidates } from "./rules";
+import { gatherCandidates, type GatheredCandidates } from "./rules";
 import { markDoNotContact, warmIfStillCold } from "./stop";
-import type { ExchangeMessage } from "./types";
+import type { ExchangeMessage, ReplyFacts } from "./types";
 
 /**
  * Step 1/8 of the reply pipeline: decide whether this inbound burst is the
@@ -62,6 +67,7 @@ export interface EvaluateInboundResult {
 }
 
 const FIRST_REPLY = "first_reply";
+const FIRST_REPLY_AUTOMATION_KEY = "auto-replies";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Same burst window the inbox uses: a reply's bubbles land within ten minutes. */
 const BURST_WINDOW_MS = 10 * 60 * 1000;
@@ -78,6 +84,76 @@ function chosenPreview(candidate: { steps: { type: string; text?: string; body?:
     if (step.type === "email" && step.body) return `Email: ${step.subject ?? ""}`.trim();
   }
   return "A reply is ready.";
+}
+
+/**
+ * The first_reply graph path, when the auto-replies automation exists, is
+ * switched on for the engine, and its current spec parses. Returns null for
+ * "use the legacy reply_rules" — including any engine error, logged here so
+ * one bad template or graph never blocks answering a reply.
+ */
+async function gatherFirstReplyWithEngine(
+  facts: ReplyFacts,
+  read: ReplyRead | null
+): Promise<GatheredCandidates | null> {
+  const [row] = await db
+    .select({
+      id: automations.id,
+      engineActive: automations.engineActive,
+      versionId: automationVersions.id,
+      spec: automationVersions.spec,
+    })
+    .from(automations)
+    .leftJoin(automationVersions, eq(automationVersions.id, automations.currentVersionId))
+    .where(and(eq(automations.key, FIRST_REPLY_AUTOMATION_KEY), eq(automations.kind, FIRST_REPLY)))
+    .limit(1);
+  if (!row || !row.engineActive) return null;
+  if (!row.versionId || !row.spec) {
+    console.error("autoReply trigger: first_reply automation has no current version; falling back to legacy reply_rules");
+    return null;
+  }
+  const parsed = parseSpec(row.spec);
+  if (!parsed.ok) {
+    console.error(
+      "autoReply trigger: first_reply automation spec is invalid; falling back to legacy reply_rules",
+      parsed.issues
+    );
+    return null;
+  }
+
+  try {
+    const names = specTemplates(parsed.spec);
+    const presetMap = new Map<string, FirstReplyPreset>();
+    if (names.length > 0) {
+      const rows = await db
+        .select({
+          id: messagePresets.id,
+          name: messagePresets.name,
+          systemKey: messagePresets.systemKey,
+          channel: messagePresets.channel,
+          enabled: messagePresets.enabled,
+          archivedAt: messagePresets.archivedAt,
+        })
+        .from(messagePresets)
+        .where(or(inArray(messagePresets.systemKey, names), inArray(messagePresets.name, names)));
+      // Name lookup prefers enabled, non-archived presets; system_key wins
+      // over name when a template ref could match both (spec.ts's contract).
+      const byHealth = [...rows].sort(
+        (a, b) =>
+          Number(b.enabled) - Number(a.enabled) || Number(a.archivedAt != null) - Number(b.archivedAt != null)
+      );
+      for (const preset of byHealth) {
+        if (!presetMap.has(preset.name)) presetMap.set(preset.name, { id: preset.id, channel: preset.channel });
+      }
+      for (const preset of rows) {
+        if (preset.systemKey) presetMap.set(preset.systemKey, { id: preset.id, channel: preset.channel });
+      }
+    }
+    return engineCandidates(parsed.spec, replyFactsToFacts(facts, read), new Date(), presetMap, row.id);
+  } catch (engineError) {
+    console.error("autoReply trigger: first_reply engine error; falling back to legacy reply_rules", engineError);
+    return null;
+  }
 }
 
 export async function evaluateInboundReply(input: EvaluateInboundInput): Promise<EvaluateInboundResult> {
@@ -373,13 +449,15 @@ export async function evaluateInboundReply(input: EvaluateInboundInput): Promise
       replyMinutes: Math.max(0, Math.round((newest.sentAt.getTime() - lastOutbound.sentAt.getTime()) / 60000)),
     };
 
-    const rules = await db
-      .select()
-      .from(replyRules)
-      .where(and(eq(replyRules.enabled, true), eq(replyRules.flowStep, FIRST_REPLY)))
-      .orderBy(asc(replyRules.position), asc(replyRules.createdAt));
-
-    const gathered = gatherCandidates(rules, facts);
+    let gathered = await gatherFirstReplyWithEngine(facts, read);
+    if (!gathered) {
+      const rules = await db
+        .select()
+        .from(replyRules)
+        .where(and(eq(replyRules.enabled, true), eq(replyRules.flowStep, FIRST_REPLY)))
+        .orderBy(asc(replyRules.position), asc(replyRules.createdAt));
+      gathered = gatherCandidates(rules, facts);
+    }
 
     const renderContext = {
       agentId: agent.id,

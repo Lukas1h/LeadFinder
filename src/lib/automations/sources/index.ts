@@ -1,4 +1,6 @@
 import type { AutomationSource } from "../spec";
+import { coldQueueSource } from "../coldQueue";
+import { firstReplySource } from "../firstReply";
 import { coldFollowUpSource } from "./coldFollowUp";
 import { linkNudgeSource } from "./linkNudge";
 import { listingNewsSource } from "./listingNews";
@@ -8,6 +10,8 @@ export const SOURCES: Record<string, AutomationSource> = {
   [coldFollowUpSource.key]: coldFollowUpSource,
   [linkNudgeSource.key]: linkNudgeSource,
   [listingNewsSource.key]: listingNewsSource,
+  [coldQueueSource.key]: coldQueueSource,
+  [firstReplySource.key]: firstReplySource,
 };
 
 /** Look up a source by key; undefined when a spec names one that isn't registered. */

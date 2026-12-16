@@ -108,6 +108,21 @@ export type ListingMatchFacts = Parameters<typeof matchesCriteria>[1];
 /** The Leads page's "Near your shoots", as a value a preset's leadSection can name. */
 export const NEAR_SECTION = "near";
 
+/**
+ * The offered preset the same-office branch of pickRecommendedPreset picks, or
+ * null when the office intro doesn't apply (no same-office preset offered, or
+ * an already-texted lead). Shared with coldQueue's `officeTemplate` fact so
+ * the graph sees the exact preset the legacy pick would choose.
+ */
+export function officePresetFor<T extends { sameOffice?: boolean; protected: boolean }>(
+  presets: readonly T[],
+  facts: ListingMatchFacts,
+  sameOffice: boolean
+): T | null {
+  const officePreset = presets.find((p) => p.sameOffice && !p.protected);
+  return sameOffice && officePreset && facts.leadSection !== "texted" ? officePreset : null;
+}
+
 /** The listing facts every criterion is checked against. */
 export function listingMatchFacts(listing: Listing, nearShoot = false): ListingMatchFacts {
   const ageDays = listingAgeDays(listing.listedAt, listing.foundAt);
@@ -141,11 +156,10 @@ export function pickRecommendedPreset(
 ): string | null {
   // A stranger at a client's office gets the template that names the client —
   // that intro beats any photo or price pitch (Bryan McKeun said yes within
-  // minutes, Oct 8).
-  const officePreset = presets.find((p) => p.sameOffice && !p.protected);
-  // It's still an opener ("Hey there, I'm Lukas"), so not for someone he has
-  // already texted.
-  if (sameOffice && officePreset && facts.leadSection !== "texted") return officePreset.id;
+  // minutes, Oct 8). It's still an opener ("Hey there, I'm Lukas"), so not for
+  // someone he has already texted.
+  const officePreset = officePresetFor(presets, facts, sameOffice);
+  if (officePreset) return officePreset.id;
   if (knownAgent && aiPreset) return aiPreset.id;
   // A stranger near a home he just shot gets the template written for that
   // ("Near your shoots"), whatever section the lead sits in otherwise. Never

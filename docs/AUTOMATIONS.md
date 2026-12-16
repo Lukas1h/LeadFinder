@@ -204,3 +204,89 @@ getAutomationDetail(key: string): Promise<AutomationDetail | null>
 Server actions return `{ error?: string }` plus data: `saveSpecAction →
 { error?, issues?: SpecIssue[], version?: number }`, `simulateAction →
 { error?, issues?, result?: SimulateResult }`.
+
+---
+
+# Phase 2 (2026-12-16): cold outreach + auto replies move onto the graph
+
+The graph takes over the **decisions**; the tested runtimes keep doing the
+work. `automations.kind` says which:
+
+| kind | Graph decides | Runtime that executes (unchanged) | On/off switch (unchanged) |
+|---|---|---|---|
+| `follow_up` | everything | this engine (`runtime.ts`) | `automations.mode` |
+| `cold_outreach` | per cold-queue lead: which template, or skip | `claimNextCold` (queue order, `coldEligibility`, pacing, outbox, `recordColdSent`) | `imessage_lines.auto_send` |
+| `first_reply` | per first reply: which candidate template chains (or handoff / nothing) | `lib/autoReply` trigger → read → render → pick → modes → dispatch, `reply_runs`, inbox card | `markets.auto_reply_mode` |
+
+`automations.engine_active` (cold_outreach / first_reply): false = legacy
+logic (`pickRecommendedPreset` / `reply_rules` `gatherCandidates`) still
+decides; true = the graph does. Flipped only after the equivalence checks
+below pass 100%; flipping back is the revert. Both are single automations
+covering every market (branch on the `market` fact if a market should differ).
+`enrollDue` must ignore every kind but `follow_up`; these two rows keep
+`mode = 'off'`.
+
+## Spec additions (spec.ts — done)
+
+- `templateRef` can be `{ fromFact: "<fact>" }`: the template name a fact
+  holds (`resolveTemplateRef`). Empty → no template (cold: skip the lead).
+- `send.feed` optional (required only for kind follow_up — validate.ts).
+- `wait.minutes`; `waitMs(node)` is the one place a wait's length is computed.
+- `choose` node (first_reply only): `candidates: [{label, next}]`; each `next`
+  starts a chain of send / wait / set_status ending in `end`
+  (`candidateChain(spec, next)`). `walk` stops at it: `{ kind: "choose", node, candidates }`.
+
+## Kind rules (validate.ts)
+
+- follow_up: as phase 1; no `choose`; every send has `feed`.
+- cold_outreach: source `cold_queue`; only filter / send / end; every send
+  has exactly one template; no `feed` needed.
+- first_reply: source `first_reply`; filter / choose / handoff / end on the
+  routing part; send / wait / set_status only inside choose chains (a send
+  reachable without passing a choose is an error); each send exactly one
+  template, text or email channel (email presets allowed here only).
+
+## Facts
+
+- `cold_queue` (W-E, `lib/automations/coldQueue.ts`): everything
+  `pickRecommendedPreset` / `getMessageOptions` decide on, per queue entry —
+  `entryKind` ("listing" | "new_agent"), `badge` (Photo/Video/Backup/Near
+  shoot/New agent), `leadSection`, `nearShoot`, `knownAgent`,
+  `officeTemplate` (name of the same-office preset that would be chosen for
+  this lead's office, else null), `isComingSoon`, `sitting`, `score`,
+  `price`, `ageDays`, `photoCount`, `market`, `bigBrokerage`.
+- `first_reply` (W-F, `lib/automations/firstReply.ts`): the existing
+  `ReplyFacts` (intent, market, lineId, coldPresetId, coldVariantId,
+  bigBrokerage, hasActiveListing, newAgent, hasPortfolioLink, hasEmail,
+  messageHasEmail, weekday, localMinute, replyMinutes) + `confidence`. The
+  stop / hostile / silent-decline / low-confidence checks stay in code before
+  the graph — they are safety, not routing.
+
+## Workers
+
+- **W-E cold** — `lib/automations/coldQueue.ts` (`coldQueueSource`,
+  `coldQueueFacts(entry, …)`, `decideColdTemplate(spec, facts)` →
+  `{ template: string } | { skip: string }`), integration in
+  `lib/autoOutreach/pick.ts` behind `engine_active`, the seed spec
+  `scripts/automation-seed-cold.mts [--print|--create]` mirroring today's
+  choice exactly, and `scripts/automation-equivalence-cold.mts` (read-only:
+  every entry in every market's cold queue → legacy option vs graph option;
+  prints mismatches).
+- **W-F replies** — `lib/automations/firstReply.ts` (`firstReplySource`,
+  `engineCandidates(spec, facts)` → same shape as `gatherCandidates`),
+  integration in `lib/autoReply/trigger.ts` behind `engine_active`,
+  `scripts/automation-import-reply-rules.mts [--print|--create]` (reply_rules
+  → spec, rule order kept), and `scripts/automation-equivalence-reply.test.mts`
+  (exhaustive: legacy `gatherCandidates(rules, facts)` vs `engineCandidates`
+  over every intent × market × boolean combination + edge minutes).
+- **W-G platform** — interpreter (`choose`, `waitMs`, fromFact in
+  describeNode), render.ts (fromFact via run facts, feed optional),
+  runtime.ts (`enrollDue` only kind follow_up; handoff/choose stop types),
+  validate.ts (kind rules), sources/index.ts registers `cold_queue` and
+  `first_reply` (their `load` returns []), store/data/actions (kind,
+  engineActive, `setEngineActiveAction(key, on)` Lukas-only, per-market
+  legacy switch states for the UI, recent runs for these kinds from
+  `imessage_outbox` auto_cold rows / `reply_runs`), API: `POST …/versions`
+  refuses (403) cold_outreach / first_reply automations whose engine is
+  active.
+- **Opus UI** — kind-aware detail page.

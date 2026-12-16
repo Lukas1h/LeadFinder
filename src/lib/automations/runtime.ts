@@ -127,7 +127,7 @@ function parsePendingSend(value: unknown): PendingSend | null {
   const raw = value as Partial<PendingSend>;
   if (
     typeof raw.node !== "string" ||
-    typeof raw.feed !== "string" ||
+    (raw.feed !== undefined && typeof raw.feed !== "string") ||
     typeof raw.presetId !== "string" ||
     typeof raw.variantId !== "string" ||
     !Array.isArray(raw.parts) ||
@@ -147,7 +147,7 @@ function parsePendingSend(value: unknown): PendingSend | null {
     : [];
   return {
     node: raw.node,
-    feed: raw.feed,
+    feed: typeof raw.feed === "string" ? raw.feed : "",
     parts: raw.parts,
     presetId: raw.presetId,
     variantId: raw.variantId,
@@ -255,11 +255,13 @@ async function loadRenderRows(agentIds: string[], listingIds: string[]): Promise
  */
 export async function enrollDue(now: Date = new Date()): Promise<EnrollDueResult> {
   const result: EnrollDueResult = { automations: 0, checked: 0, enrolled: 0, skipped: 0, failed: 0 };
+  // Only follow_up automations run on this engine; cold_outreach / first_reply
+  // rows keep mode "off" and are driven by their own runtimes.
   const rows = await db
     .select({ automation: automations, spec: automationVersions.spec })
     .from(automations)
     .leftJoin(automationVersions, eq(automationVersions.id, automations.currentVersionId))
-    .where(ne(automations.mode, "off"));
+    .where(and(ne(automations.mode, "off"), eq(automations.kind, "follow_up")));
   result.automations = rows.length;
 
   for (const row of rows) {
@@ -281,6 +283,7 @@ export async function enrollDue(now: Date = new Date()): Promise<EnrollDueResult
       .where(
         and(
           eq(automations.id, row.automation.id),
+          eq(automations.kind, "follow_up"),
           ne(automations.mode, "off"),
           or(isNull(automations.lastEnrolledAt), lte(automations.lastEnrolledAt, cutoff))
         )
@@ -319,6 +322,7 @@ export async function enrollAutomation(automation: Automation, now: Date = new D
     firstApprovalLabel: null,
   };
   const mode = automation.mode;
+  if (automation.kind !== "follow_up") return result;
   if (mode !== "shadow" && mode !== "approve" && mode !== "live") return result;
   if (!automation.currentVersionId) return result;
 
@@ -530,11 +534,17 @@ export async function enrollAutomation(automation: Automation, now: Date = new D
       status = "waiting";
       scheduledFor = scheduleForWait(now, stop.ms, line);
       trace.push(traceEntry(stop.node, "waited", now, scheduledFor.toISOString()));
-    } else {
+    } else if (stop.kind === "handoff") {
       status = "handed_off";
       reason = stop.reason;
       finishedAt = now;
       trace.push(traceEntry(stop.node, "end", now, `handed off: ${stop.reason}`));
+    } else {
+      // choose is only valid in first_reply automations.
+      status = "failed";
+      reason = "Choose nodes are only valid in first_reply automations.";
+      finishedAt = now;
+      trace.push(traceEntry(stop.node, "error", now, reason));
     }
 
     const inserted = await db
@@ -641,7 +651,12 @@ export async function dispatchDueRuns(
     .from(automationRuns)
     .innerJoin(automations, eq(automations.id, automationRuns.automationId))
     .leftJoin(automationVersions, eq(automationVersions.id, automationRuns.versionId))
-    .where(inArray(automationRuns.id, due.map((row) => row.id)));
+    .where(
+      and(
+        inArray(automationRuns.id, due.map((row) => row.id)),
+        eq(automations.kind, "follow_up")
+      )
+    );
   const rowById = new Map(rows.map((row) => [row.run.id, row]));
   const orderedRows = due.map((row) => rowById.get(row.id)).filter((row): row is NonNullable<typeof row> => !!row);
   if (orderedRows.length === 0) return result;
@@ -776,6 +791,21 @@ export async function dispatchDueRuns(
         automationKey: automation.key,
       });
       await pushHandoff(automation, context, stop.reason);
+      return;
+    }
+    if (stop.kind === "choose") {
+      result.failed++;
+      const message = "Choose nodes are only valid in first_reply automations.";
+      await finishRun(run, {
+        status: "failed",
+        cursor: stop.node,
+        pending: null,
+        scheduledFor: null,
+        reason: message,
+        outboxIds: args.outboxIds,
+        trace: [...fullTrace, traceEntry(stop.node, "error", now, message)],
+        automationKey: automation.key,
+      });
       return;
     }
     if (stop.kind === "wait") {

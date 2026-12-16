@@ -1,5 +1,5 @@
 import { describeCondition, evalCondition } from "./conditions";
-import type { AutomationNode, AutomationSpec, Facts, TraceEntry, WalkResult } from "./spec";
+import { waitMs, type AutomationNode, type AutomationSpec, type Facts, type TraceEntry, type WalkResult } from "./spec";
 
 /** Hard ceiling on nodes evaluated in one walk — a DAG can be long, but a bad spec must not hang. */
 const MAX_STEPS = 100;
@@ -46,12 +46,23 @@ export function walk(spec: AutomationSpec, fromNode: string, facts: Facts, now: 
       }
       case "wait": {
         trace.push({ node: current, at, outcome: "enter" });
-        const ms = (node.days ?? 0) * 86_400_000 + (node.hours ?? 0) * 3_600_000;
-        return { stop: { kind: "wait", node: current, ms }, statusChanges, trace };
+        return { stop: { kind: "wait", node: current, ms: waitMs(node) }, statusChanges, trace };
       }
       case "handoff": {
         trace.push({ node: current, at, outcome: "enter" });
         return { stop: { kind: "handoff", node: current, reason: node.reason }, statusChanges, trace };
+      }
+      case "choose": {
+        trace.push({ node: current, at, outcome: "enter" });
+        return {
+          stop: {
+            kind: "choose",
+            node: current,
+            candidates: node.candidates.map((candidate) => ({ label: candidate.label, next: candidate.next })),
+          },
+          statusChanges,
+          trace,
+        };
       }
       case "end": {
         trace.push({ node: current, at, outcome: "end" });
@@ -67,23 +78,28 @@ export function describeNode(node: AutomationNode): string {
     case "filter":
       return `${describeCondition(node.when)}?`;
     case "send": {
-      const templates = node.messages.map((m) => `"${m.template}"`).join(" + ");
-      return `Send ${templates} → ${node.feed}`;
+      const templates = node.messages
+        .map((m) => (m.template !== undefined ? `"${m.template}"` : `the template in ${m.fromFact}`))
+        .join(" + ");
+      return node.feed ? `Send ${templates} → ${node.feed}` : `Send ${templates}`;
     }
     case "wait":
-      return `Wait ${describeWait(node.days ?? 0, node.hours ?? 0)}`;
+      return `Wait ${describeWait(node.days ?? 0, node.hours ?? 0, node.minutes ?? 0)}`;
     case "set_status":
       return `Set status ${node.status}`;
     case "handoff":
       return `Hand off: ${node.reason}`;
+    case "choose":
+      return `Choose the most natural of: ${node.candidates.map((c) => c.label).join(" / ")}`;
     case "end":
       return "End";
   }
 }
 
-function describeWait(days: number, hours: number): string {
+function describeWait(days: number, hours: number, minutes: number): string {
   const parts: string[] = [];
   if (days > 0) parts.push(`${days} ${days === 1 ? "day" : "days"}`);
   if (hours > 0) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
+  if (minutes > 0) parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
   return parts.join(" ") || "0 hours";
 }

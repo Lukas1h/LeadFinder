@@ -11,7 +11,7 @@ import {
 import { getMarkets } from "@/lib/marketsData";
 import type { Market } from "@/lib/markets";
 import { rotationSendCounts } from "@/lib/variantRotation";
-import type { AutomationNode, PendingSend, RunContext } from "./spec";
+import { resolveTemplateRef, type AutomationNode, type PendingSend, type RunContext } from "./spec";
 
 export type SendNode = Extract<AutomationNode, { type: "send" }>;
 
@@ -126,8 +126,20 @@ export async function renderSend(
 ): Promise<PendingSend | { error: string }> {
   if (node.messages.length === 0) return { error: "The send node has no templates." };
 
+  // Resolve every ref against the run's frozen facts first: a fromFact whose
+  // fact is empty means this item has no template (cold_outreach skips it), so
+  // the error should name the fact rather than a missing literal template.
+  const resolvedRefs: { name: string }[] = [];
+  for (const message of node.messages) {
+    const name = resolveTemplateRef(message, ctx.facts);
+    if (name === null) {
+      return { error: `The template in "${message.fromFact}" is missing or empty.` };
+    }
+    resolvedRefs.push({ name });
+  }
+
   const feedPresets = await loadAllFeedPresets();
-  const refs = node.messages.map((m) => m.template);
+  const refs = resolvedRefs.map((ref) => ref.name);
   const missing = refs.filter((ref) => !feedPresets.has(ref));
   const extraPresets = missing.length > 0 ? await loadExtraPresets(missing) : new Map();
   const markets = await getMarkets();
@@ -138,10 +150,10 @@ export async function renderSend(
   let lastPresetId = "";
   let lastVariantId = "";
 
-  for (const ref of node.messages) {
-    const preset = feedPresets.get(ref.template) ?? extraPresets.get(ref.template);
+  for (const ref of resolvedRefs) {
+    const preset = feedPresets.get(ref.name) ?? extraPresets.get(ref.name);
     if (!preset) {
-      return { error: `Template "${ref.template}" is missing on the Messaging page` };
+      return { error: `Template "${ref.name}" is missing on the Messaging page` };
     }
     const rendered = renderFeedPreset(preset, {
       agent,
@@ -155,7 +167,7 @@ export async function renderSend(
     lastPresetId = rendered.variant.presetId;
     lastVariantId = rendered.variant.variantId;
     templates.push({
-      template: ref.template,
+      template: ref.name,
       presetId: rendered.variant.presetId,
       variantId: rendered.variant.variantId,
     });
@@ -164,7 +176,7 @@ export async function renderSend(
   if (parts.length === 0) return { error: "The send rendered no messages." };
   return {
     node: nodeId ?? "",
-    feed: node.feed,
+    feed: node.feed ?? "",
     parts,
     presetId: lastPresetId,
     variantId: lastVariantId,

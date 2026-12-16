@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { evalCondition, describeCondition } from "../src/lib/automations/conditions";
 import { BASE_FACTS, factDefsFor } from "../src/lib/automations/facts";
 import { walk, describeNode } from "../src/lib/automations/interpreter";
-import { parseSpec, type AutomationSpec } from "../src/lib/automations/spec";
+import { waitMs, parseSpec, type AutomationSpec } from "../src/lib/automations/spec";
 import type { Condition, FactDef, Facts } from "../src/lib/automations/spec";
 
 const NOW = new Date("2026-12-16T18:30:00Z");
@@ -345,9 +345,73 @@ test("describeCondition and describeNode produce one-line summaries", () => {
   );
   assert.equal(describeNode({ type: "wait", days: 3, next: "done" }), "Wait 3 days");
   assert.equal(describeNode({ type: "wait", days: 1, hours: 2, next: "done" }), "Wait 1 day 2 hours");
+  assert.equal(describeNode({ type: "wait", minutes: 45, next: "done" }), "Wait 45 minutes");
+  assert.equal(describeNode({ type: "wait", days: 1, hours: 2, minutes: 1, next: "done" }), "Wait 1 day 2 hours 1 minute");
   assert.equal(describeNode({ type: "set_status", status: "warm", next: "done" }), "Set status warm");
   assert.equal(describeNode({ type: "handoff", reason: "asked for a call" }), "Hand off: asked for a call");
   assert.equal(describeNode({ type: "end" }), "End");
+  assert.equal(
+    describeNode({ type: "choose", candidates: [{ label: "A", next: "a" }, { label: "B", next: "b" }] }),
+    "Choose the most natural of: A / B"
+  );
+  assert.equal(
+    describeNode({ type: "send", messages: [{ fromFact: "officeTemplate" }], next: "done" }),
+    "Send the template in officeTemplate"
+  );
+  assert.equal(
+    describeNode({ type: "send", messages: [{ fromFact: "officeTemplate" }], feed: "cold_soft", next: "done" }),
+    "Send the template in officeTemplate → cold_soft"
+  );
+});
+
+test("walk stops at choose with enter trace and candidates", () => {
+  const s = spec({
+    trigger: { source: "first_reply" },
+    start: "is_question",
+    nodes: {
+      is_question: { type: "filter", when: { fact: "fact", op: "truthy" }, yes: "pick", no: "done" },
+      pick: {
+        type: "choose",
+        candidates: [
+          { label: "answer", next: "send_answer" },
+          { label: "handoff", next: "hand_off" },
+        ],
+      },
+      send_answer: { type: "send", messages: [{ template: "Answer" }], next: "done" },
+      hand_off: { type: "handoff", reason: "unsure" },
+      done: { type: "end" },
+    },
+  });
+  const result = walk(s, "is_question", { fact: true }, NOW);
+  assert.deepEqual(result.stop, {
+    kind: "choose",
+    node: "pick",
+    candidates: [
+      { label: "answer", next: "send_answer" },
+      { label: "handoff", next: "hand_off" },
+    ],
+  });
+  assert.deepEqual(result.trace.map((e) => [e.node, e.outcome]), [
+    ["is_question", "yes"],
+    ["pick", "enter"],
+  ]);
+});
+
+test("wait minutes use waitMs and are part of the stop", () => {
+  assert.equal(waitMs({ minutes: 45 }), 45 * 60_000);
+  assert.equal(waitMs({ days: 1, hours: 2, minutes: 3 }), 86_400_000 + 2 * 3_600_000 + 3 * 60_000);
+  const s = spec({
+    trigger: { source: "test" },
+    start: "pause",
+    nodes: {
+      pause: { type: "wait", minutes: 15, next: "send_later" },
+      send_later: { type: "send", messages: [{ template: "A" }], feed: "f", next: "done" },
+      done: { type: "end" },
+    },
+  });
+  const result = walk(s, "pause", {}, NOW);
+  assert.deepEqual(result.stop, { kind: "wait", node: "pause", ms: 15 * 60_000 });
+  assert.deepEqual(result.trace.map((e) => [e.node, e.outcome]), [["pause", "enter"]]);
 });
 
 function issueMessages(result: ReturnType<typeof parseSpec>): string[] {

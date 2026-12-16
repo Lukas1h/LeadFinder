@@ -16,6 +16,8 @@ export async function GET(req: Request) {
     name: automation.name,
     description: automation.description,
     mode: automation.mode,
+    kind: automation.kind,
+    engineActive: automation.engineActive,
     version: current?.version ?? null,
     source:
       current && typeof current.spec === "object" && current.spec

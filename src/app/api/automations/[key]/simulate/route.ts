@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAppAuth } from "@/lib/appApiAuth";
+import type { AutomationKind } from "@/db/schema";
 import { simulate } from "@/lib/automations/simulate";
 import { getAutomationByKey } from "@/lib/automations/store";
 import { parseSpecText } from "@/lib/automations/text";
@@ -33,13 +34,23 @@ async function readOptionalJson(req: Request): Promise<Record<string, unknown>> 
 /**
  * POST /api/automations/[key]/simulate — read-only dry run. Uses the body's
  * `text`/`spec` when given, otherwise the automation's current version. Never
- * writes a run or a message; the key is only used to find a stored spec.
+ * writes a run or a message; the key is only used to find a stored spec (and
+ * its kind). Simulate exists only for follow_up automations.
  */
 export const POST = withErrors(async (req: Request, { params }: { params: Promise<{ key: string }> }) => {
   const denied = requireAppAuth(req);
   if (denied) return denied;
 
   const { key } = await params;
+  const record = await getAutomationByKey(decodeKey(key));
+  const kind = (record?.automation.kind as AutomationKind | undefined) ?? "follow_up";
+  if (kind !== "follow_up") {
+    return NextResponse.json(
+      { ok: false, error: "Simulate is for follow-up automations; use the equivalence scripts" },
+      { status: 400 }
+    );
+  }
+
   const body = await readOptionalJson(req);
 
   let input: unknown;
@@ -52,7 +63,6 @@ export const POST = withErrors(async (req: Request, { params }: { params: Promis
   } else if ("spec" in body) {
     input = body.spec;
   } else {
-    const record = await getAutomationByKey(decodeKey(key));
     if (!record) return notFound();
     if (!record.current) {
       return NextResponse.json({ error: "This automation has no saved version yet" }, { status: 400 });
@@ -60,7 +70,7 @@ export const POST = withErrors(async (req: Request, { params }: { params: Promis
     input = record.current.spec;
   }
 
-  const validated = await validateSpecFull(input);
+  const validated = await validateSpecFull(input, kind);
   if (!validated.ok || !validated.spec) {
     return NextResponse.json(
       { ok: false, error: validated.issues[0]?.message ?? "The spec is invalid", issues: validated.issues },
