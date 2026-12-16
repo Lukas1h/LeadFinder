@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { PORTFOLIO_LINK_PLACEHOLDER } from "@/lib/messageTemplate";
-import { and, eq, lt, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { imessageLines, imessageOutbox } from "@/db/schema";
 import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
@@ -158,14 +158,34 @@ export async function POST(req: Request) {
     }
     if (health?.hold) return NextResponse.json({ job: null });
 
-    const claim = await claimNextCold(line);
-    if (!claim) return NextResponse.json({ job: null });
-
-    // The gap starts now, once claimed — a failed send still waits it out.
-    await db
+    // Reserve the pacing slot BEFORE picking a lead, atomically: the bridge
+    // polls every 3 s without waiting for the last poll, and picking a lead
+    // can take longer than that (eligibility + template choice). Setting the
+    // gap only after the claim let overlapping polls each see the line as due
+    // and claim a text (4 in 8 s on 2026-12-16). Only the poll whose
+    // conditional update wins may claim; the gap starts now, so a failed send
+    // still waits it out.
+    const reserved = await db
       .update(imessageLines)
       .set({ nextSendAt: new Date(now.getTime() + randomGapMs(line)) })
-      .where(eq(imessageLines.id, line.id));
+      .where(
+        and(
+          eq(imessageLines.id, line.id),
+          or(isNull(imessageLines.nextSendAt), lte(imessageLines.nextSendAt, now))
+        )
+      )
+      .returning({ id: imessageLines.id });
+    if (reserved.length === 0) return NextResponse.json({ job: null });
+
+    const claim = await claimNextCold(line);
+    if (!claim) {
+      // Nothing to send: give the slot back so the next poll can try again.
+      await db
+        .update(imessageLines)
+        .set({ nextSendAt: line.nextSendAt })
+        .where(eq(imessageLines.id, line.id));
+      return NextResponse.json({ job: null });
+    }
 
     // `kind` lets the bridge run its Messages-history check on cold texts.
     // `delays` are the template's typing-speed pauses between its texts.
