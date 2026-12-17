@@ -14,6 +14,13 @@
  * caps rather than the day coming up short. Within a template, candidates keep
  * their rank (best first); across the day the templates are interleaved so the
  * same text never goes out in a block.
+ *
+ * Bad Photos is currently OFF for automated cold texts (Lukas 2026-12-17: it
+ * earns replies, but ~42% of them are no's — per text sent Backup produces
+ * about twice as many warm/interested agents). `automatedColdTemplate` remaps
+ * a Bad Photos pick to Backup Option at plan time and at send time, so those
+ * leads still get texted. Manual picks in the Send dialog are unaffected.
+ * Re-enable by flipping BAD_PHOTOS_ENABLED.
  */
 
 export type MixKey = "same_office" | "bad_photos" | "near_shoots" | "new_agent" | "backup";
@@ -35,6 +42,30 @@ export const MIX_LABELS: Record<MixKey, string> = {
   new_agent: "New agent",
   backup: "Backup",
 };
+
+export const BAD_PHOTOS_TEMPLATE = "Bad Photos";
+export const BACKUP_OPTION_TEMPLATE = "Backup Option";
+
+/** Whether automated cold texts may use the Bad Photos template (see header). */
+export const BAD_PHOTOS_ENABLED = false;
+
+/**
+ * The template an automated cold text actually uses: while Bad Photos is off,
+ * a Bad Photos pick becomes Backup Option; anything else passes through.
+ */
+export function automatedColdTemplate(template: string): string {
+  return !BAD_PHOTOS_ENABLED && template === BAD_PHOTOS_TEMPLATE ? BACKUP_OPTION_TEMPLATE : template;
+}
+
+/** Whether a rendered template option is the Bad Photos one (by name or system key). */
+export function isBadPhotosOption(option: { presetName?: string; systemKey?: string | null }): boolean {
+  return option.presetName === BAD_PHOTOS_TEMPLATE || option.systemKey === BAD_PHOTOS_TEMPLATE;
+}
+
+/** Whether a rendered template option is Backup Option (by name or system key). */
+export function isBackupOption(option: { presetName?: string; systemKey?: string | null }): boolean {
+  return option.presetName === BACKUP_OPTION_TEMPLATE || option.systemKey === BACKUP_OPTION_TEMPLATE;
+}
 
 /** Which mix bucket a graph decision belongs to. */
 export function mixKeyFor(template: string, officeTemplate: string | null | undefined): MixKey {

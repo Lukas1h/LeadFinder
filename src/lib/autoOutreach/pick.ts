@@ -38,6 +38,7 @@ import { normalizePhone } from "@/lib/normalize";
 import { toE164 } from "@/lib/phoneLineType";
 import { partDelaysMs, splitLinkMessages } from "@/lib/template/messages";
 import { coldEligibility } from "./eligibility";
+import { automatedColdTemplate, BAD_PHOTOS_ENABLED, isBadPhotosOption, isBackupOption } from "./mix";
 import { RETRYABLE_COLD_FAILURES, RETRY_COOLDOWN_HOURS, retryCutoff } from "./retry";
 
 export type ColdQueueBadge = "Photo" | "Video" | "Backup" | "Near shoot" | "New agent";
@@ -106,6 +107,14 @@ function firstRealOption<T extends { recommended: boolean; text: string }>(
   return real.find((option) => option.recommended) ?? real[0] ?? null;
 }
 
+/**
+ * While Bad Photos is off (mix.ts), the real options without it — and Backup
+ * Option in Bad Photos' place when Bad Photos was the recommended pick.
+ */
+function withoutBadPhotos<T extends { presetName?: string; systemKey?: string | null }>(options: T[]): T[] {
+  return options.filter((option) => !isBadPhotosOption(option));
+}
+
 /** Checks the chosen option's rendered parts the way every cold send does. */
 export function renderedFromOption(
   option: { presetId: string; variantId: string; error?: string; text: string }
@@ -122,15 +131,27 @@ export function renderedFromOption(
  * The option pick.ts's legacy path chooses from an options list: first
  * recommended real option, else the first real option. Listing options also
  * exclude Blank and the empty AI-draft placeholder. Shared with the
- * equivalence check so it compares against the exact same selection.
+ * equivalence check so it compares against the exact same selection. While
+ * Bad Photos is off (mix.ts), a Bad Photos recommendation (or a Bad Photos
+ * first real option) is replaced by Backup Option / the first non-Bad-Photos
+ * real option, matching the graph path's remap in claimNextCold.
  */
-export function firstColdOption<T extends { recommended: boolean; text: string; blank?: boolean; variantId: string }>(
+export function firstColdOption<
+  T extends { recommended: boolean; text: string; blank?: boolean; variantId: string; presetName?: string; systemKey?: string | null },
+>(
   options: T[],
   kind: "listing" | "new_agent"
 ): T | null {
-  return firstRealOption(options, (option) =>
-    kind === "listing" ? !option.blank && option.variantId !== AI_DRAFT_VARIANT_SENTINEL : !option.blank
-  );
+  const isReal = (option: T) =>
+    kind === "listing" ? !option.blank && option.variantId !== AI_DRAFT_VARIANT_SENTINEL : !option.blank;
+  if (BAD_PHOTOS_ENABLED) return firstRealOption(options, isReal);
+  const real = options.filter((option) => isReal(option) && option.text.trim().length > 0);
+  const usable = withoutBadPhotos(real);
+  const recommendedWasBadPhotos = real.find((option) => option.recommended && isBadPhotosOption(option));
+  const recommended = usable.find((option) => option.recommended);
+  if (recommended) return recommended;
+  if (recommendedWasBadPhotos) return usable.find((option) => isBackupOption(option)) ?? usable[0] ?? null;
+  return usable[0] ?? null;
 }
 
 /** Listing text: the Send dialog's recommended template, else its first real one. */
@@ -486,7 +507,9 @@ export async function claimNextCold(
         const facts = await coldQueueFacts(entry);
         const decision = decideColdTemplate(graph, facts, now);
         if ("skip" in decision) skipped = true;
-        else rendered = await renderGraphText(entry, decision.template);
+        // Bad Photos is off for automated sends (mix.ts): Backup Option instead.
+        // Also covers snapshots saved before the plan remapped it.
+        else rendered = await renderGraphText(entry, automatedColdTemplate(decision.template));
       } catch (err) {
         // Never stop cold sending because of the graph: this lead falls back
         // to the legacy picker exactly as if the engine were off.

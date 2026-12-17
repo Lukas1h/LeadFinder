@@ -1,6 +1,6 @@
 // npx tsx src/lib/autoOutreach/mix.test.mts
 import assert from "node:assert/strict";
-import { planMix, mixKeyFor, type MixKey } from "./mix";
+import { automatedColdTemplate, isBadPhotosOption, isBackupOption, planMix, mixKeyFor, type MixKey } from "./mix";
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -50,6 +50,24 @@ test("keeps rank order within a template and interleaves", () => {
 test("fewer candidates than slots", () => {
   const { planned } = planMix(make({ backup: 3 }), 30);
   assert.equal(planned.length, 3);
+});
+
+test("Bad Photos is off for automated sends: remapped to Backup Option", () => {
+  assert.equal(automatedColdTemplate("Bad Photos"), "Backup Option");
+  assert.equal(automatedColdTemplate("Backup Option"), "Backup Option");
+  assert.equal(automatedColdTemplate("Near your shoots"), "Near your shoots");
+  assert.equal(automatedColdTemplate("Keller Williams Sac"), "Keller Williams Sac");
+  // The remapped template lands in the backup bucket, not bad_photos.
+  assert.equal(mixKeyFor(automatedColdTemplate("Bad Photos"), null), "backup");
+});
+
+test("option predicates match by preset name or system key", () => {
+  assert.ok(isBadPhotosOption({ presetName: "Bad Photos" }));
+  assert.ok(isBadPhotosOption({ systemKey: "Bad Photos" }));
+  assert.ok(!isBadPhotosOption({ presetName: "Backup Option" }));
+  assert.ok(isBackupOption({ presetName: "Backup Option" }));
+  assert.ok(isBackupOption({ systemKey: "Backup Option" }));
+  assert.ok(!isBackupOption({ presetName: "Bad Photos" }));
 });
 
 test("mixKeyFor", () => {

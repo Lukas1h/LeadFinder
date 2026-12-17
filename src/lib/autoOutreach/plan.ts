@@ -11,7 +11,9 @@
  *    area code, price / priority).
  * 4. Mix: mix.ts fills the day's remaining quota with capped shares of the
  *    better-performing templates (same office, Bad Photos, Near your shoots,
- *    New agent) and Backup for the rest, interleaved.
+ *    New agent) and Backup for the rest, interleaved. Bad Photos is currently
+ *    off for automated sends (mix.ts BAD_PHOTOS_ENABLED): a Bad Photos pick is
+ *    remapped to Backup Option below, so no Bad Photos candidates reach the mix.
  * 5. Preview: each planned lead's texts rendered read-only, simulating the
  *    variant rotation along the plan so the list shows the variant it'll get.
  *
@@ -29,7 +31,7 @@ import { coldQueueFacts, decideColdTemplate, optionForTemplate } from "@/lib/aut
 import { getAgentLeadOptionsReadOnly } from "@/lib/newAgents";
 import { effectiveCap, localParts, startOfLocalDay } from "./pacing";
 import { listColdQueue, loadColdOutreachSpec, renderedFromOption, type ColdQueueEntry } from "./pick";
-import { MIX_ORDER, mixKeyFor, planMix, type MixKey } from "./mix";
+import { automatedColdTemplate, MIX_ORDER, mixKeyFor, planMix, type MixKey } from "./mix";
 
 /** How many candidates to consider per market. */
 const POOL_SIZE = 300;
@@ -114,14 +116,16 @@ export async function buildColdPlan(line: ImessageLine, now: Date = new Date()):
       const facts = await coldQueueFacts(entry, context);
       const decision = decideColdTemplate(spec, facts, now);
       if ("skip" in decision) continue;
-      const mix = mixKeyFor(decision.template, facts.officeTemplate as string | null);
+      // Bad Photos is off for automated sends: those leads get Backup Option.
+      const template = automatedColdTemplate(decision.template);
+      const mix = mixKeyFor(template, facts.officeTemplate as string | null);
       const dataAge = typeof facts.dataAgeDays === "number" ? facts.dataAgeDays : Number.POSITIVE_INFINITY;
       const candidate: Candidate = {
         ...entry,
         mix,
-        template: decision.template,
+        template,
         // Current photo data first; an unscored listing (scoring hasn't run
-        // yet) waits behind scored ones, since its score decides Bad Photos.
+        // yet) waits behind scored ones (its score is shown in the reason).
         rankFresh: facts.dataFresh === true ? (entry.kind === "listing" && facts.score == null ? 1 : 0) : 2,
         rankAge: dataAge,
         rankIndex: index,
