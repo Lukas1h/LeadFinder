@@ -6,6 +6,7 @@ import type { PacingLine } from "@/lib/autoOutreach/pacing";
 import { coldSendDue, effectiveCap, startOfLocalDay } from "@/lib/autoOutreach/pacing";
 import { requireHubHost } from "@/lib/phoneHub/hubAuth";
 import { loadLineStats, type LineStats } from "@/lib/phoneHub/lineStats";
+import { listPendingThreadScreenshots } from "@/lib/threadScreenshot";
 import { loadOutboxCounts } from "@/lib/serverStatus/data";
 
 /**
@@ -19,7 +20,9 @@ import { loadOutboxCounts } from "@/lib/serverStatus/data";
  *
  * The reply is what the hub's dashboard shows: each phone's line assignment,
  * and (when requested) the line's queues, today's sending state and the wall
- * dashboard's per-line stats (lib/phoneHub/lineStats.ts).
+ * dashboard's per-line stats (lib/phoneHub/lineStats.ts). It also carries any
+ * pending thread-screenshot requests for the reported phones' lines
+ * (lib/threadScreenshot.ts).
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -355,9 +358,21 @@ export async function POST(req: Request) {
     }
   }
 
+  // Pending thread-screenshot requests for this hub's reported phones' lines
+  // (lib/threadScreenshot.ts): the hub captures each on the named phone and
+  // posts the PNG to /api/hub/v1/screenshot-result.
+  const phoneIdByLineId = new Map(
+    rows.filter((row) => row.lineId).map((row) => [row.lineId as string, row.id])
+  );
+  const pendingScreenshots = await listPendingThreadScreenshots(lineIds);
+  const screenshots = pendingScreenshots
+    .filter((item) => phoneIdByLineId.has(item.lineId))
+    .map((item) => ({ ...item, phoneId: phoneIdByLineId.get(item.lineId) as string }));
+
   return NextResponse.json({
     ok: true,
     phones: phonesReply,
+    screenshots,
     ...(wantQueues ? { queues } : {}),
     ...(wantStats ? { stats } : {}),
   });

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { sendThreadQuickAction, type ThreadQuickActionSend } from "@/lib/inboxActions";
 import { InboxError, markThreadSeen, queueManualText } from "@/lib/imessageInbox";
+import { createThreadScreenshot, getThreadScreenshot, type ThreadScreenshot } from "@/lib/threadScreenshot";
 
 /** Queues a text typed in the inbox composer; the line's bridge sends it on its next poll. */
 export async function sendInboxText(
@@ -35,6 +36,28 @@ export async function sendInboxQuickAction(
     if (err instanceof InboxError) return { error: err.message };
     throw err;
   }
+}
+
+/**
+ * Asks the phone hub to screenshot this thread on the line's real iPhone
+ * (driving Messages through WebDriverAgent; lib/threadScreenshot.ts). The
+ * hub polls LeadFinder every 60 s, so the image lands within ~1–2 minutes;
+ * the client polls getInboxThreadScreenshot until it is done or failed.
+ */
+export async function requestThreadScreenshot(
+  lineId: string,
+  handle: string
+): Promise<{ id: string } | { error: string }> {
+  try {
+    return await createThreadScreenshot(lineId, handle);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Couldn’t queue the screenshot" };
+  }
+}
+
+/** One screenshot request's state (pending/done/failed) for the client's poll. */
+export async function getInboxThreadScreenshot(id: string): Promise<ThreadScreenshot | null> {
+  return getThreadScreenshot(id);
 }
 
 export async function markInboxThreadSeen(lineId: string, handle: string): Promise<void> {

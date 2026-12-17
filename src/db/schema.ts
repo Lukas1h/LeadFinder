@@ -2571,6 +2571,30 @@ export const bridgeEvents = pgTable("bridge_events", {
 
 export type BridgeEvent = typeof bridgeEvents.$inferSelect;
 
+// An on-demand screenshot of one inbox thread, taken on the line's real iPhone
+// by the phone hub driving WebDriverAgent (bridge/hub/lib/screenshot.mjs): the
+// web inbox creates the row, the hub picks it up on its next report poll,
+// opens Messages on the thread, captures the screen and posts the PNG back
+// (/api/hub/v1/screenshot-result). status: pending → done | failed. The PNG is
+// the WDA screenshot's base64; rows are pruned a week after completion.
+export const screenshotRequests = pgTable("screenshot_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  lineId: uuid("line_id")
+    .notNull()
+    .references(() => imessageLines.id, { onDelete: "cascade" }),
+  // The hub phone that took it, filled in when the hub reports the result.
+  phoneId: text("phone_id").references(() => phones.id, { onDelete: "set null" }),
+  // The thread's handle (E.164 phone or email), as stored on imessage_messages.
+  handle: text("handle").notNull(),
+  status: text("status").notNull().default("pending"),
+  imageBase64: text("image_base64"),
+  error: text("error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+});
+
+export type ScreenshotRequest = typeof screenshotRequests.$inferSelect;
+
 // Deliverability check (since 2026-12-17, lib/deliverability/): each run texts
 // a short code from every line to the other lines and to the Twilio receiver
 // (env DELIVERABILITY_TWILIO_NUMBER), then looks for it on the other side. One

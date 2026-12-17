@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, MessageCircle, Paperclip, Send, Snowflake, Users, Zap } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, MessageCircle, Paperclip, Send, Snowflake, Users, Zap } from "lucide-react";
 import { toast } from "sonner";
 import type { InboxConversations, InboxThread, ThreadActivity, ThreadBubble } from "@/lib/imessageInbox";
 import type { ThreadQuickAction } from "@/lib/inboxActions";
@@ -27,7 +27,7 @@ import { timeAgo, useNow } from "../useNow";
 import type { RunRow } from "../auto-replies/data";
 import { AutoReplyCard } from "./AutoReplyCard";
 import { PendingBubbles } from "./PendingBubbles";
-import { markInboxThreadSeen, sendInboxQuickAction, sendInboxText } from "./actions";
+import { getInboxThreadScreenshot, markInboxThreadSeen, requestThreadScreenshot, sendInboxQuickAction, sendInboxText } from "./actions";
 
 const threadHref = (lineId: string, handle: string) =>
   `/inbox?line=${encodeURIComponent(lineId)}&h=${encodeURIComponent(handle)}`;
@@ -291,6 +291,48 @@ function ThreadPane({
   const emailActions = thread.replyTools.quickActions.filter((a) => a.channel === "email");
   const { quickActions } = thread.replyTools;
   const [sending, startTransition] = useTransition();
+  // A requested phone screenshot (lib/threadScreenshot.ts): the hub captures
+  // it on the line's iPhone within ~1–2 minutes; poll until it lands.
+  const [shotId, setShotId] = useState<string | null>(null);
+  const [shotImage, setShotImage] = useState<string | null>(null);
+  const [shotOpen, setShotOpen] = useState(false);
+  useEffect(() => {
+    if (!shotId) return;
+    let cancelled = false;
+    const startedAt = Date.now();
+    const timer = setInterval(async () => {
+      const result = await getInboxThreadScreenshot(shotId).catch(() => null);
+      if (cancelled) return;
+      if (result?.status === "done" && result.imageDataUrl) {
+        setShotImage(result.imageDataUrl);
+        setShotOpen(true);
+        setShotId(null);
+      } else if (result?.status === "failed") {
+        toast.error(`Screenshot failed: ${result.error ?? "unknown error"}`);
+        setShotId(null);
+      } else if (Date.now() - startedAt > 180_000) {
+        toast("Screenshot is taking long — the phone hub checks in every minute. Try again in a bit.");
+        setShotId(null);
+      }
+    }, 3_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [shotId]);
+
+  function takeScreenshot() {
+    if (shotId) return;
+    void (async () => {
+      const result = await requestThreadScreenshot(thread.lineId, thread.handle).catch(() => null);
+      if (!result || "error" in result) {
+        toast.error(!result ? "Couldn’t queue the screenshot" : result.error);
+        return;
+      }
+      setShotId(result.id);
+      toast("Screenshot requested — it lands here within a couple of minutes.");
+    })();
+  }
   const [messages, addOptimistic] = useOptimistic(thread.messages, (state, body: string) => [
     ...state,
     {
@@ -387,6 +429,10 @@ function ThreadPane({
               .join(" · ")}
           </p>
         </div>
+        <Button variant="outline" size="sm" className="shrink-0" onClick={takeScreenshot} disabled={shotId != null}>
+          <Camera className="size-4" />
+          <span className="hidden sm:inline">{shotId ? "Waiting…" : "Screenshot"}</span>
+        </Button>
         {quickActions.length > 0 && (
           <QuickActionsMenu actions={quickActions} onPick={(action) => setConfirming({ action, email: "" })} />
         )}
@@ -498,6 +544,36 @@ function ThreadPane({
           router.refresh();
         }}
       />
+
+      <Dialog open={shotOpen} onOpenChange={setShotOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Screenshot — {name}</DialogTitle>
+            <DialogDescription>
+              As it appears in Messages on your {formatPhone(thread.linePhone) || "line"} phone, taken just now.
+            </DialogDescription>
+          </DialogHeader>
+          {shotImage && (
+            <img
+              src={shotImage}
+              alt={`Screenshot of the conversation with ${name}`}
+              className="mx-auto max-h-[65vh] w-auto rounded-md border"
+            />
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShotOpen(false)}>
+              Close
+            </Button>
+            {shotImage && (
+              <Button asChild>
+                <a href={shotImage} download={`messages-${normalizePhone(thread.handle) || "thread"}.png`}>
+                  Download
+                </a>
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {replyRun && <AutoReplyCard run={replyRun} />}
 
