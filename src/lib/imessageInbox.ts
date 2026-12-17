@@ -1282,6 +1282,16 @@ export interface InboxConversations {
     count: number;
     recent: ColdConversation[];
   };
+  /**
+   * "Other chats" (since 2026-12-17): conversations with no linked agent —
+   * friends, warm-up numbers, Lukas's own lines texting themselves. Filed
+   * beneath Cold & declined so they stay out of the agent inbox. A
+   * conversation's agent link is the stored messages.agent_id (set at ingest
+   * from the handle's agent match, own numbers excluded), so a chat whose
+   * number matches an agent only live still counts as agent here only once a
+   * message carries the link.
+   */
+  other: InboxConversation[];
   conversations: InboxConversation[];
 }
 
@@ -1313,10 +1323,11 @@ function conversationKey(lineId: string, handle: string): string {
 }
 
 /**
- * The inbox's two lists, in three aggregate queries rather than one row per
- * message: a conversation is (line, handle), "cold" is one with no inbound
- * message at all or whose agent is declined, and everything else with a reply
- * is a conversation. Body text is
+ * The inbox's three lists, in three aggregate queries rather than one row per
+ * message: a conversation is (line, handle); "other" is one with no linked
+ * agent (see InboxConversations.other); of the agent conversations, "cold" is
+ * one with no inbound message at all or whose agent is declined, and
+ * everything else with a reply is a conversation. Body text is
  * cut to 80 characters in SQL and only the latest row per conversation is
  * fetched, so this never pulls a whole message history into memory.
  */
@@ -1366,6 +1377,7 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
   );
 
   const cold: ColdConversation[] = [];
+  const other: InboxConversation[] = [];
   const conversations: InboxConversation[] = [];
 
   for (const row of countResult.rows as unknown as CountRow[]) {
@@ -1373,6 +1385,24 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
     if (!latest) continue;
     const lastAt = toDate(latest.sent_at);
     const inboundCount = Number(row.inbound_count);
+
+    // No linked agent: a non-agent chat (friend, warm-up number, own lines).
+    // Checked first so outbound-only personal chats don't land in Cold either.
+    if (!row.agent_id) {
+      other.push({
+        lineId: row.line_id,
+        linePhone: latest.phone,
+        handle: row.handle,
+        agentId: null,
+        agentName: null,
+        relationshipStatus: null,
+        lastAt,
+        lastBody: latest.last_body,
+        lastDirection: latest.direction,
+        unread: Number(row.unread),
+      });
+      continue;
+    }
 
     if (inboundCount === 0 || row.relationship_status === "declined") {
       cold.push({
@@ -1405,10 +1435,12 @@ export async function listConversations(options: { lineId?: string } = {}): Prom
   }
 
   cold.sort((a, b) => b.lastSentAt.getTime() - a.lastSentAt.getTime());
+  other.sort((a, b) => b.lastAt.getTime() - a.lastAt.getTime());
   conversations.sort((a, b) => b.lastAt.getTime() - a.lastAt.getTime());
 
   return {
     cold: { count: cold.length, recent: cold.slice(0, 50) },
+    other,
     conversations,
   };
 }

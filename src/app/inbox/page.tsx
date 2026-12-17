@@ -4,7 +4,7 @@ import { getThread, listConversations, type InboxThread } from "@/lib/imessageIn
 import { getInboxReplyRun } from "../auto-replies/data";
 import { InboxView } from "./InboxView";
 
-type InboxSearchParams = Promise<{ line?: string | string[]; h?: string | string[]; cold?: string | string[]; draft?: string | string[]; feed?: string | string[] }>;
+type InboxSearchParams = Promise<{ line?: string | string[]; h?: string | string[]; cold?: string | string[]; other?: string | string[]; draft?: string | string[]; feed?: string | string[] }>;
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
@@ -32,6 +32,7 @@ async function InboxContent({ searchParams }: { searchParams: InboxSearchParams 
   const lineId = first(params.line);
   const handle = first(params.h);
   const showCold = first(params.cold) === "1";
+  const showOther = !showCold && first(params.other) === "1";
 
   const [lists, thread, replyRun] = await Promise.all([
     listConversations(),
@@ -39,5 +40,5 @@ async function InboxContent({ searchParams }: { searchParams: InboxSearchParams 
     lineId && handle ? getInboxReplyRun(lineId, handle).catch(() => null) : Promise.resolve(null),
   ]);
 
-  return <InboxView lists={lists} thread={thread} showCold={showCold} draft={first(params.draft) ?? ""} feed={first(params.feed) ?? null} replyRun={replyRun} />;
+  return <InboxView lists={lists} thread={thread} showCold={showCold} showOther={showOther} draft={first(params.draft) ?? ""} feed={first(params.feed) ?? null} replyRun={replyRun} />;
 }

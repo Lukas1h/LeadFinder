@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, MessageCircle, Paperclip, Send, Snowflake, Zap } from "lucide-react";
+import { ChevronLeft, ChevronRight, MessageCircle, Paperclip, Send, Snowflake, Users, Zap } from "lucide-react";
 import { toast } from "sonner";
 import type { InboxConversations, InboxThread, ThreadActivity, ThreadBubble } from "@/lib/imessageInbox";
 import type { ThreadQuickAction } from "@/lib/inboxActions";
@@ -52,6 +52,7 @@ export function InboxView({
   lists,
   thread,
   showCold,
+  showOther = false,
   draft = "",
   feed = null,
   replyRun = null,
@@ -59,6 +60,8 @@ export function InboxView({
   lists: InboxConversations;
   thread: InboxThread | null;
   showCold: boolean;
+  /** ?other=1: the "Other chats" folder (conversations with no linked agent). */
+  showOther?: boolean;
   /** ?draft= from a Follow Up Text button: prefills the composer, never sends. */
   draft?: string;
   /** ?feed= from that button: the Follow Up feed credited when the draft is sent. */
@@ -75,7 +78,7 @@ export function InboxView({
       {/* List: full width on mobile unless a thread is open. */}
       <div className={cn("flex w-full flex-col md:w-80 md:shrink-0 md:border-r", thread && "hidden md:flex")}>
         <div className="flex items-center gap-2 border-b px-4 py-3">
-          {showCold ? (
+          {showCold || showOther ? (
             <Link href="/inbox" className="flex items-center gap-1 text-sm text-primary">
               <ChevronLeft className="size-4" />
               Inbox
@@ -109,6 +112,29 @@ export function InboxView({
                 </p>
               )}
             </>
+          ) : showOther ? (
+            <>
+              <p className="px-4 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Other chats · {lists.other.length}
+              </p>
+              {lists.other.length === 0 ? (
+                <p className="px-4 py-10 text-center text-sm text-muted-foreground">No other chats.</p>
+              ) : (
+                lists.other.map((c) => (
+                  <ConversationRow
+                    key={`${c.lineId}-${c.handle}`}
+                    href={`${threadHref(c.lineId, c.handle)}&other=1`}
+                    title={who(c.agentName, c.handle)}
+                    snippet={c.lastDirection === "out" && c.lastBody ? `You: ${c.lastBody}` : c.lastBody}
+                    at={c.lastAt}
+                    now={now}
+                    unread={c.unread}
+                    status={c.relationshipStatus}
+                    active={selected === `${c.lineId}\u0000${c.handle}`}
+                  />
+                ))
+              )}
+            </>
           ) : (
             <>
               <Link
@@ -121,6 +147,18 @@ export function InboxView({
                 <span className="flex-1 font-medium text-foreground">Cold &amp; declined agents · {lists.cold.count}</span>
                 <ChevronRight className="size-4 text-muted-foreground" />
               </Link>
+              {lists.other.length > 0 && (
+                <Link
+                  href="/inbox?other=1"
+                  className="flex items-center gap-3 border-b px-4 py-3 text-sm hover:bg-muted"
+                >
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                    <Users className="size-4" />
+                  </span>
+                  <span className="flex-1 font-medium text-foreground">Other chats · {lists.other.length}</span>
+                  <ChevronRight className="size-4 text-muted-foreground" />
+                </Link>
+              )}
               {lists.conversations.length === 0 ? (
                 <p className="px-4 py-10 text-center text-sm text-muted-foreground">No replies yet.</p>
               ) : (
@@ -146,7 +184,7 @@ export function InboxView({
       {/* Thread: pushed view on mobile. */}
       <div className={cn("min-w-0 flex-1 flex-col", thread ? "flex" : "hidden md:flex")}>
         {thread ? (
-          <ThreadPane key={`${thread.lineId}-${thread.handle}`} thread={thread} draft={draft} feed={feed} replyRun={replyRun} backHref={showCold ? "/inbox?cold=1" : "/inbox"} />
+          <ThreadPane key={`${thread.lineId}-${thread.handle}`} thread={thread} draft={draft} feed={feed} replyRun={replyRun} backHref={showCold ? "/inbox?cold=1" : showOther ? "/inbox?other=1" : "/inbox"} />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
             <MessageCircle className="size-8" />
