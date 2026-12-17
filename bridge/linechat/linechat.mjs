@@ -20,14 +20,16 @@ const TZ = "America/Los_Angeles";
 const DEBOUNCE_MS = 4_000;
 const RUN_TIMEOUT_MS = 300_000;
 const MAX_RUNS = 3;
+/** Texts per reply: chat answers stay short; the 916 assistant may report back in a few. */
 const MAX_TEXTS = 4;
+const MAX_CHAT_TEXTS = 2;
 const MAX_TEXT_LEN = 600;
 const HANDLED_LIMIT = 500;
 const API_TIMEOUT_MS = 30_000;
 const TICK_MS = 250;
 
 const INSTRUCTION =
-  "Reply as yourself. Put ONLY the texts you send between <texts> and </texts>, one text per line, 1 to 4 lines. No markdown.";
+  "Reply as yourself. Put ONLY the texts you send between <texts> and </texts>, one text per line. Usually 1 line, 2 at most (3 only when delivering something they asked for). No markdown.";
 
 const DEFAULT_CONFIG = {
   url: "https://gallery.lukashahn.art",
@@ -458,7 +460,7 @@ function cleanCandidate(raw) {
   return out;
 }
 
-function parseReply(finalText) {
+function parseReply(finalText, maxTexts = MAX_TEXTS) {
   // DeepSeek sometimes prints its tool-call markup (<｜DSML｜ …>) as text when
   // tools are off; never text that to Lukas.
   const raw = String(finalText ?? "").replace(/<[^<>]*｜[^<>]*>[^<]*/g, "");
@@ -475,7 +477,7 @@ function parseReply(finalText) {
     const cleaned = cleanCandidate(chunk);
     if (!cleaned) continue;
     out.push(cleaned);
-    if (out.length >= MAX_TEXTS) break;
+    if (out.length >= maxTexts) break;
   }
   return out;
 }
@@ -673,7 +675,7 @@ async function generateForLine(cfg, args, st, agent, batch, threadSnapshot) {
     clearTimeout(timeoutTimer);
   }
 
-  const texts = parseReply(finalText);
+  const texts = parseReply(finalText, agent === "assistant" ? MAX_TEXTS : MAX_CHAT_TEXTS);
   if (!texts.length) {
     log(`[${lineId}] no reply texts parsed; sending nothing`);
     return;
@@ -776,7 +778,7 @@ async function runTestMode(cfg, args) {
   } finally {
     clearTimeout(timeoutTimer);
   }
-  const texts = parseReply(finalText);
+  const texts = parseReply(finalText, agent === "assistant" ? MAX_TEXTS : MAX_CHAT_TEXTS);
   if (!texts.length) {
     log(`test: no texts parsed from reply (raw length ${(finalText || "").length})`);
     process.exitCode = 1;
