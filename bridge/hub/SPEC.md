@@ -293,10 +293,13 @@ while queued or running) and drains one capture at a time across the hub:
 1. Refuse a paused phone or one whose `wda.state !== "ready"`; wait (up to
    60 s) while that phone is `pairing.state === "pairing"` or
    `ctx.resign.isResigning(phoneId)`, then fail with that in the error.
-2. `POST /wda/unlock` (best-effort), open a WDA session on
-   `com.apple.MobileMessaging` (pairing.mjs's exported `WdaClient`), then
+2. `POST /wda/unlock` (best-effort), open a WDA session with no bundleId
+   (pairing.mjs's exported `WdaClient`; Messages refuses a bundleId launch —
+   FBSOpenApplicationServiceErrorDomain InvalidRequest), then
    `POST /session/:id/url` with `sms:<handle>` (opens Messages on the existing
-   thread), settle 2.5 s, `GET /session/:id/screenshot`.
+   thread), settle 4 s, drag the keyboard down (`/wda/dragfromtoforduration`
+   from 62% to 85% of the window height — the deep link leaves it up), settle
+   1 s, `GET /session/:id/screenshot`.
 3. Always clean up (`POST /wda/homescreen`, delete the session), then POST
    the result to `/api/hub/v1/screenshot-result`: `{ id, phoneId, ok: true,
    imageBase64 }` or `{ id, phoneId, ok: false, error }` (120 s timeout).

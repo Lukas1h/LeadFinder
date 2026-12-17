@@ -41,15 +41,22 @@ function makeWda(handler) {
   return { fetch, calls };
 }
 
-/** The happy-path WDA: unlock, Messages session, url, screenshot, cleanup. */
+/** The happy-path WDA: unlock, bare session, sms url, keyboard drag, screenshot, cleanup. */
 function happyWda() {
   return makeWda((call) => {
     if (call.method === "POST" && call.path === "/wda/unlock") return [200, { value: null }];
     if (call.method === "POST" && call.path === "/session") {
-      assert.equal(call.body?.capabilities?.alwaysMatch?.bundleId, "com.apple.MobileMessaging");
+      // No bundleId: Messages refuses a bundleId launch (see screenshot.mjs).
+      assert.deepEqual(call.body?.capabilities?.alwaysMatch, {});
       return [200, { sessionId: "s1", value: { sessionId: "s1" } }];
     }
     if (call.method === "POST" && call.path === "/session/s1/url") return [200, { value: null }];
+    if (call.method === "GET" && call.path === "/session/s1/window/size") {
+      return [200, { value: { width: 390, height: 844 } }];
+    }
+    if (call.method === "POST" && call.path === "/session/s1/wda/dragfromtoforduration") {
+      return [200, { value: null }];
+    }
     if (call.method === "GET" && call.path === "/session/s1/screenshot") return [200, { value: "PNGDATA" }];
     if (call.method === "POST" && call.path === "/wda/homescreen") return [200, { value: null }];
     if (call.method === "DELETE" && call.path === "/session/s1") return [200, { value: null }];
@@ -93,6 +100,8 @@ test("capture opens Messages on the thread and returns the PNG, then cleans up",
 
   const urlCall = calls.find((c) => c.path === "/session/s1/url");
   assert.equal(urlCall.body.url, "sms:+15415551234");
+  const dragCall = calls.find((c) => c.path === "/session/s1/wda/dragfromtoforduration");
+  assert.deepEqual(dragCall.body, { fromX: 195, fromY: 523, toX: 195, toY: 717, duration: 0.35 });
   assert.ok(calls.some((c) => c.method === "POST" && c.path === "/wda/unlock"));
   assert.ok(calls.some((c) => c.method === "POST" && c.path === "/wda/homescreen"));
   assert.ok(calls.some((c) => c.method === "DELETE" && c.path === "/session/s1"));
@@ -153,6 +162,12 @@ test("controller posts a failure when WDA errors, and still cleans up", async ()
     if (call.method === "POST" && call.path === "/wda/unlock") return [200, { value: null }];
     if (call.method === "POST" && call.path === "/session") return [200, { sessionId: "s1", value: { sessionId: "s1" } }];
     if (call.method === "POST" && call.path === "/session/s1/url") return [200, { value: null }];
+    if (call.method === "GET" && call.path === "/session/s1/window/size") {
+      return [200, { value: { width: 390, height: 844 } }];
+    }
+    if (call.method === "POST" && call.path === "/session/s1/wda/dragfromtoforduration") {
+      return [200, { value: null }];
+    }
     if (call.method === "GET" && call.path === "/session/s1/screenshot") {
       return [500, { value: { error: "unknown error", message: "screen is locked" } }];
     }

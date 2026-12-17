@@ -286,8 +286,13 @@ export class WdaClient {
   }
 
   async openSession(bundleId = PREFERENCES_BUNDLE_ID) {
+    // A null bundleId creates a session on whatever app is frontmost: some
+    // apps (Messages, verified 2026-12-17) refuse a bundleId launch with
+    // FBSOpenApplicationServiceErrorDomain InvalidRequest, but open fine
+    // from a URL once any session exists. See screenshot.mjs.
+    const alwaysMatch = bundleId ? { bundleId } : {};
     const json = await this.req("POST", "/session", {
-      capabilities: { alwaysMatch: { bundleId } },
+      capabilities: { alwaysMatch },
     });
     const sid = json?.sessionId ?? json?.value?.sessionId ?? null;
     if (!sid) throw new Error("WebDriverAgent did not return a session id");

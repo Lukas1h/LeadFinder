@@ -15,9 +15,10 @@
 import { postJson } from "./leadfinder.mjs";
 import { WdaClient } from "./pairing.mjs";
 
-const MESSAGES_BUNDLE_ID = "com.apple.MobileMessaging";
 /** Let the thread finish opening/rendering after the deep link. */
-const SETTLE_MS = 2_500;
+const OPEN_SETTLE_MS = 4_000;
+/** Let the keyboard finish dismissing before the capture. */
+const DRAG_SETTLE_MS = 1_000;
 /** Wait for a pairing/re-sign on the same phone to finish before capturing. */
 const BUSY_WAIT_MS = 60_000;
 const BUSY_POLL_MS = 2_000;
@@ -119,9 +120,34 @@ export async function captureThreadScreenshot(ctx, phoneId, handle) {
     } catch {
       // already unlocked — proceed
     }
-    await client.openSession(MESSAGES_BUNDLE_ID);
+    // No bundleId: WDA refuses to launch Messages by bundle id
+    // (FBSOpenApplicationServiceErrorDomain InvalidRequest, verified on the
+    // 12 Pro 2026-12-17), but a session on the frontmost app + the sms: link
+    // opens the thread reliably.
+    await client.openSession(null);
     await client.req("POST", `/session/${client.sid}/url`, { url: smsUrlForHandle(handle) });
-    await sleepFor(ctx)(SETTLE_MS);
+    const sleep = sleepFor(ctx);
+    await sleep(OPEN_SETTLE_MS);
+    // The deep link leaves the keyboard up over the newest bubbles; a
+    // downward drag on it dismisses it, as a fingertip swipe would. (WDA's
+    // /wda/keyboard/dismiss refuses in Messages.) Best-effort.
+    try {
+      const size = await client.req("GET", `/session/${client.sid}/window/size`);
+      const width = Number(size?.value?.width);
+      const height = Number(size?.value?.height);
+      if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+        await client.req("POST", `/session/${client.sid}/wda/dragfromtoforduration`, {
+          fromX: Math.round(width / 2),
+          fromY: Math.round(height * 0.62),
+          toX: Math.round(width / 2),
+          toY: Math.round(height * 0.85),
+          duration: 0.35,
+        });
+        await sleep(DRAG_SETTLE_MS);
+      }
+    } catch {
+      // Keyboard may already be down; the screenshot is still usable.
+    }
     const json = await client.req("GET", `/session/${client.sid}/screenshot`);
     const value = json?.value;
     if (typeof value !== "string" || !value) throw new Error("WebDriverAgent returned no screenshot");
