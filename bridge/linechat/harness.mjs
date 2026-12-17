@@ -14,7 +14,7 @@ const REQUEST_TIMEOUT_MS = 90_000;
 const REQUEST_RETRY_DELAY_MS = 3_000;
 const MAX_ROUNDS = 16;
 const MAX_TOKENS = 1500;
-const BASH_TIMEOUT_MS = 60_000;
+const BASH_TIMEOUT_MS = 90_000;
 const BASH_OUTPUT_MAX = 6_000;
 const READ_MAX = 20_000;
 const SQL_MAX = 8_000;
@@ -494,13 +494,10 @@ export async function runAgent({
   let lastContent = "";
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const body = {
-      model,
-      messages: workingMessages,
-      tools: TOOLS,
-      tool_choice: "auto",
-      max_tokens: MAX_TOKENS,
-    };
+    const useTools = Array.isArray(cfg.toolPersonas) && cfg.toolPersonas.includes(persona);
+    const body = useTools
+      ? { model, messages: workingMessages, tools: TOOLS, tool_choice: "auto", max_tokens: MAX_TOKENS }
+      : { model, messages: workingMessages, max_tokens: MAX_TOKENS };
     const message = await chatCompletion({
       apiKey,
       sessionId: sid,

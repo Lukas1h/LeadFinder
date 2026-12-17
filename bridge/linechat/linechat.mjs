@@ -98,6 +98,9 @@ function parseArgs(argv) {
       case "--line":
         args.line = need();
         break;
+      case "--handle":
+        args.handle = need();
+        break;
       case "--agent":
         args.agent = need();
         break;
@@ -123,11 +126,21 @@ function loadConfig(configPath) {
       ? Number(cfg.pollMs)
       : DEFAULT_CONFIG.pollMs;
   cfg.model = cfg.model || DEFAULT_CONFIG.model;
-  cfg.personas =
-    cfg.personas && typeof cfg.personas === "object" && !Array.isArray(cfg.personas)
-      ? cfg.personas
-      : {};
+  cfg.lines = Array.isArray(cfg.lines) ? cfg.lines.map(String) : [];
+  cfg.toolRoutes = Array.isArray(cfg.toolRoutes) ? cfg.toolRoutes : [];
+  cfg.toolPersonas = ["assistant"];
   return cfg;
+}
+
+/**
+ * Which prompt folder answers a conversation: "assistant" (tools) for a
+ * line/contact pair in config.toolRoutes, "chat" (no tools) for any other
+ * contact on a configured line, null for a line not in config.lines.
+ */
+function personaFor(cfg, linePhone, handle) {
+  if (!cfg.lines.includes(linePhone)) return null;
+  const tool = cfg.toolRoutes.some((r) => r && r.line === linePhone && r.handle === handle);
+  return tool ? "assistant" : "chat";
 }
 
 function readToken(cfg) {
@@ -184,9 +197,10 @@ async function getInbox(cfg, since) {
   );
 }
 
-async function postSend(cfg, lineId, texts, delaysMs) {
+async function postSend(cfg, lineId, to, texts, delaysMs) {
   const data = await apiRequest(cfg, "POST", "/api/linechat/v1/send", {
     lineId,
+    to,
     texts,
     delaysMs,
   });
@@ -476,17 +490,17 @@ function computeDelays(texts) {
 
 // ---------- harness ----------
 
-function sessionIdFor(persona, day) {
-  return `linechat-${persona}-${day}`;
+function sessionIdFor(persona, day, handle = "") {
+  return `linechat-${persona}-${String(handle).replace(/\D/g, "").slice(-4)}-${day}`;
 }
 
-async function runHarness(cfg, persona, messages, signal) {
+async function runHarness(cfg, persona, messages, signal, handle = "") {
   return await runAgent({
     persona,
     messages,
     config: cfg,
     log,
-    sessionId: sessionIdFor(persona, localDay()),
+    sessionId: sessionIdFor(persona, localDay(), handle),
     signal,
   });
 }
@@ -503,19 +517,22 @@ let stopping = false;
 let tickTimer = null;
 let pollTimer = null;
 
-function getOrCreateLineState(line, persona) {
+function getOrCreateLineState(line, persona, handle) {
   const lineId = line.id;
-  let st = lineStates.get(lineId);
+  const key = `${lineId}|${handle}`;
+  let st = lineStates.get(key);
   if (!st) {
     st = {
+      key,
       lineId,
+      handle,
       line,
       persona,
       pending: [],
       lastNewAt: 0,
       phase: "idle",
     };
-    lineStates.set(lineId, st);
+    lineStates.set(key, st);
   } else {
     st.line = line;
     st.persona = persona;
@@ -524,7 +541,7 @@ function getOrCreateLineState(line, persona) {
 }
 
 function enqueueMessage(line, persona, msg) {
-  const st = getOrCreateLineState(line, persona);
+  const st = getOrCreateLineState(line, persona, msg.handle);
   st.pending.push(msg);
   st.lastNewAt = Date.now();
   if (st.phase === "idle") {
@@ -565,8 +582,8 @@ async function pollAndEnqueue(cfg) {
     if (line && line.id) linesById.set(line.id, line);
   }
   if (data.threads && typeof data.threads === "object") {
-    for (const [lineId, entries] of Object.entries(data.threads)) {
-      if (Array.isArray(entries)) threadCache.set(lineId, entries);
+    for (const [key, entries] of Object.entries(data.threads)) {
+      if (Array.isArray(entries)) threadCache.set(key, entries);
     }
   }
 
@@ -584,7 +601,7 @@ async function pollAndEnqueue(cfg) {
       changed = true;
       continue;
     }
-    const persona = cfg.personas[line.phone];
+    const persona = personaFor(cfg, line.phone, msg.handle);
     if (!persona) {
       log(
         `skipping message ${id}: no persona for line ${line.label || line.id} (${line.phone || "?"})`
@@ -644,7 +661,7 @@ async function generateForLine(cfg, args, st, agent, batch, threadSnapshot) {
   if (typeof timeoutTimer.unref === "function") timeoutTimer.unref();
   try {
     const messages = buildChatMessages(cfg, agent, threadSnapshot, batch);
-    finalText = await runHarness(cfg, agent, messages, controller.signal);
+    finalText = await runHarness(cfg, agent, messages, controller.signal, st.handle);
   } catch (e) {
     log(
       `[${lineId}] agent failed (${errText(e)}); messages handled, sending nothing`
@@ -674,14 +691,14 @@ async function generateForLine(cfg, args, st, agent, batch, threadSnapshot) {
   }
 
   try {
-    const result = await postSend(cfg, lineId, texts, delaysMs);
+    const result = await postSend(cfg, lineId, st.handle, texts, delaysMs);
     log(
       `[${lineId}] sent ${texts.length} text(s); queued=${JSON.stringify(result.queued ?? [])}`
     );
-    const arr = threadCache.get(lineId) || [];
+    const arr = threadCache.get(st.key) || [];
     const nowIso = new Date().toISOString();
     for (const t of texts) arr.push({ direction: "out", body: t, sentAt: nowIso });
-    threadCache.set(lineId, arr);
+    threadCache.set(st.key, arr);
   } catch (e) {
     log(`[${lineId}] send failed: ${errText(e)}`);
   }
@@ -702,7 +719,7 @@ function tick(cfg, args) {
 
     const batch = st.pending.splice(0);
     const agent = args.agent || st.persona;
-    const threadSnapshot = (threadCache.get(st.lineId) || []).slice();
+    const threadSnapshot = (threadCache.get(st.key) || []).slice();
     st.phase = "generating";
     activeRuns++;
     log(
@@ -733,7 +750,7 @@ function tick(cfg, args) {
 
 async function runTestMode(cfg, args) {
   const line = args.line;
-  const persona = line ? cfg.personas[line] : undefined;
+  const persona = line ? personaFor(cfg, line, args.handle || "+15414303372") : undefined;
   const agent = args.agent || persona;
   if (!agent) {
     log(`test: no persona for ${line || "(no line)"} and no --agent provided`);

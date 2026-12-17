@@ -1098,27 +1098,28 @@ or test-send to an agent without his explicit ask).
   lines sit paused with a "Warming up…" `paused_reason` and
   `ramp_started_at` = Mon 2026-12-21, so cold outreach starts at 5/day when
   Lukas unpauses and switches them on.
-- **Line chat — the lines answer Lukas** (since 2026-12-16). When Lukas texts
-  a line from his 541, a persona replies: **Marco** (951), **June** (971),
-  **Dez** (916). `bridge/linechat/linechat.mjs` runs on imac-server
-  (LaunchAgent `com.leadfinder.linechat`, Node from ~/leadfinder-bridge,
-  config `~/.leadfinder-linechat/config.json`, log
-  `~/Library/Logs/leadfinder-linechat.log`). It polls
-  `GET /api/linechat/v1/inbox` every 3 s, waits 4 s for him to finish, runs
-  `harness.mjs` — a small tool-calling loop on the OpenCode Go API
-  (`https://opencode.ai/zen/go/v1/chat/completions`, DeepSeek V4.1 Flash, Go
-  key in `~/.leadfinder-linechat/go-key`, `x-opencode-session` header
-  required) — and queues the answer with `POST /api/linechat/v1/send`
-  (`lib/lineChat.ts`: bearer token hashed in env `LINECHAT_TOKEN_HASH`; the
-  recipient is always his 541; ≤ 60 texts/line/hour; rows are kind `warmup`
-  due now). OpenCode itself can't run there (the 2010 i7 has no AVX; Bun
-  crashes). Each persona has its own folder `~/linechat/<name>` (PERSONA.md
-  = `bridge/linechat/personas/<name>.md` + `_shared.md`, QUERIES.md,
-  NOTES.md it keeps as memory, LEADFINDER-GUIDE.md) and tools: bash in that
-  folder, read/write files, and `sql` on the read-only Postgres role
-  `linechat_ro` (SELECT only, no `imessage_files`/`portfolio_images`/
-  `receipts`, 20 s timeout; URL in `~/.leadfinder-linechat/ro-url`). Only
-  texts from the 541 are answered; friends' and other lines' texts are not.
+- **Line chat — the lines answer the warm-up contacts** (since 2026-12-16,
+  reworked 2026-12-17: no names or personas). When Lukas's 541 or one of
+  the two warm-up friends ((541) 375-0022, (541) 733-7873;
+  `LINECHAT_CONTACTS` in `lib/lineChat.ts`) texts a line, an LLM answers in
+  one casual, dry/sarcastic style that keeps the chat going with random
+  questions, jokes, fun facts (`bridge/linechat/personas/style.md`). Only
+  the **916 ↔ Lukas's 541** conversation gets tools (`assistant`: + 
+  `assistant-tools.md`): bash in `~/linechat/assistant` (curl for news,
+  weather, web pages), read-only SQL, files, QUERIES.md and the guide;
+  everyone else gets `chat`, no tools at all. Lines don't answer each other
+  (their scripted warm-up conversations stay). `bridge/linechat/linechat.mjs`
+  runs on imac-server (LaunchAgent `com.leadfinder.linechat`, config
+  `~/.leadfinder-linechat/config.json`: `lines`, `toolRoutes`; log
+  `~/Library/Logs/leadfinder-linechat.log`), polls `GET
+  /api/linechat/v1/inbox` every 3 s (threads keyed `lineId|handle`), waits
+  4 s for the sender to finish, runs `harness.mjs` (OpenCode Go API,
+  DeepSeek V4.1 Flash, `x-opencode-session` header required) and queues the
+  answer with `POST /api/linechat/v1/send {lineId, to, texts}` — `to` must
+  be a contact, ≤ 40 texts/line/contact/hour, rows are kind `warmup` due
+  now. OpenCode itself can't run on the iMac (no AVX). The read-only DB role
+  is `linechat_ro` (SELECT only, no `imessage_files`/`portfolio_images`/
+  `receipts`, 20 s timeout; URL in `~/.leadfinder-linechat/ro-url`).
 - **Deliverability check** (since 2026-12-17, `lib/deliverability/`, table
   `deliverability_checks`). A run texts a 6-digit code ("check 482193 👍")
   from every line to every other line and, once env
