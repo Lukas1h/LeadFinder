@@ -1153,7 +1153,13 @@ or test-send to an agent without his explicit ask).
   tomorrow's full quota once the day is over) is filled by mix: same office
   ≤ 30%, Bad Photos ≤ 25%, Near your shoots ≤ 15%, New agent ≤ 10% (shares
   of the whole day, today's sends counted), Backup Option the rest; if
-  Backup runs short the others go past their caps. Picks are interleaved
+  Backup runs short the others go past their caps. **Bad Photos is off for
+  automated sends since 2026-12-17** (`BAD_PHOTOS_ENABLED` in mix.ts, Lukas:
+  it replies often but usually no — Backup converts ~2× per text): the graph's
+  Bad Photos picks are remapped to Backup Option in plan.ts and again at send
+  time in pick.ts (`automatedColdTemplate`), and the legacy fallback never
+  picks a Bad Photos option either; manual Send-dialog picks are unaffected.
+  Picks are interleaved
   across the day. Entries carry `planned`, `template`, `mix`, `reason`,
   `preview` (rendered read-only, simulating the variant rotation) and
   `variantLabel`; 40 reserve leads follow the planned ones. Rebuilt hourly by
@@ -1401,7 +1407,10 @@ or test-send to an agent without his explicit ask).
   notices through. Messages older than 2 hours (a backfill) are
   stored but never logged or pushed. `/inbox` on the web: "Cold & declined
   agents" (threads with no reply, plus every thread whose agent is
-  `declined`, since 2026-12-08) behind a row on top, then conversations; every
+  `declined`, since 2026-12-08) behind a row on top, then (since 2026-12-17)
+  "Other chats" (`?other=1`: every conversation with no linked agent —
+  friends, warm-up numbers, Lukas's own lines — by stored `messages.agent_id`,
+  which stays out of both the main list and Cold), then conversations; every
   row carries the agent's relationship badge (no "Cold" chip inside the cold
   list); typing sends through
   the outbox (`queueManualText`). A thread's header says which line it's on
@@ -1501,6 +1510,8 @@ or test-send to an agent without his explicit ask).
   agents, conversations; `ConversationView` thread, tap the name for the
   agent sheet); the old sent-history/templates screen is behind its
   `doc.text` button. Stores: `AppState.inbox` / `AppState.autoOutreach`.
+  The API's `other` list (non-agent chats, since 2026-12-17) is not shown in
+  the app yet — those chats are web-only until an iOS folder is added.
 - **New line**: `bridge/imessage/create-line-user.sh <user> "<name>"` (from
   Lukas's account: macOS user + Remote Login), then
   `setup-line-user.sh` inside that user walks through Messages sign-in,
@@ -1589,7 +1600,9 @@ cannot save versions of an engine-active cold/reply automation.
 coming-soon listings are skipped (Lukas: not for now; they're decided again
 once active) → same-office template → Near your shoots → New agent →
 **Bad Photos** when photo `score` ≤ 5 **and** `dataFresh` → else Backup
-Option (A–F; E/F added 2026-12-17, Near your shoots got E). Photos and score
+Option (A–F; E/F added 2026-12-17, Near your shoots got E). The automated
+runtime remaps the Bad Photos branch to Backup Option while Bad Photos is
+off (since 2026-12-17; see Daily cold plan). Photos and score
 are captured once, at `found_at`, and never refreshed, so the graph has
 `dataAgeDays` (now − found_at), `pulledAfterListedDays` (found_at −
 listed_at) and `dataFresh` = pulled ≤ 1 day ago or ≥ 5 days after going
