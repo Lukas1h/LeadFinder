@@ -1142,7 +1142,17 @@ or test-send to an agent without his explicit ask).
   screen, or by `IOBluetoothDevicePair` from a logged-in session), make one MAP
   connect attempt (iOS answers Forbidden), then turn on **Show Notifications**
   for the Mac under the phone's Bluetooth settings — the toggle only appears
-  after that first attempt. Classic Bluetooth allows ~7 links per Mac, so plan
+  after that first attempt. **Re-pairing a reset iPhone** (2026-12-16, 12 Pro):
+  `btctl unpair <addr>` first (the Mac's stale keys make every link fail with
+  `rfcomm open failed 0xe00002d6`), then **stop that line's map-bridge**
+  (`launchctl bootout gui/$(id -u)/com.leadfinder.map-bridge.<line>`) — its
+  reconnect attempts make `btctl pair` fail at once with 0x1f — pair from the
+  hub (`POST :8790/api/phones/<id>/pair-bluetooth`), bootstrap the bridge
+  again, then Show Notifications. A reset phone also needs Trust This Computer,
+  Developer Mode (`pymobiledevice3 amfi enable-developer-mode` when it has no
+  passcode; the toggle is hidden until then), a hub `resign`, and the "Trust
+  developer" tap before WebDriverAgent launches. Pairing can't be started from
+  the iPhone ("not supported"). Classic Bluetooth allows ~7 links per Mac, so plan
   3–5 phones per Mac. The Mac must auto-login `phonectl` (the LaunchAgents and
   the Tailscale app live in that session). The older Messages-based bridge
   below is kept for reference.
