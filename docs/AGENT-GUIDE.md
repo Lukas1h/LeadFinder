@@ -1144,6 +1144,24 @@ or test-send to an agent without his explicit ask).
   `TWILIO_ACCOUNT_SID`, Primary Business Profile approved; SmsUrl = the
   webhook above). It only receives: Twilio texting back needs A2P 10DLC
   registration (not done). First live test: all three lines' SMS arrived.
+- **Daily cold plan** (since 2026-12-17, `lib/autoOutreach/plan.ts` +
+  pure `mix.ts`). The line's `queue_snapshot` is no longer the Leads board in
+  section order: the pool (`listColdQueue`, same exclusions) gets each lead's
+  template from the cold_outreach graph (skips dropped), is ranked current
+  photo data first (unscored listings after scored), newest pull, then board
+  order, and the day's remaining quota (`effectiveCap` − sent today, or
+  tomorrow's full quota once the day is over) is filled by mix: same office
+  ≤ 30%, Bad Photos ≤ 25%, Near your shoots ≤ 15%, New agent ≤ 10% (shares
+  of the whole day, today's sends counted), Backup Option the rest; if
+  Backup runs short the others go past their caps. Picks are interleaved
+  across the day. Entries carry `planned`, `template`, `mix`, `reason`,
+  `preview` (rendered read-only, simulating the variant rotation) and
+  `variantLabel`; 40 reserve leads follow the planned ones. Rebuilt hourly by
+  `cron/imessage-lines` (and inline by `getColdQueue` when older than an
+  hour); `claimNextCold` walks it in order and still re-checks eligibility
+  and the graph at send time. Shown on `/messaging` and the Leads panel as
+  "Today's plan" (`AutoOutreachPanel`). Sections now only matter for the
+  Leads page and as exclusions.
 - **Mac offline** (asleep, off the hotspot): nothing sends and nothing piles
   up; the bridge backs off and resumes alone, one text then normal gaps. A
   text in flight when it dropped is failed as "bridge timeout" after 10 min,

@@ -132,7 +132,7 @@ export async function getAutoOutreachStatus(marketKey: string): Promise<AutoOutr
         ? { reason: line.heldReason ?? "", until: line.heldUntil }
         : null,
     health: evaluation ? { observed: evaluation.observed, expected: evaluation.expected } : null,
-    queue: queue.slice(0, 40),
+    queue: queue.slice(0, 80),
   };
 }
 

@@ -3,12 +3,13 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { MessageCircle } from "lucide-react";
+import { ChevronRight, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import type { AutoOutreachStatus } from "@/lib/autoOutreach/status";
 import type { ColdQueueBadge } from "@/lib/autoOutreach/pick";
 import { formatPhone, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { MIX_LABELS, MIX_ORDER, type MixKey } from "@/lib/autoOutreach/mix";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -267,6 +268,9 @@ export function AutoOutreachPanel({
         )}
       </section>
 
+      {status.queue.some((q) => q.planned !== undefined) ? (
+        <PlanQueue queue={status.queue} />
+      ) : (
       <section>
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
           Queue ({status.queue.length})
@@ -322,6 +326,7 @@ export function AutoOutreachPanel({
           </ol>
         )}
       </section>
+      )}
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
@@ -341,5 +346,172 @@ export function AutoOutreachPanel({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+type QueueEntry = AutoOutreachStatus["queue"][number];
+
+const MIX_STYLES: Record<MixKey, string> = {
+  same_office:
+    "bg-foreground/10 text-foreground border-foreground/15",
+  bad_photos:
+    "bg-foreground/[0.07] text-foreground/80 border-foreground/10",
+  near_shoots:
+    "bg-muted text-foreground/75 border-border",
+  new_agent:
+    "bg-transparent text-muted-foreground border-border border-dashed",
+  backup: "bg-muted/60 text-muted-foreground border-border",
+};
+
+function queueListingLine(q: QueueEntry) {
+  return q.kind === "new_agent"
+    ? "Newly licensed"
+    : [q.address, q.city, q.price != null ? formatPrice(q.price) : null]
+        .filter(Boolean)
+        .join(" \u00b7 ");
+}
+
+function QueueThumb({ q }: { q: QueueEntry }) {
+  return q.photo ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={q.photo}
+      alt=""
+      className="size-10 shrink-0 rounded-md object-cover"
+      loading="lazy"
+    />
+  ) : (
+    <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold text-muted-foreground">
+      {initials(q.agentName)}
+    </span>
+  );
+}
+
+function TemplateBadge({ q }: { q: QueueEntry }) {
+  const label = q.mix ? MIX_LABELS[q.mix] : (q.template ?? q.badge);
+  return (
+    <Badge
+      variant="outline"
+      className={cn(
+        "shrink-0 font-normal",
+        q.mix ? MIX_STYLES[q.mix] : MIX_STYLES.backup,
+      )}
+    >
+      {label}
+      {q.variantLabel ? ` \u00b7 ${q.variantLabel}` : ""}
+    </Badge>
+  );
+}
+
+function QueueRowBody({ q, n }: { q: QueueEntry; n?: number }) {
+  return (
+    <>
+      {n != null && (
+        <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+          {n}
+        </span>
+      )}
+      <QueueThumb q={q} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium text-foreground">
+          {q.agentName}
+        </p>
+        <p className="truncate text-xs text-muted-foreground">
+          {queueListingLine(q)}
+        </p>
+        {q.reason && (
+          <p className="truncate text-[11px] text-muted-foreground/80">
+            {q.reason}
+          </p>
+        )}
+      </div>
+      <TemplateBadge q={q} />
+    </>
+  );
+}
+
+function PlanQueue({ queue }: { queue: QueueEntry[] }) {
+  const planned = queue.filter((q) => q.planned);
+  const reserve = queue.filter((q) => !q.planned);
+  const counts = MIX_ORDER.map(
+    (k) => [k, planned.filter((q) => q.mix === k).length] as const,
+  ).filter(([, c]) => c > 0);
+  const key = (q: QueueEntry) => `${q.agentId}-${q.listingId ?? ""}`;
+
+  return (
+    <section>
+      <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+        Today&apos;s plan ({planned.length})
+      </h2>
+      {counts.length > 0 && (
+        <div className="mt-1.5 mb-3 flex flex-wrap gap-1.5">
+          {counts.map(([k, c]) => (
+            <span
+              key={k}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs",
+                MIX_STYLES[k],
+              )}
+            >
+              {MIX_LABELS[k]}
+              <span className="tabular-nums opacity-70">{c}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      {counts.length === 0 && <div className="mb-3" />}
+
+      {planned.length === 0 ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">
+          Nothing planned for today.
+        </p>
+      ) : (
+        <ol className="divide-y rounded-xl border bg-card">
+          {planned.map((q, i) => (
+            <li key={key(q)}>
+              {q.preview && q.preview.length > 0 ? (
+                <details className="group">
+                  <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-2 hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
+                    <QueueRowBody q={q} n={i + 1} />
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+                  </summary>
+                  <div className="flex flex-col items-end gap-1 px-3 pt-1 pb-3 pl-10 sm:pl-16">
+                    {q.preview.map((text, k) => (
+                      <p
+                        key={k}
+                        className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-foreground px-3 py-1.5 text-sm text-background"
+                      >
+                        {text}
+                      </p>
+                    ))}
+                  </div>
+                </details>
+              ) : (
+                <div className="flex items-center gap-3 px-3 py-2">
+                  <QueueRowBody q={q} n={i + 1} />
+                  <span className="size-4 shrink-0" />
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {reserve.length > 0 && (
+        <details className="group/res mt-4">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-sm font-semibold uppercase tracking-wide text-muted-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-4 transition-transform group-open/res:rotate-90" />
+            Reserve ({reserve.length})
+          </summary>
+          <ul className="mt-2 divide-y rounded-xl border bg-card">
+            {reserve.map((q) => (
+              <li key={key(q)} className="flex items-center gap-3 px-3 py-2">
+                <QueueRowBody q={q} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }

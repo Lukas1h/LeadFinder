@@ -85,6 +85,21 @@ export async function GET(request: NextRequest) {
     console.error("deliverability run start failed", err);
   }
 
+  // Daily cold plans (lib/autoOutreach/plan.ts): rebuild any line's plan older
+  // than 55 min here, so the bridge's send poll rarely has to build one.
+  const coldPlans: string[] = [];
+  try {
+    const { getColdQueue } = await import("@/lib/autoOutreach/pick");
+    for (const line of await db.select().from(imessageLines)) {
+      if (!line.marketKey) continue;
+      if (line.queueSnapshotAt && now.getTime() - line.queueSnapshotAt.getTime() < 55 * 60 * 1000) continue;
+      await getColdQueue(line, { forceRefresh: true, now });
+      coldPlans.push(line.label ?? line.id);
+    }
+  } catch (err) {
+    console.error("cold plan rebuild failed", err);
+  }
+
   // Bluetooth (MAP) lines: phone/bridge alerts for every line, paused or not
   // (lib/autoOutreach/phoneAlerts.ts). They replace the Mac-offline push below.
   const allLines = await db.select().from(imessageLines);
@@ -135,5 +150,6 @@ export async function GET(request: NextRequest) {
     automationRuns,
     deliverabilityEvaluation,
     deliverabilityRun,
+    coldPlans,
   });
 }

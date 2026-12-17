@@ -1,8 +1,9 @@
 /**
- * The cold queue the automated lines text from: the market's Leads tab in
- * board order (Photo, then Video, then Backup — the same cards Lukas would
- * text by hand), with a newly licensed agent every third slot, deduped to one
- * entry per agent and phone number.
+ * The cold queue the automated lines text from. `listColdQueue` is the pool:
+ * the market's Leads tab in board order (Photo, then Video, then Backup), with
+ * a newly licensed agent every third slot, deduped to one entry per agent and
+ * phone number. Since 2026-12-17 the saved queue is the daily plan built from
+ * that pool (plan.ts: freshness ranking + template mix).
  *
  * `claimNextCold` walks that queue against `coldEligibility` and renders the
  * first text for the first lead that passes, then writes the outbox row the
@@ -53,6 +54,18 @@ export interface ColdQueueEntry {
   photo: string | null;
   badge: ColdQueueBadge;
   score: number | null;
+  // Set by the daily plan (plan.ts); absent on a pre-plan snapshot.
+  /** The template the cold_outreach graph picked when the plan was built. */
+  template?: string;
+  /** The plan's mix bucket (mix.ts). */
+  mix?: import("./mix").MixKey;
+  /** In today's planned quota (true) or a reserve lead (false). */
+  planned?: boolean;
+  /** Why this lead and template, for the queue list. */
+  reason?: string;
+  /** The texts as they'd go out (predicted variant), when rendered. */
+  preview?: string[];
+  variantLabel?: string;
 }
 
 const SECTION_BADGE = { photo: "Photo", video: "Video", backup: "Backup" } as const;
@@ -150,7 +163,7 @@ const COLD_AUTOMATION_KEY = "cold-outreach";
  * take effect on the next claim). Any read error is logged and yields legacy,
  * so a graph problem can never stop cold sending.
  */
-async function loadColdOutreachSpec(): Promise<AutomationSpec | null> {
+export async function loadColdOutreachSpec(): Promise<AutomationSpec | null> {
   try {
     const [row] = await db
       .select({
@@ -410,7 +423,10 @@ export async function getColdQueue(
   const fresh =
     queue && line.queueSnapshotAt && now.getTime() - line.queueSnapshotAt.getTime() < SNAPSHOT_MAX_AGE_MS;
   if (!fresh || options?.forceRefresh) {
-    queue = await listColdQueue(line.marketKey);
+    // The daily plan (plan.ts): template mix + freshness ranking. Dynamic
+    // import: plan.ts imports this module.
+    const { buildColdPlan } = await import("./plan");
+    queue = await buildColdPlan(line, now);
     await db
       .update(imessageLines)
       .set({ queueSnapshot: queue, queueSnapshotAt: now })
