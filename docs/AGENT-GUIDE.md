@@ -1563,7 +1563,18 @@ inbox card for replies. On/off stays `imessage_lines.auto_send` and
 falls back to legacy for that lead/reply. Equivalence checks before flipping:
 `scripts/automation-equivalence-cold.mts` (read-only, every queue entry) and
 `scripts/automation-equivalence-reply.test.mts` (exhaustive). The agent API
-cannot save versions of an engine-active cold/reply automation. `reply_rules`
+cannot save versions of an engine-active cold/reply automation.
+**Cold outreach v2 (2026-12-17, `exports/automations/cold-outreach-v2.json`):**
+coming-soon listings are skipped (Lukas: not for now; they're decided again
+once active) → same-office template → Near your shoots → New agent →
+**Bad Photos** when photo `score` ≤ 5 **and** `dataFresh` → else Backup
+Option (A–F; E/F added 2026-12-17, Near your shoots got E). Photos and score
+are captured once, at `found_at`, and never refreshed, so the graph has
+`dataAgeDays` (now − found_at), `pulledAfterListedDays` (found_at −
+listed_at) and `dataFresh` = pulled ≤ 1 day ago or ≥ 5 days after going
+live (`photoFreshness` in `lib/automations/coldQueue.ts`). Unscored → Backup.
+v1's Known agent and Texted-before branches were removed: the cold queue
+never holds those leads. `reply_rules`
 and the `/auto-replies` rule editor are legacy once `auto-replies` is active.
 
 ### Auto replies (since 2026-12-08)

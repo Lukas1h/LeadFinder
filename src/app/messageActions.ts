@@ -481,6 +481,8 @@ export async function getListingColdOutreachMeta(
     knownAgent: context.knownAgent,
     listingMarket: context.listingMarket,
     facts: context.facts,
+    listedAt: context.listing.listedAt ?? null,
+    foundAt: context.listing.foundAt,
   };
 }
 

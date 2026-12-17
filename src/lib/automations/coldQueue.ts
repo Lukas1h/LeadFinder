@@ -96,6 +96,24 @@ const FACTS: FactDef[] = [
     description: "Photo count on the listing, null for a new-agent card.",
   },
   {
+    name: "dataAgeDays",
+    type: "number",
+    description:
+      "Days since we pulled this listing's photos and photo score (its found_at; the snapshot is never refreshed). Null for a new-agent card.",
+  },
+  {
+    name: "pulledAfterListedDays",
+    type: "number",
+    description:
+      "Days between the listing going live (listed_at) and us pulling its photos. Null when listed_at is unknown or for a new-agent card.",
+  },
+  {
+    name: "dataFresh",
+    type: "boolean",
+    description:
+      "The photo snapshot still describes the listing (Lukas 2026-12-17): pulled today or yesterday, or pulled 5+ days after it went live (no new photos in week one = likely never). False for new-agent cards.",
+  },
+  {
     name: "market",
     type: "string",
     description: "The market key the lead and its template variants resolve in.",
@@ -118,6 +136,27 @@ export const coldQueueSource: AutomationSource = {
     return [];
   },
 };
+
+const DAY_MS = 86_400_000;
+/** Pulled today or yesterday (Pacific calendar days are close enough: whole days since the pull). */
+export const FRESH_PULL_MAX_DAYS = 1;
+/** Pulled this long after going live: the agent kept the week-one photos. */
+export const LATE_PULL_MIN_DAYS = 5;
+
+/** dataAgeDays / pulledAfterListedDays / dataFresh for a listing (see FACTS). */
+export function photoFreshness(
+  listedAt: Date | null,
+  foundAt: Date | null,
+  now: Date = new Date()
+): { dataAgeDays: number | null; pulledAfterListedDays: number | null; dataFresh: boolean } {
+  const dataAgeDays = foundAt ? Math.floor((now.getTime() - foundAt.getTime()) / DAY_MS) : null;
+  const pulledAfterListedDays =
+    foundAt && listedAt ? Math.floor((foundAt.getTime() - listedAt.getTime()) / DAY_MS) : null;
+  const dataFresh =
+    (dataAgeDays != null && dataAgeDays <= FRESH_PULL_MAX_DAYS) ||
+    (pulledAfterListedDays != null && pulledAfterListedDays >= LATE_PULL_MIN_DAYS);
+  return { dataAgeDays, pulledAfterListedDays, dataFresh };
+}
 
 /** Preloaded read-only data for batch callers (the equivalence script). */
 export interface ColdQueueFactsContext {
@@ -158,6 +197,7 @@ export async function coldQueueFacts(
       price: meta.facts.price,
       ageDays: meta.facts.ageDays,
       photoCount: meta.facts.photoCount,
+      ...photoFreshness(meta.listedAt, meta.foundAt),
       market: meta.listingMarket,
       bigBrokerage: isBigBrokerage(brokerage),
     };
@@ -181,6 +221,9 @@ export async function coldQueueFacts(
     price: null,
     ageDays: null,
     photoCount: null,
+    dataAgeDays: null,
+    pulledAfterListedDays: null,
+    dataFresh: false,
     market: meta.market,
     bigBrokerage: isBigBrokerage(brokerage),
   };

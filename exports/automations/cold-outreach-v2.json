@@ -1,0 +1,87 @@
+{
+  "start": "coming_soon",
+  "trigger": { "source": "cold_queue", "everyMinutes": 60 },
+  "limits": { "once": "item", "markets": [], "quietDays": 7, "maxEnrollPerDay": 10 },
+  "nodes": {
+    "coming_soon": {
+      "type": "filter",
+      "label": "Coming soon listing? (skipped for now)",
+      "note": "Lukas 2026-12-17: don't text coming-soon listings for now. Skipping leaves the lead in the queue; once it goes active it's decided again.",
+      "when": { "op": "truthy", "fact": "isComingSoon" },
+      "yes": "skip_coming_soon",
+      "no": "office_match"
+    },
+    "skip_coming_soon": { "type": "end", "label": "Skip (coming soon)" },
+    "office_match": {
+      "type": "filter",
+      "label": "Same-office template applies?",
+      "note": "Exact office client for a listing; brand match for a new agent. Sends the officeTemplate fact (null when none or Texted before).",
+      "when": { "op": "exists", "fact": "officeTemplate" },
+      "yes": "send_office_template",
+      "no": "near_shoot"
+    },
+    "send_office_template": {
+      "type": "send",
+      "label": "Send the same-office template",
+      "messages": [{ "fromFact": "officeTemplate" }],
+      "next": "done"
+    },
+    "near_shoot": {
+      "type": "filter",
+      "label": "Near a recent shoot? (not Texted before / Unlikely)",
+      "when": {
+        "all": [
+          { "op": "truthy", "fact": "nearShoot" },
+          { "op": "nin", "fact": "leadSection", "value": ["texted", "unlikely"] }
+        ]
+      },
+      "yes": "send_near_shoots",
+      "no": "is_new_agent"
+    },
+    "send_near_shoots": {
+      "type": "send",
+      "label": "Near your shoots",
+      "messages": [{ "template": "Near your shoots" }],
+      "next": "done"
+    },
+    "is_new_agent": {
+      "type": "filter",
+      "label": "Newly licensed agent card?",
+      "when": { "op": "eq", "fact": "entryKind", "value": "new_agent" },
+      "yes": "send_new_agent",
+      "no": "likely_no_photographer"
+    },
+    "send_new_agent": {
+      "type": "send",
+      "label": "New agent (generic)",
+      "messages": [{ "template": "New agent" }],
+      "next": "done"
+    },
+    "likely_no_photographer": {
+      "type": "filter",
+      "label": "Likely no photographer? (photo score 5 or lower, photo data still current)",
+      "note": "Lukas 2026-12-17: judge by the photo score, not the photo count, and only trust the score when the snapshot is current: pulled today/yesterday, or pulled 5+ days after the listing went live (dataFresh). Unscored listings go to Backup.",
+      "when": {
+        "all": [
+          { "op": "lte", "fact": "score", "value": 5 },
+          { "op": "truthy", "fact": "dataFresh" }
+        ]
+      },
+      "yes": "send_bad_photos",
+      "no": "send_backup_option"
+    },
+    "send_bad_photos": {
+      "type": "send",
+      "label": "Bad Photos",
+      "messages": [{ "template": "Bad Photos" }],
+      "next": "done"
+    },
+    "send_backup_option": {
+      "type": "send",
+      "label": "Backup Option",
+      "messages": [{ "template": "Backup Option" }],
+      "next": "done"
+    },
+    "done": { "type": "end", "label": "Done" }
+  }
+}
