@@ -6,7 +6,8 @@ import { scorePhotos } from "@/lib/photoScore";
 import { notifyNewListings, notifyWarmListings } from "@/lib/push";
 import { FEW_PHOTOS_THRESHOLD, WARM_AGENT_STATUSES } from "@/lib/pipeline";
 import { linkListingToAgent } from "@/lib/agentIdentity";
-import { isUnderPriceFloor, hasInHouseMedia, isBuilderListing, refreshLeadSections } from "@/lib/leadSections";
+import { isUnderPriceFloor, builderHardCodes, refreshLeadSections } from "@/lib/leadSections";
+import { getBuilderBrokerConfig } from "@/lib/builderBrokers";
 import { dropDuplicateListings } from "@/lib/listingDedupe";
 import { geocodeListings } from "@/lib/geocode";
 import { isLive } from "@/lib/markets";
@@ -176,11 +177,13 @@ export async function runSync(): Promise<SyncResult> {
  */
 async function retryMissingAgentInfo(): Promise<number> {
   const cutoff = new Date(Date.now() - AGENT_RETRY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const brokerConfig = await getBuilderBrokerConfig();
   const candidates = await db
     .select({
       id: listings.id,
       zpid: listings.zpid,
       address: listings.address,
+      listingUrl: listings.listingUrl,
       city: listings.city,
       state: listings.state,
       price: listings.price,
@@ -191,10 +194,15 @@ async function retryMissingAgentInfo(): Promise<number> {
     .where(and(isNull(listings.agentPhone), gte(listings.foundAt, cutoff)));
 
   // Unlikely whoever the agent turns out to be (under the price floor, a
-  // builder, Redfin): not worth a credit. The email-alert path saves these
-  // without an agent on purpose.
+  // builder/corporate hard exclude — community URL, plan address, builder
+  // or Opendoor/Redfin broker): not worth a credit. The email-alert path
+  // saves these without an agent on purpose.
   const eligible = candidates
-    .filter((r) => !isUnderPriceFloor(r.price, r.homeType) && !isBuilderListing(r.brokerName) && !hasInHouseMedia(r.brokerName))
+    .filter(
+      (r) =>
+        !isUnderPriceFloor(r.price, r.homeType) &&
+        builderHardCodes({ ...r, score: null, builderBrokers: brokerConfig.builders, corporateBrokers: brokerConfig.corporates }).length === 0
+    )
     .slice(0, AGENT_RETRY_LIMIT);
   if (eligible.length === 0) return 0;
 

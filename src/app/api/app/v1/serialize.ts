@@ -102,7 +102,20 @@ export function leadBadges(
     badges.push(unscoredBadge());
   }
 
-  if (isBuilderListing(lead.brokerName)) badges.push({ kind: "builder", label: "Builder" });
+  // Builder/corporate hard excludes and soft-signal exclusions alike: the
+  // stored unlikely_reason names which rule fired (lib/leadSections.ts), so
+  // the badge also covers names added to the builder_brokers table after
+  // this code's defaults were written. The reason rides along as the tooltip.
+  const builderReason = lead.unlikelyReason ?? null;
+  if (
+    isBuilderListing(lead.brokerName) ||
+    builderReason?.includes("builder") ||
+    builderReason?.includes("corporate") ||
+    builderReason?.includes("community_url") ||
+    builderReason?.includes("plan_address")
+  ) {
+    badges.push({ kind: "builder", label: "Builder", detail: builderReason ?? undefined });
+  }
 
   if (agent?.relationshipStatus === "declined" || agent?.relationshipStatus === "ignored") {
     const badge =

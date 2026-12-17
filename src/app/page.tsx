@@ -194,7 +194,15 @@ async function LeadsContent({ searchParams }: { searchParams: LeadsSearchParams 
             )}
             {lead.score != null && <PhotoScoreBadge score={lead.score} reasoning={lead.scoreReasoning} />}
             {isUnscored(lead) && <UnscoredBadge />}
-            {isBuilderListing(lead.brokerName) && <Badge variant="outline">Builder</Badge>}
+            {(isBuilderListing(lead.brokerName) ||
+              lead.unlikelyReason?.includes("builder") ||
+              lead.unlikelyReason?.includes("corporate_broker") ||
+              lead.unlikelyReason?.includes("community_url") ||
+              lead.unlikelyReason?.includes("plan_address")) && (
+              <Badge variant="outline" title={lead.unlikelyReason ?? undefined}>
+                Builder
+              </Badge>
+            )}
             {nearMatch && (
               <NearShootBadge
                 address={nearMatch.near.shoot.address}

@@ -5,7 +5,8 @@ import { inArray } from "drizzle-orm";
 import { fetchFullListing, zillowLinkFromZpid } from "@/lib/zillapi";
 import { fetchCompassListing } from "@/lib/compass";
 import { parseAlertCards, type AlertCard } from "@/lib/alertCards";
-import { isUnderPriceFloor, hasInHouseMedia, isBuilderListing } from "@/lib/leadSections";
+import { isUnderPriceFloor, isBuilderExcluded } from "@/lib/leadSections";
+import { getBuilderBrokerConfig, type BuilderBrokerConfig } from "@/lib/builderBrokers";
 import { insertAndEnrichListings, retryMissingPhotoScores } from "@/lib/sync";
 import { fetchAgentMailMessage } from "@/lib/agentmail";
 import { applyPriceCutsToExisting, parseEmailPriceCuts } from "@/lib/priceCuts";
@@ -279,12 +280,13 @@ async function handle(req: Request): Promise<Response> {
   // Free sources first: the email's own card for each listing, then Compass.
   // Zillapi is only paid for what neither can answer (see lookUpAlertListing).
   const cards = parseAlertCards(text);
+  const brokerConfig = await getBuilderBrokerConfig();
   const agentEmails = new Map<string, string>();
   const paths: Record<AlertLookup["source"], number> = { compass: 0, email: 0, zillapi: 0, skipped: 0 };
   const fetched: (NewListing | null)[] = [];
   for (let i = 0; i < newZpids.length; i += 2) {
     const batch = await Promise.all(
-      newZpids.slice(i, i + 2).map((zpid) => lookUpAlertListing(zpid, cards.get(zpid), trustedSet.has(zpid)))
+      newZpids.slice(i, i + 2).map((zpid) => lookUpAlertListing(zpid, cards.get(zpid), trustedSet.has(zpid), brokerConfig))
     );
     for (const found of batch) {
       paths[found.source]++;
@@ -345,11 +347,26 @@ interface AlertLookup {
 }
 
 /** Under the price floor, a builder, or a brokerage with its own photographers: the unlikely rules, on the email's card alone. */
-function unlikelyFromCard(card: AlertCard): boolean {
+function unlikelyFromCard(card: AlertCard, brokerConfig: BuilderBrokerConfig): boolean {
   // The card has no property type, but a lot is the one listing with neither
   // bedrooms nor square footage, so it gets land's lower floor.
   const homeType = !card.bedrooms && card.livingArea == null ? "LOT" : null;
-  return isUnderPriceFloor(card.price, homeType) || isBuilderListing(card.brokerName) || hasInHouseMedia(card.brokerName);
+  if (isUnderPriceFloor(card.price, homeType)) return true;
+  // The full builder rules on what a card carries: builder/corporate broker,
+  // a "Plan" address, and soft signals from the card fields (no house
+  // number, $…990/999 pricing, Lot/Phase/Residence/Collection). The card has
+  // no listing URL, score reasoning, photo count or agent volume, so those
+  // signals simply don't fire here — the fetched row's section refresh
+  // applies the rest.
+  return isBuilderExcluded({
+    price: card.price,
+    score: null,
+    homeType,
+    brokerName: card.brokerName,
+    address: card.address,
+    builderBrokers: brokerConfig.builders,
+    corporateBrokers: brokerConfig.corporates,
+  });
 }
 
 /**
@@ -367,7 +384,12 @@ function unlikelyFromCard(card: AlertCard): boolean {
  *    alerts (to 2026-10-17) Lukas texted 28% of the ones saved against 16% of
  *    his own searches' results, and one became a booking.
  */
-async function lookUpAlertListing(zpid: string, card: AlertCard | undefined, trusted: boolean): Promise<AlertLookup> {
+async function lookUpAlertListing(
+  zpid: string,
+  card: AlertCard | undefined,
+  trusted: boolean,
+  brokerConfig: BuilderBrokerConfig
+): Promise<AlertLookup> {
   if (card?.address && card.city) {
     const compass = await fetchCompassListing({ address: card.address, city: card.city, price: card.price, state: card.state }).catch(
       (error) => {
@@ -389,7 +411,7 @@ async function lookUpAlertListing(zpid: string, card: AlertCard | undefined, tru
         },
       };
     }
-    if (unlikelyFromCard(card)) {
+    if (unlikelyFromCard(card, brokerConfig)) {
       // A carousel listing that's unlikely anyway isn't worth a row at all.
       if (!trusted) return { source: "skipped", listing: null };
       return {

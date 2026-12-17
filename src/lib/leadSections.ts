@@ -11,8 +11,19 @@
 // so the copy a draft is written for can't disagree with the section the
 // listing was found in.
 
-import { and, eq, inArray, max } from "drizzle-orm";
+import { and, eq, inArray, max, sql } from "drizzle-orm";
 import { db } from "@/db";
+import {
+  BUILDER_FINGERPRINT,
+  DEFAULT_BUILDER_BROKERS,
+  DEFAULT_CORPORATE_BROKERS,
+  getBuilderBrokerConfig,
+  isBuilderBrokerName,
+  isCorporateBrokerName,
+  matchedBrokerEntry,
+  normalizeBrokerName,
+  type BuilderBrokerConfig,
+} from "@/lib/builderBrokers";
 import { getMarkets } from "@/lib/marketsData";
 import type { Market, MarketIndex } from "@/lib/markets";
 import { agentInteractions, agents, listings, messageSends, type Listing } from "@/db/schema";
@@ -93,6 +104,23 @@ export interface LeadSectionInput {
    * caller has the index. Empty/missing = the old Portland constant below.
    */
   assignedMediaBrokers?: string[] | null;
+  /**
+   * Builder-filter facts (builderHardCodes / builderSoftSignals below),
+   * handed in by refreshLeadSections from the row. Callers holding only part
+   * of a listing (the email-alert card path) pass what they have; a missing
+   * fact just means that signal doesn't fire.
+   */
+  address?: string | null;
+  listingUrl?: string | null;
+  scoreReasoning?: string | null;
+  photoCount?: number | null;
+  photos?: string[] | null;
+  isComingSoon?: boolean | null;
+  /** This agent's listings found in the last BUILDER_AGENT_VOLUME_DAYS, when counted. */
+  agentListingCount60d?: number | null;
+  /** Active builder/corporate names (lib/builderBrokers.ts); undefined = code defaults. */
+  builderBrokers?: string[] | null;
+  corporateBrokers?: string[] | null;
 }
 
 function daysSince(date: Date | null | undefined): number | null {
@@ -124,29 +152,171 @@ export function hasNoAgent(listing: LeadSectionInput): boolean {
 }
 
 /**
- * Brokerages that are really home builders (Lennar, D.R. Horton, Sekisui
- * House…). Their listings are the same plan over and over, often with
- * rendered photos, and their sales reps don't hire photographers. Matched on
- * the listing's brokerage, which is how builders list on Zillow. Checked
- * against every brokerage on file: "Mountain West" is left out on purpose
- * (Coldwell Banker Mountain West is a normal brokerage).
+ * Builder & corporate excludes (2026-12-17, from an audit of the 8,507
+ * listings found in the previous 60 days). Builders list differently from
+ * agents everywhere — community URLs, plan names instead of street
+ * addresses, $…990 pricing, rendered photos — and their sales reps don't
+ * hire photographers, so anything they touch belongs in Unlikely:
+ *
+ * Hard, any one sends the listing to Unlikely (builderHardCodes):
+ * - listing_url contains /community/ (201 in the audit window)
+ * - address contains the word "Plan" (206; "\bplan\b", so "Plantation" and
+ *   "Plano" never fire — every hit in the data is a builder plan name)
+ * - broker_name is a builder: a name from the editable `builder_brokers`
+ *   table (lib/builderBrokers.ts; Lennar, Sekisui House, Pulte, KB Home,
+ *   Taylor Morrison, Tri Pointe, K. Hovnanian, Beazer…) or a generic
+ *   builder fingerprint ("… Homes, Inc.", "… Construction"). Normalized
+ *   before matching, so "SEKISUI HOUSE PNW, INC." and "…, INC" are one.
+ * - broker_name is a corporate seller with no agent to win (Opendoor,
+ *   Redfin — the table's "corporate" kind; Redfin books its agents' media
+ *   centrally, Lukas 2026-10-09, and Opendoor is the same shape).
+ *
+ * Soft (builderSoftSignals): weaker builder fingerprints that only count
+ * together — at least BUILDER_SOFT_SIGNAL_THRESHOLD of them, including at
+ * least one strong one (rendering, no house number, address keyword, agent
+ * volume), sends the listing to Unlikely. Two weak signals ($…990/999
+ * pricing and few-photos-coming-soon) together are not enough: both have
+ * high base rates among normal listings (710 and 136 of 8,507 in the audit)
+ * and photo_count is a snapshot from when the listing was found that goes
+ * stale (16757 SW Rogue River Ter still reads 1 photo / coming soon long
+ * after photos landed), so the pair fired on three normal-brokerage
+ * listings and no identifiable builder in the audit replay.
+ *
+ * Which rule fired is stored on the listing (unlikely_reason) so any
+ * exclusion can be audited; scripts/builder-filter-audit.mts replays these
+ * rules over the last 60 days and prints samples both ways.
  */
-const BUILDER_BROKER =
-  /\b(lennar|risewell|d\.?\s?r\.?\s?horton|sekisui|pulte|del webb|toll brothers|kb home|weekley|taylor morrison|richmond american|meritage|century communities|hayden homes|pahlisch|holt homes|stone ?bridge homes|legend homes|adair homes|woodbridge homes|kda homes|pacific lifestyle homes|custom homes|new home (co|company|star)|homes,? inc|homes llc|sales corp|home ?builders?|builders?|construction|communities)\b/i;
 
-export function isBuilderListing(brokerName: string | null | undefined): boolean {
-  return !!brokerName && BUILDER_BROKER.test(brokerName);
+export function isBuilderListing(
+  brokerName: string | null | undefined,
+  builderNames?: readonly string[] | null
+): boolean {
+  return isBuilderBrokerName(brokerName, builderNames);
+}
+
+export function hasInHouseMedia(
+  brokerName: string | null | undefined,
+  corporateNames?: readonly string[] | null
+): boolean {
+  return isCorporateBrokerName(brokerName, corporateNames);
+}
+
+/** Window the builder-agent volume signal counts over. */
+export const BUILDER_AGENT_VOLUME_DAYS = 60;
+/** Same-agent listings in that window that count as the volume signal (with a builder-ish broker). */
+export const BUILDER_AGENT_VOLUME_THRESHOLD = 15;
+/** Soft builder signals needed to send a listing to Unlikely. */
+export const BUILDER_SOFT_SIGNAL_THRESHOLD = 2;
+
+/**
+ * The soft signals strong enough to anchor an exclusion. The other two
+ * (price_990_999, few_photos_coming_soon) are weak: common among normal
+ * listings, and the photo one rests on a snapshot that goes stale. A weak
+ * signal still counts toward the threshold next to a strong one (rendering
+ * + $…999 is the classic builder pair) — it just can't be one of two weaks.
+ */
+export const BUILDER_STRONG_SIGNALS = [
+  "rendering",
+  "no_house_number",
+  "address_keyword",
+  "agent_volume_builder_broker",
+] as const;
+
+const PLAN_ADDRESS_RE = /\bplan\b/i;
+const ADDRESS_KEYWORD_RE = /\b(lots?|phase|residences?|collections?)\b/i;
+const RENDERING_RE = /\brender\w*/i;
+
+function builderConfigOf(
+  listing: Pick<LeadSectionInput, "builderBrokers" | "corporateBrokers">
+): BuilderBrokerConfig {
+  return {
+    builders: listing.builderBrokers ?? DEFAULT_BUILDER_BROKERS,
+    corporates: listing.corporateBrokers ?? DEFAULT_CORPORATE_BROKERS,
+  };
+}
+
+/** The hard builder/corporate excludes that fire on this listing, as reason codes. */
+export function builderHardCodes(listing: LeadSectionInput): string[] {
+  const codes: string[] = [];
+  if (listing.listingUrl?.includes("/community/")) codes.push("community_url");
+  if (PLAN_ADDRESS_RE.test(listing.address ?? "")) codes.push("plan_address");
+  const config = builderConfigOf(listing);
+  const entry = matchedBrokerEntry(listing.brokerName, config.builders);
+  if (entry) codes.push(`builder_broker:${entry}`);
+  else if (listing.brokerName && BUILDER_FINGERPRINT.test(listing.brokerName)) codes.push("builder_broker:fingerprint");
+  const corporate = matchedBrokerEntry(listing.brokerName, config.corporates);
+  if (corporate) codes.push(`corporate_broker:${corporate}`);
+  return codes;
+}
+
+/** The soft builder signals present on this listing (see the header comment above). */
+export function builderSoftSignals(listing: LeadSectionInput): string[] {
+  const signals: string[] = [];
+  const address = listing.address ?? "";
+  // A street address starts with its house number; builder plan/lot
+  // addresses ("The 1609 Plan, Laurel Woods", "Wendling Rd") don't. Only
+  // counts when an address is known at all.
+  if (address.trim() && !/^\s*\d/.test(address)) signals.push("no_house_number");
+  if (RENDERING_RE.test(listing.scoreReasoning ?? "")) signals.push("rendering");
+  // Builders price at $709,990; agents do too (710 of 8,507 in the audit),
+  // which is why this is only ever one signal of two.
+  if (listing.price != null && (listing.price % 1000 === 990 || listing.price % 1000 === 999)) signals.push("price_990_999");
+  // A rep moving 15+ builder listings in 60 days is a sales office, not an
+  // agent choosing a photographer. The builder-ish broker is required so a
+  // busy normal agent (a team lead at 20+ under a regular brokerage) never
+  // trips it on volume alone.
+  const config = builderConfigOf(listing);
+  if (
+    (listing.agentListingCount60d ?? 0) >= BUILDER_AGENT_VOLUME_THRESHOLD &&
+    isBuilderBrokerName(listing.brokerName, config.builders)
+  ) {
+    signals.push("agent_volume_builder_broker");
+  }
+  if (ADDRESS_KEYWORD_RE.test(address)) signals.push("address_keyword");
+  const photoCount = listing.photoCount ?? listing.photos?.length ?? null;
+  if (photoCount != null && photoCount <= 3 && listing.isComingSoon) signals.push("few_photos_coming_soon");
+  return signals;
+}
+
+/** Enough soft signals together: at least the threshold count, at least one of them strong. */
+export function builderSoftExcluded(listing: LeadSectionInput): boolean {
+  const signals = builderSoftSignals(listing);
+  return (
+    signals.length >= BUILDER_SOFT_SIGNAL_THRESHOLD &&
+    signals.some((s) => (BUILDER_STRONG_SIGNALS as readonly string[]).includes(s))
+  );
+}
+
+/** Excluded as a builder/corporate listing: a hard rule, or enough soft signals together. */
+export function isBuilderExcluded(listing: LeadSectionInput): boolean {
+  return builderHardCodes(listing).length > 0 || builderSoftExcluded(listing);
+}
+
+/** Broker/agent-name key for the volume counts: case- and spacing-insensitive. */
+export function agentNameKey(name: string | null | undefined): string {
+  return (name ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
 /**
- * Brokerages that arrange listing media themselves. Redfin books and pays for
- * its agents' photos centrally, so the agent has no say in who shoots and
- * there's nothing to pitch them (Lukas, 2026-10-09).
+ * How many listings found in the last BUILDER_AGENT_VOLUME_DAYS carry each of
+ * the given agent names (normalized like agentNameKey). One grouped query for
+ * the names a refresh batch actually contains.
  */
-const IN_HOUSE_MEDIA_BROKER = /\bredfin\b/i;
-
-export function hasInHouseMedia(brokerName: string | null | undefined): boolean {
-  return !!brokerName && IN_HOUSE_MEDIA_BROKER.test(brokerName);
+export async function agentListingCounts60d(
+  names: (string | null | undefined)[]
+): Promise<Map<string, number>> {
+  const wanted = [...new Set(names.map(agentNameKey).filter(Boolean))];
+  if (wanted.length === 0) return new Map();
+  const since = new Date(Date.now() - BUILDER_AGENT_VOLUME_DAYS * 24 * 60 * 60 * 1000);
+  const keySql = sql`lower(regexp_replace(trim(${listings.agentName}), '[[:space:]]+', ' ', 'g'))`;
+  const rows = await db.execute<{ key: string; c: number }>(sql`
+    select ${keySql} as key, count(*)::int as c
+    from ${listings}
+    where ${listings.foundAt} >= ${since}
+      and ${listings.agentName} is not null
+      and ${keySql} in (${sql.join(wanted.map((w) => sql`${w}`), sql`, `)})
+    group by 1`);
+  return new Map(rows.rows.map((r) => [r.key, r.c]));
 }
 
 /**
@@ -165,15 +335,6 @@ export function hasInHouseMedia(brokerName: string | null | undefined): boolean 
  */
 const PORTLAND_ASSIGNED_MEDIA_BROKER = /\bberkshire hathaway home\s?services (nw|northwest)\b/i;
 
-/** Lowercased, punctuation-free, "Home Services" collapsed, for matching a stored broker name. */
-function normalizeBroker(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/home\s?services?/g, "homeservices")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
 export function hasAssignedMediaInMarket(
   listing: Pick<LeadSectionInput, "brokerName">,
   market: Market | null | undefined,
@@ -181,9 +342,9 @@ export function hasAssignedMediaInMarket(
 ): boolean {
   const broker = listing.brokerName?.trim();
   if (!broker) return false;
-  const configured = (assignedMediaBrokers ?? []).map(normalizeBroker).filter(Boolean);
+  const configured = (assignedMediaBrokers ?? []).map(normalizeBrokerName).filter(Boolean);
   if (configured.length > 0) {
-    const normalized = normalizeBroker(broker);
+    const normalized = normalizeBrokerName(broker);
     return configured.some((b) => normalized.includes(b));
   }
   return PORTLAND_ASSIGNED_MEDIA_BROKER.test(broker) && market === "portland";
@@ -209,22 +370,37 @@ export function isRecentlyTexted(lastTextedAt: Date | null | undefined): boolean
   return age != null && age < LEAD_RECENT_CONTACT_DAYS;
 }
 
-/** Under the floor, unreachable, a builder, a brokerage that handles its own media, or the agent already turned us down / never replied. */
-export function isLeadUnlikely(listing: LeadSectionInput): boolean {
+/**
+ * Every unlikely rule that fires on this listing, as reason codes (stored on
+ * listings.unlikely_reason by refreshLeadSections). Empty = not unlikely.
+ * Under the floor, land, unreachable, a builder/corporate listing (hard
+ * rules, or soft signals in combination — builderHardCodes /
+ * builderSoftSignals above), a brokerage that handles its own media, or the
+ * agent already turned us down / never replied.
+ */
+export function unlikelyReasons(listing: LeadSectionInput): string[] {
+  const reasons: string[] = [];
   // All land ("LOT") is Unlikely for now (Lukas, 2026-11-13), whatever the price.
-  if (listing.homeType === "LOT") return true;
-  if (isUnderPriceFloor(listing.price, listing.homeType)) return true;
-  if (hasNoAgent(listing)) return true;
-  if (isBuilderListing(listing.brokerName)) return true;
-  if (hasInHouseMedia(listing.brokerName)) return true;
-  if (hasAssignedMediaInMarket(listing, listing.market, listing.assignedMediaBrokers)) return true;
+  if (listing.homeType === "LOT") reasons.push("lot");
+  if (isUnderPriceFloor(listing.price, listing.homeType)) reasons.push("under_price_floor");
+  if (hasNoAgent(listing)) reasons.push("no_agent");
+  reasons.push(...builderHardCodes(listing));
+  if (builderSoftExcluded(listing)) reasons.push(`soft_builder:${builderSoftSignals(listing).join("+")}`);
+  if (hasAssignedMediaInMarket(listing, listing.market, listing.assignedMediaBrokers)) reasons.push("assigned_media_broker");
   // The number on file isn't a cell (a switchboard, a brokerage texting line):
   // a cold text there reaches nobody. Cold agents only — someone he knows is
   // reached some other way.
-  if ((listing.relationshipStatus ?? "cold") === "cold" && isNotCellLine(listing.phoneLineType)) return true;
+  if ((listing.relationshipStatus ?? "cold") === "cold" && isNotCellLine(listing.phoneLineType)) reasons.push("not_cell_line");
   // "ignored" is a dead end for outreach exactly like "declined" (they never
   // answered either text), but it is not a no: a reply still warms them up.
-  return listing.relationshipStatus === "declined" || listing.relationshipStatus === "ignored";
+  if (listing.relationshipStatus === "declined") reasons.push("declined");
+  else if (listing.relationshipStatus === "ignored") reasons.push("ignored");
+  return reasons;
+}
+
+/** Under the floor, unreachable, a builder, a brokerage that handles its own media, or the agent already turned us down / never replied. */
+export function isLeadUnlikely(listing: LeadSectionInput): boolean {
+  return unlikelyReasons(listing).length > 0;
 }
 
 /**
@@ -247,14 +423,21 @@ export function isLeadUnlikely(listing: LeadSectionInput): boolean {
  * texted rather than going back among the people who've never heard from him. A matching floor of 6 is what the preset targeting uses, so the
  * two can never disagree about where the line sits.
  */
-export function leadSection(listing: LeadSectionInput): LeadSection {
-  if (isLeadUnlikely(listing)) return "unlikely";
+/** A listing's section plus, for Unlikely, which rule(s) fired (stored as listings.unlikely_reason). */
+export interface LeadSectionDecision {
+  section: LeadSection;
+  reason: string | null;
+}
+
+export function decideLeadSection(listing: LeadSectionInput): LeadSectionDecision {
+  const reasons = unlikelyReasons(listing);
+  if (reasons.length > 0) return { section: "unlikely", reason: reasons.join(";") };
   const price = listing.price;
   const score = listing.score;
   const fresh = isLeadFresh(listing);
   const goodPhotos = score != null && score >= LEAD_GOOD_PHOTO_SCORE;
 
-  if (isRecentlyTexted(listing.lastContactedAt)) return "unlikely";
+  if (isRecentlyTexted(listing.lastContactedAt)) return { section: "unlikely", reason: "recently_texted" };
   // A stranger he has already texted can't get an opener again — every template
   // starts "Hey there, I'm Lukas" and they've had that one. They get their own
   // section whatever the listing looks like. People who answered are warm or
@@ -264,10 +447,14 @@ export function leadSection(listing: LeadSectionInput): LeadSection {
   // and nowhere else. Nothing built on top of the sections may pull them into
   // another one: no new Leads-page grouping (like "Near your shoots"), and no
   // template targeting another section. See docs/AGENT-GUIDE.md, hard rule 5.
-  if (listing.lastContactedAt && (listing.relationshipStatus ?? "cold") === "cold") return "texted";
-  if (!goodPhotos && fresh) return "photo";
-  if (price != null && price > LEAD_VIDEO_PRICE && goodPhotos && fresh) return "video";
-  return "backup";
+  if (listing.lastContactedAt && (listing.relationshipStatus ?? "cold") === "cold") return { section: "texted", reason: null };
+  if (!goodPhotos && fresh) return { section: "photo", reason: null };
+  if (price != null && price > LEAD_VIDEO_PRICE && goodPhotos && fresh) return { section: "video", reason: null };
+  return { section: "backup", reason: null };
+}
+
+export function leadSection(listing: LeadSectionInput): LeadSection {
+  return decideLeadSection(listing).section;
 }
 
 /** Convenience for a full listings row plus its resolved agent. */
@@ -283,8 +470,9 @@ export function leadSectionForListing(
 export const LEAD_SECTION_ORDER: LeadSection[] = ["photo", "video", "backup", "texted", "unlikely"];
 
 /**
- * Recomputes and stores listings.leadSection for the given ids, and returns
- * how many actually moved. Called wherever the inputs that decide a section
+ * Recomputes and stores listings.leadSection (and listings.unlikelyReason,
+ * which rule fired) for the given ids, and returns how many actually moved.
+ * Called wherever the inputs that decide a section
  * change — a price cut, a photo score landing, an agent being linked or
  * declined — because a stored column is only useful if it's kept honest, and a
  * section that silently went stale would mis-route every message
@@ -297,17 +485,19 @@ export const LEAD_SECTION_ORDER: LeadSection[] = ["photo", "video", "backup", "t
 export async function refreshLeadSections(
   ids: string[],
   mk?: MarketIndex,
-  options?: { readOnly?: boolean }
+  options?: { readOnly?: boolean; brokerConfig?: BuilderBrokerConfig }
 ): Promise<Map<string, LeadSection>> {
   if (ids.length === 0) return new Map();
   // The index is passed in when the caller already has one (the Leads page);
   // otherwise read it here. getMarkets() is React-cached, so this is one read
   // per request however many callers ask.
   const index = mk ?? (await getMarkets());
+  const brokerConfig = options?.brokerConfig ?? (await getBuilderBrokerConfig());
   const rows = await db
     .select({
       id: listings.id,
       leadSection: listings.leadSection,
+      unlikelyReason: listings.unlikelyReason,
       price: listings.price,
       homeType: listings.homeType,
       score: listings.score,
@@ -315,6 +505,12 @@ export async function refreshLeadSections(
       agentName: listings.agentName,
       agentPhone: listings.agentPhone,
       brokerName: listings.brokerName,
+      address: listings.address,
+      listingUrl: listings.listingUrl,
+      scoreReasoning: listings.scoreReasoning,
+      photoCount: listings.photoCount,
+      photos: listings.photos,
+      isComingSoon: listings.isComingSoon,
       city: listings.city,
       state: listings.state,
       listedAt: listings.listedAt,
@@ -327,34 +523,39 @@ export async function refreshLeadSections(
     .leftJoin(agents, eq(listings.agentId, agents.id))
     .where(inArray(listings.id, ids));
 
-  const lastContact = await lastTextByAgent(
-    rows.map((r) => r.agentId).filter((id): id is string => id != null)
-  );
+  const [lastContact, agentCounts] = await Promise.all([
+    lastTextByAgent(rows.map((r) => r.agentId).filter((id): id is string => id != null)),
+    agentListingCounts60d(rows.map((r) => r.agentName)),
+  ]);
 
-  // leadSection() rather than leadSectionForListing(): this is a projected row,
-  // not a full Listing, and the section rules only ever read these fields.
+  // decideLeadSection() rather than leadSectionForListing(): this is a projected
+  // row, not a full Listing, and the section rules only ever read these fields.
   const decided = rows.map((r) => {
     const market = index.marketFor({ city: r.city, state: r.state });
-    return {
-      id: r.id,
-      section: leadSection({
-        ...r,
-        market,
-        assignedMediaBrokers: index.get(market)?.outreach.assignedMediaBrokers ?? null,
-        relationshipStatus: r.relationshipStatus,
-        lastContactedAt: r.agentId ? lastContact.get(r.agentId) ?? null : null,
-      }),
-    };
+    const decision = decideLeadSection({
+      ...r,
+      market,
+      assignedMediaBrokers: index.get(market)?.outreach.assignedMediaBrokers ?? null,
+      relationshipStatus: r.relationshipStatus,
+      lastContactedAt: r.agentId ? lastContact.get(r.agentId) ?? null : null,
+      agentListingCount60d: agentCounts.get(agentNameKey(r.agentName)) ?? null,
+      builderBrokers: brokerConfig.builders,
+      corporateBrokers: brokerConfig.corporates,
+    });
+    return { id: r.id, section: decision.section, reason: decision.reason };
   });
   if (options?.readOnly) return new Map(decided.map((r) => [r.id, r.section]));
   const changed = decided.filter((r) => {
-    const stored = rows.find((x) => x.id === r.id)?.leadSection ?? null;
-    return stored !== r.section;
+    const stored = rows.find((x) => x.id === r.id);
+    return (stored?.leadSection ?? null) !== r.section || (stored?.unlikelyReason ?? null) !== r.reason;
   });
   // Sequential rather than a batched transaction: the counts involved are tens
   // per sync, and this keeps the write obviously correct.
   for (const row of changed) {
-    await db.update(listings).set({ leadSection: row.section }).where(eq(listings.id, row.id));
+    await db
+      .update(listings)
+      .set({ leadSection: row.section, unlikelyReason: row.reason })
+      .where(eq(listings.id, row.id));
   }
   return new Map(decided.map((r) => [r.id, r.section]));
 }

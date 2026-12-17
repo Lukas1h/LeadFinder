@@ -1,8 +1,9 @@
 "use server";
 
 import { db } from "@/db";
-import { searchSources, appSettings, emailAccounts } from "@/db/schema";
+import { searchSources, appSettings, emailAccounts, builderBrokers, BUILDER_BROKER_KINDS, type BuilderBrokerKind } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
+import { normalizeBrokerName } from "@/lib/builderBrokers";
 import { revalidatePath } from "next/cache";
 import { encryptSecret } from "@/lib/secretBox";
 import { getMailboxById, setDefaultAccount, testMailboxConnection } from "@/lib/emailAccounts";
@@ -73,6 +74,62 @@ export async function deleteSource(id: string) {
 export async function toggleSource(id: string, enabled: boolean) {
   await db.update(searchSources).set({ enabled }).where(eq(searchSources.id, id));
   revalidatePath("/settings");
+}
+
+// ─── Builder & corporate brokers (lib/builderBrokers.ts) ───
+//
+// One row per name; matching is on normalized_name (case/punctuation
+// stripped), so adding "Sekisui House PNW" also covers the "…, INC."
+// spellings. Toggling active off keeps the row (and its history in
+// unlikely_reason codes) without excluding; deleting removes it entirely.
+// Either way the Leads page re-decides sections on its next load, so no
+// backfill is needed after an edit.
+
+export interface BuilderBrokerInput {
+  name: string;
+  kind: string;
+}
+
+function revalidateBrokerPages() {
+  revalidatePath("/settings");
+  revalidatePath("/", "layout");
+}
+
+export async function createBuilderBroker(input: BuilderBrokerInput) {
+  const name = input.name.trim();
+  if (!name) return { error: "Give the brokerage a name" };
+  if (name.length > 80) return { error: "That name is too long (80 characters max)" };
+  if (!(BUILDER_BROKER_KINDS as readonly string[]).includes(input.kind)) {
+    return { error: "Kind must be builder or corporate" };
+  }
+  const kind = input.kind as BuilderBrokerKind;
+  const normalizedName = normalizeBrokerName(name);
+  if (!normalizedName) return { error: "That name has no letters or numbers to match on" };
+
+  const [existing] = await db
+    .select({ id: builderBrokers.id })
+    .from(builderBrokers)
+    .where(eq(builderBrokers.normalizedName, normalizedName));
+  if (existing) return { error: `"${name}" is already on the list` };
+
+  await db.insert(builderBrokers).values({ name, normalizedName, kind });
+  revalidateBrokerPages();
+  return { error: null };
+}
+
+export async function setBuilderBrokerActive(id: string, active: boolean) {
+  await db
+    .update(builderBrokers)
+    .set({ active, updatedAt: new Date() })
+    .where(eq(builderBrokers.id, id));
+  revalidateBrokerPages();
+  return { error: null };
+}
+
+export async function deleteBuilderBroker(id: string) {
+  await db.delete(builderBrokers).where(eq(builderBrokers.id, id));
+  revalidateBrokerPages();
+  return { error: null };
 }
 
 export async function updateFollowUpAfterDays(days: number) {
