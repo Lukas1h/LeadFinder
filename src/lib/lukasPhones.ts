@@ -46,8 +46,15 @@ export const LUKAS_PHONES: LukasPhone[] = [
   { e164: LUKAS_PHONE_916, label: "(916) 820-4640 · California" },
 ];
 
+const DELIVERABILITY_TWILIO_NUMBER = process.env.DELIVERABILITY_TWILIO_NUMBER?.trim();
+
 /** Every number that is Lukas's, retired ones included: never an agent's. */
-export const LUKAS_OWN_NUMBERS: string[] = [...LUKAS_PHONES.map((p) => p.e164), LUKAS_PHONE_971_OLD, "+19094965572"];
+export const LUKAS_OWN_NUMBERS: string[] = [
+  ...LUKAS_PHONES.map((p) => p.e164),
+  LUKAS_PHONE_971_OLD,
+  "+19094965572",
+  ...(DELIVERABILITY_TWILIO_NUMBER ? [DELIVERABILITY_TWILIO_NUMBER] : []),
+];
 
 const PORTLAND_CODES = new Set(["503", "971"]);
 

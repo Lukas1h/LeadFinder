@@ -56,8 +56,9 @@ function claimedAttachments(value: unknown): { name?: unknown; contentType?: unk
 
 /**
  * The bridge asking for something to send. Manual texts go first, then
- * warm-up texts whose `send_after` has passed (scripts/warmup-lines.mts), then
- * (only when pacing allows) one new cold text, created and claimed in this call.
+ * warm-up texts and deliverability-check texts whose `send_after` has passed
+ * (scripts/warmup-lines.mts, lib/deliverability/), then (only when pacing
+ * allows) one new cold text, created and claimed in this call.
  *
  * Manual rows are claimed with a single conditional UPDATE so two bridges (or
  * two pollers on one Mac) can't take the same text.
@@ -104,8 +105,8 @@ export async function POST(req: Request) {
        where id = (
          select id from ${imessageOutbox}
           where line_id = ${line.id}::uuid and status = 'pending'
-            and (kind = 'manual' or (kind = 'warmup' and send_after <= now()))
-          order by (kind = 'warmup'), coalesce(send_after, created_at)
+            and (kind = 'manual' or (kind in ('warmup', 'check') and send_after <= now()))
+          order by (kind <> 'manual'), coalesce(send_after, created_at)
           limit 1
           for update skip locked
        )
@@ -137,7 +138,7 @@ export async function POST(req: Request) {
       return NextResponse.json({
         job: {
           id: manualRow.id,
-          kind: manualRow.kind === "warmup" ? "warmup" : "manual",
+          kind: manualRow.kind === "warmup" ? "warmup" : manualRow.kind === "check" ? "check" : "manual",
           to: manualRow.recipient_phone,
           parts: manualRow.parts,
           ...(delays ? { delays } : {}),

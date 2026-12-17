@@ -1102,6 +1102,28 @@ or test-send to an agent without his explicit ask).
   `linechat_ro` (SELECT only, no `imessage_files`/`portfolio_images`/
   `receipts`, 20 s timeout; URL in `~/.leadfinder-linechat/ro-url`). Only
   texts from the 541 are answered; friends' and other lines' texts are not.
+- **Deliverability check** (since 2026-12-17, `lib/deliverability/`, table
+  `deliverability_checks`). A run texts a 6-digit code ("check 482193 👍")
+  from every line to every other line and, once env
+  `DELIVERABILITY_TWILIO_NUMBER` is set, to a Twilio number (real SMS, the
+  only test an iMessage path can't hide). Outbox kind `check` (claimed like
+  `warmup`: after manual rows, ignoring pause/pacing). Runs: weekdays 07:00
+  and 13:00 PT from `cron/imessage-lines` (2-hour dedupe per reason; per line
+  for `health_hold`), after every early-stop hold (`checkLineHealth` →
+  `health_hold`, held line only), and on demand (`POST
+  /api/deliverability/v1/run`, bearer CRON_SECRET). The same cron settles
+  rows: received when the code shows up inbound on the receiving line
+  (`imessage_messages`) or at Twilio (`POST /api/deliverability/v1/twilio?k=`
+  `TWILIO_HOOK_SECRET`), missing 15 min after sent, not_sent if the bridge
+  never took it in 20 min (row cancelled). Verdict per sender line
+  (`verdict.ts`): none of its texts arrived, or its Twilio text missing →
+  send fail; none of the texts to it arrived → receive fail; either holds the
+  line until the next day's window + push "{market} texts not arriving";
+  everything not_sent = offline (warn event only). A `health_hold` run that
+  passes pushes "texts are arriving" (slow day, not a block). Results are
+  `bridge_events` kind `deliverability`. Twilio (account in env
+  `TWILIO_ACCOUNT_SID`) can't buy a number until Lukas finishes the Trust Hub
+  KYC profile; sending back from Twilio would also need A2P 10DLC.
 - **Mac offline** (asleep, off the hotspot): nothing sends and nothing piles
   up; the bridge backs off and resumes alone, one text then normal gaps. A
   text in flight when it dropped is failed as "bridge timeout" after 10 min,

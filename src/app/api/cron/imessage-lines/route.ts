@@ -7,9 +7,10 @@ import {
   enrollDue as enrollDueAutomations,
   expireStaleApprovals,
 } from "@/lib/automations/runtime";
-import { isInWindow } from "@/lib/autoOutreach/pacing";
+import { isInWindow, localParts } from "@/lib/autoOutreach/pacing";
 import { isBluetoothLine, phoneAlertsFor } from "@/lib/autoOutreach/phoneAlerts";
 import { recordBridgeEvents } from "@/lib/bridgeEvents";
+import { evaluateDeliverability, startDeliverabilityRun } from "@/lib/deliverability/check";
 import { notifyLineOffline, notifyLinePhone } from "@/lib/push";
 
 /** A Mac quiet this long is offline (it heartbeats every 60 s). */
@@ -61,6 +62,29 @@ export async function GET(request: NextRequest) {
     console.error("automation dispatch failed", err);
   }
 
+  // Deliverability checks (lib/deliverability/check.ts): settle finished test
+  // runs, then start the weekday 7:00 and 13:00 checks. The 2-hour dedupe in
+  // startDeliverabilityRun prevents a double trigger within the 10-minute band.
+  let deliverabilityEvaluation: Awaited<ReturnType<typeof evaluateDeliverability>> | null = null;
+  try {
+    deliverabilityEvaluation = await evaluateDeliverability(now);
+  } catch (err) {
+    console.error("deliverability evaluation failed", err);
+  }
+  let deliverabilityRun: Awaited<ReturnType<typeof startDeliverabilityRun>> | null = null;
+  try {
+    const pacific = localParts(now, "America/Los_Angeles");
+    if (pacific.weekday >= 1 && pacific.weekday <= 5) {
+      if (pacific.minuteOfDay >= 7 * 60 && pacific.minuteOfDay < 7 * 60 + 10) {
+        deliverabilityRun = await startDeliverabilityRun("morning");
+      } else if (pacific.minuteOfDay >= 13 * 60 && pacific.minuteOfDay < 13 * 60 + 10) {
+        deliverabilityRun = await startDeliverabilityRun("midday");
+      }
+    }
+  } catch (err) {
+    console.error("deliverability run start failed", err);
+  }
+
   // Bluetooth (MAP) lines: phone/bridge alerts for every line, paused or not
   // (lib/autoOutreach/phoneAlerts.ts). They replace the Mac-offline push below.
   const allLines = await db.select().from(imessageLines);
@@ -109,5 +133,7 @@ export async function GET(request: NextRequest) {
     automationsEnrolled,
     automationApprovalsExpired,
     automationRuns,
+    deliverabilityEvaluation,
+    deliverabilityRun,
   });
 }

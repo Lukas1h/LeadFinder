@@ -187,6 +187,16 @@ export async function checkLineHealth(
     .set({ heldUntil, heldReason: result.reason })
     .where(eq(imessageLines.id, line.id));
 
+  // Confirm whether the line's texts are actually arriving; if they are, the
+  // low replies were just a slow day. Dynamic import keeps the two DB modules
+  // from forming an import cycle.
+  try {
+    const { startDeliverabilityRun } = await import("@/lib/deliverability/check");
+    await startDeliverabilityRun("health_hold", { onlyLineIds: [line.id] });
+  } catch (err) {
+    console.error("deliverability health_hold run failed", line.id, err);
+  }
+
   try {
     const mk = await getMarkets();
     const label = mk.label(line.marketKey) || line.label || line.phone;

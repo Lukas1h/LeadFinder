@@ -172,6 +172,17 @@ export const listings = pgTable("listings", {
   // change — the price, the photo score, the agent.
   leadSection: text("lead_section"),
 
+  // Which unlikely rule(s) fired, as codes joined by ";", written together
+  // with leadSection by refreshLeadSections (lib/leadSections.ts): hard
+  // builder excludes ("community_url", "plan_address",
+  // "builder_broker:lennar", "corporate_broker:opendoor"), soft builder
+  // signals ("soft_builder:price_990_999+rendering"), and the older rules
+  // ("lot", "under_price_floor", "no_agent", "assigned_media_broker",
+  // "not_cell_line", "declined", "ignored", "recently_texted"). Null when
+  // the listing is not unlikely. This is the audit trail for why a listing
+  // sits in Unlikely matches — see scripts/builder-filter-audit.mts.
+  unlikelyReason: text("unlikely_reason"),
+
   score: integer("score"),
   scoreReasoning: text("score_reasoning"),
   // Asked in the same photo-scoring call (lib/photoScore.ts), so free: is the
@@ -1021,6 +1032,31 @@ export const appSettings = pgTable("app_settings", {
 });
 
 export type AppSettings = typeof appSettings.$inferSelect;
+
+// Brokerages that are home builders (or corporate sellers with no individual
+// agent to win) — their listings go to Unlikely matches (lib/leadSections.ts
+// → lib/builderBrokers.ts). One row per name so a builder can be added or
+// disabled from Settings without a deploy; the code defaults in
+// lib/builderBrokers.ts are the fallback while this table is empty. `name`
+// is display text; matching normalizes it (`normalized_name`, case and
+// punctuation stripped) and checks whether the listing's brokerage contains
+// it, so "SEKISUI HOUSE PNW, INC." and "SEKISUI HOUSE PNW, INC" are the same
+// entry. kind "corporate" = Opendoor/Redfin: not builders, same problem.
+export const BUILDER_BROKER_KINDS = ["builder", "corporate"] as const;
+export type BuilderBrokerKind = (typeof BUILDER_BROKER_KINDS)[number];
+
+export const builderBrokers = pgTable("builder_brokers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  normalizedName: text("normalized_name").notNull().unique(),
+  kind: text("kind").notNull().default("builder"),
+  active: boolean("active").notNull().default(true),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type BuilderBroker = typeof builderBrokers.$inferSelect;
 
 // Sending accounts for outbound email. The app sends from exactly one of these
 // at a time (isDefault), but old ones stay configured rather than being
@@ -2534,3 +2570,34 @@ export const bridgeEvents = pgTable("bridge_events", {
 });
 
 export type BridgeEvent = typeof bridgeEvents.$inferSelect;
+
+// Deliverability check (since 2026-12-17, lib/deliverability/): each run texts
+// a short code from every line to the other lines and to the Twilio receiver
+// (env DELIVERABILITY_TWILIO_NUMBER), then looks for it on the other side. One
+// row per test text. A line whose texts don't arrive is held for the day.
+export const deliverabilityChecks = pgTable(
+  "deliverability_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id").notNull(),
+    // morning | midday | health_hold | manual
+    reason: text("reason").notNull(),
+    fromLineId: uuid("from_line_id").references(() => imessageLines.id, { onDelete: "cascade" }),
+    fromPhone: text("from_phone").notNull(),
+    // Set when the receiver is a line; null for the Twilio receiver.
+    toLineId: uuid("to_line_id").references(() => imessageLines.id, { onDelete: "cascade" }),
+    toPhone: text("to_phone").notNull(),
+    // The code inside the text, unique per row.
+    token: text("token").notNull().unique(),
+    body: text("body").notNull(),
+    outboxId: uuid("outbox_id").references(() => imessageOutbox.id, { onDelete: "set null" }),
+    // pending | received | missing | not_sent (the phone never took it: line offline)
+    status: text("status").notNull().default("pending"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    receivedAt: timestamp("received_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // When the run's result was acted on (hold/push); set on every row of the run.
+    evaluatedAt: timestamp("evaluated_at", { withTimezone: true }),
+  },
+  (t) => [index("deliverability_checks_run").on(t.runId), index("deliverability_checks_status").on(t.status)]
+);
