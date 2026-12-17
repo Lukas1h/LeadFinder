@@ -6,8 +6,8 @@
  * day is one of `send_days` (0 = Sunday), the local minute is inside
  * `send_start_minute`..`send_end_minute`, `next_send_at` has passed, and fewer
  * than `effective_cap` auto cold texts have gone out today (local day). The cap
- * ramps from the day `ramp_started_at` was set: 5/day for week one, 15/day for
- * week two, then `daily_cap`. An optional mid-day break
+ * ramps from the day `ramp_started_at` was set: 5/day for week one, 10/day for
+ * week two, 20/day for week three, then `daily_cap`. An optional mid-day break
  * (`break_start_minute`..`break_end_minute`) holds cold texts only; replies
  * and the bridge's "is it sending hours?" checks still use the plain window.
  *
@@ -151,13 +151,17 @@ export function addLocalDays(dayStart: Date, days: number, timeZone: string): Da
 
 /**
  * The day's cold-text allowance: 5/day for the first 7 days of the ramp,
- * 15/day for the next 7, then `dailyCap`. No ramp start = already at the cap.
+ * 10/day for the next 7, 20/day for the third week, then `dailyCap`. Slower
+ * since 2026-12-16: two new numbers were carrier-blocked within days at
+ * 25–50/day, likely from the low reply rate of a fresh number's cold texts.
+ * No ramp start = already at the cap.
  */
 export function effectiveCap(line: PacingLine, now: Date): number {
   if (!line.rampStartedAt) return line.dailyCap;
   const days = Math.floor((now.getTime() - line.rampStartedAt.getTime()) / 86_400_000);
   if (days < 7) return Math.min(5, line.dailyCap);
-  if (days < 14) return Math.min(15, line.dailyCap);
+  if (days < 14) return Math.min(10, line.dailyCap);
+  if (days < 21) return Math.min(20, line.dailyCap);
   return line.dailyCap;
 }
 

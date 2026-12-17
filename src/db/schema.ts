@@ -2165,6 +2165,10 @@ export const imessageOutbox = pgTable("imessage_outbox", {
   // reports "sent" to whatever opened it, exactly like the Messages sheet), so
   // ingest must not log a second outbound interaction for it.
   callerRecords: boolean("caller_records").notNull().default(false),
+  // Not sent before this time (null = as soon as the bridge polls). Used by
+  // kind "warmup" rows (scripts/warmup-lines.mts): scheduled texts to Lukas,
+  // friends and the other lines that warm a new number up before cold outreach.
+  sendAfter: timestamp("send_after", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   claimedAt: timestamp("claimed_at", { withTimezone: true }),
   sentAt: timestamp("sent_at", { withTimezone: true }),

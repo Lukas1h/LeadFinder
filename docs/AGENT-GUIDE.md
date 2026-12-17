@@ -291,7 +291,7 @@ corridor `pointArea` (box −117.70…−114.40 / 33.42…34.75, 70 mi) that kee
 and San Diego county towns out; $400k floor; pricing cloned from Sacramento's
 2026-12-10 menu ($259 / $329 featured / $359, video/reel/3D off). No shooters
 yet (recruit north Ontario/Rancho/Riverside + south Temecula/Murrieta before any
-outreach). Its **909** (+19094965572) now sits in `phone`/`websitePhone`
+outreach). Its **951** (+19519059425; the 909 until it was carrier-blocked 2026-12-16) sits in `phone`/`websitePhone`
 (the pricing sheet's footer still shows 916 until the sheet is re-run with
 the 909 in `LUKAS_PHONES`). Its Zillow alerts
 (created 2026-12-10 on the leadfinder-zillow account, Instant): 15 Riverside
@@ -1036,8 +1036,8 @@ or test-send to an agent without his explicit ask).
   `sender` on Lukas's Mac. 541 and 971 are never automated. Pacing columns:
   `send_days` (0 = Sunday), `send_start_minute`/`send_end_minute` in
   `time_zone` (Mon–Fri 9:00–17:00 PT), `daily_cap` 40 ramped from
-  `ramp_started_at` (5/day week 1, 15 week 2 — set the first time it's
-  switched on), a random `min_gap_seconds`–`max_gap_seconds` (60–300) gap
+  `ramp_started_at` (5/day week 1, 10 week 2, 20 week 3 since 2026-12-16 —
+  was 5/15), a random `min_gap_seconds`–`max_gap_seconds` (60–300) gap
   (`next_send_at`). The numbers come from `exports/send-timing/REPORT.md`
   (days with 26–50 sends replied 33%, 51+ days 15%). Since 2026-12-08 Lukas
   set the caps to his recent daily volume instead, with no ramp: Portland 53,
@@ -1052,6 +1052,28 @@ or test-send to an agent without his explicit ask).
   still use the plain window. During the break `coldSendDue` reports
   `outside_window` with `nextAt` = the break's end (the iOS app decodes a
   fixed set of states). Edited in the same line dialog.
+- **Numbers as of 2026-12-16.** The 909 (+19094965572) and the old Portland
+  971 (+19714803552) were carrier-blocked for outgoing SMS and are retired
+  from outreach (the 909 is a hotspot SIM now; the old 971 sits on Lukas's
+  iPhone 16e for incoming only). Their line rows were repointed, not
+  replaced: **Inland Empire 951** (+19519059425, iPhone 11, iMessage on) and
+  **Portland 971** (+19718712900, iPhone SE 2, iMessage on), both on the
+  iMac; the bridge configs' `expectedPhone` changed with them
+  (`~/.leadfinder-map-{ie,pdx}.json`, old copies `.bak-*`). The Inland Empire
+  market's `phone`/`website_phone` is the 951. Sacramento's 916 is unchanged
+  but its iPhone 12 Pro was reset (bridge and Bluetooth pairing to redo).
+- **Warm-up for new numbers** (since 2026-12-16): a fresh number that only
+  sends cold texts gets blocked fast, so new lines first send ordinary two-way
+  traffic. `scripts/warmup-lines.mts` (dry run unless `--write`; `--list`,
+  `--cancel`) schedules casual texts from each line to Lukas's 541, to
+  friends' numbers passed with `--to` (they agreed to reply; agent numbers are
+  refused), and back and forth between the lines, 10:00–19:30 PT. They are
+  `imessage_outbox` rows of kind `warmup` with `send_after`; the bridge's
+  `next` claims them after manual rows once `send_after` passes, ignoring
+  pause/auto_send and pacing, and they never count as cold texts. Both new
+  lines sit paused with a "Warming up…" `paused_reason` and
+  `ramp_started_at` = Mon 2026-12-21, so cold outreach starts at 5/day when
+  Lukas unpauses and switches them on.
 - **Mac offline** (asleep, off the hotspot): nothing sends and nothing piles
   up; the bridge backs off and resumes alone, one text then normal gaps. A
   text in flight when it dropped is failed as "bridge timeout" after 10 min,
