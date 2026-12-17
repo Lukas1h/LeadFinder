@@ -14,10 +14,11 @@
  *
  *   npx tsx scripts/warmup-lines.mts                      # dry run: print the plan
  *   npx tsx scripts/warmup-lines.mts --write              # insert it
- *   --lines +19519059425,+19718712900   which lines send (default: both new lines)
+ *   --lines +19519059425,+19718712900,+19168204640   which lines send (default: all three)
  *   --to +1555...,+1555...              friends' numbers (they must have agreed to reply)
  *   --from 2026-12-17 --until 2026-12-20  local (PT) days, inclusive
- *   --per-friend 2  --per-lukas 2  --line-chats 2      texts per line per day
+ *   --per-friend 2  --per-lukas 2      texts per line per day
+ *   --line-chats 2   scripted back-and-forth conversations per line pair per day
  *   --list                               show pending warm-up rows
  *   --cancel                             cancel every pending warm-up row
  */
@@ -109,6 +110,25 @@ const REPLIES = [
   "thanks!",
   "just got your text",
 ];
+/** Line-to-line conversations: [speaker 0 = opener | 1 = other, text]. */
+const CONVOS: [0 | 1, string][][] = [
+  [[0, "you still coming saturday?"], [1, "yeah should be"], [1, "what time again"], [0, "like 7ish"], [1, "ok cool"], [0, "bring chips or something lol"], [1, "haha deal"]],
+  [[0, "did you watch the game last night"], [1, "only the second half"], [1, "that ending was crazy"], [0, "right?? I thought it was over"], [1, "same lol"]],
+  [[0, "hey whats that taco place you told me about"], [1, "la perla?"], [0, "yeah that one"], [1, "it's on 5th by the gas station"], [1, "get the al pastor"], [0, "noted 🙏"]],
+  [[0, "running late sorry"], [1, "all good"], [1, "how late"], [0, "15 min maybe"], [1, "ok I'll grab a table"], [0, "ty"]],
+  [[0, "omg it's so cold today"], [1, "I know I almost didn't leave the house"], [0, "lol same"], [0, "need coffee asap"], [1, "get me one too"]],
+  [[0, "can you send me that pic from yesterday"], [1, "which one"], [0, "the one at the park"], [1, "oh yeah one sec"], [1, "sent"], [0, "got it thanks"]],
+  [[0, "what are you doing for dinner"], [1, "no idea"], [1, "probably leftovers"], [0, "want to do pizza"], [1, "yes"], [1, "8?"], [0, "8 works"]],
+  [[0, "happy friday"], [1, "finally lol"], [0, "any plans this weekend"], [1, "not really, maybe a hike sunday"], [0, "nice, which trail"], [1, "haven't decided yet, you want to come?"], [0, "maybe! let me know"]],
+  [[0, "hey did you end up getting the tickets"], [1, "yes!!"], [1, "row f"], [0, "nice that's close"], [1, "I know I'm hyped"]],
+  [[0, "is the store still open"], [1, "til 9 I think"], [0, "ok perfect"], [0, "need anything"], [1, "milk if you're going lol"], [0, "got you"]],
+  [[0, "you up?"], [1, "yeah whats up"], [0, "just wanted to say thanks for today"], [1, "of course anytime"], [0, "🙌"]],
+  [[0, "car finally fixed"], [1, "how much"], [0, "don't ask lol"], [1, "that bad huh"], [0, "it was the alternator"], [1, "ugh"]],
+  [[0, "did mom call you"], [1, "yeah earlier"], [1, "about christmas?"], [0, "yep"], [1, "I told her we'd come sat"], [0, "ok good same"]],
+  [[0, "lmk when you're home"], [1, "10 min"], [0, "ok I'll swing by"], [1, "door's open"]],
+  [[0, "what was the name of that show you said"], [1, "the bear"], [0, "season 1 first right"], [1, "yeah obviously lol"], [0, "ok starting it tonight"], [1, "you'll love it"]],
+  [[0, "rain all week apparently"], [1, "of course"], [0, "gym tomorrow morning?"], [1, "6 or 7"], [0, "7, I'm not a monster"], [1, "lol ok 7"]],
+];
 const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
 const rand = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
 
@@ -129,7 +149,7 @@ function days(from: string, until: string): string[] {
 }
 
 // ---- plan ----
-const linePhones = opt("lines", "+19519059425,+19718712900").split(",").map(e164);
+const linePhones = opt("lines", "+19519059425,+19718712900,+19168204640").split(",").map(e164);
 const friends = opt("to", "").split(",").filter(Boolean).map(e164);
 const from = opt("from", new Date(Date.now() + 86_400_000).toLocaleDateString("en-CA", { timeZone: TZ }));
 const until = opt("until", "2026-12-20");
@@ -151,14 +171,13 @@ interface Row { lineId: string; label: string; to: string; text: string; at: Dat
 const plan: Row[] = [];
 const taken = new Map<string, number[]>(); // lineId+day → minutes used
 
-function slot(lineId: string, day: string, lo = START_MIN, hi = END_MIN): number | null {
-  const key = `${lineId}|${day}`;
-  const used = taken.get(key) ?? [];
-  for (let tries = 0; tries < 200; tries++) {
+/** A free start minute on every given line that day (LINE_GAP_MIN from anything else), reserved on all of them. */
+function slot(lineIds: string | string[], day: string, lo = START_MIN, hi = END_MIN): number | null {
+  const keys = (Array.isArray(lineIds) ? lineIds : [lineIds]).map((id) => `${id}|${day}`);
+  for (let tries = 0; tries < 400; tries++) {
     const m = rand(lo, hi);
-    if (used.every((u) => Math.abs(u - m) >= LINE_GAP_MIN)) {
-      used.push(m);
-      taken.set(key, used);
+    if (keys.every((key) => (taken.get(key) ?? []).every((u) => Math.abs(u - m) >= LINE_GAP_MIN))) {
+      for (const key of keys) taken.set(key, [...(taken.get(key) ?? []), m]);
       return m;
     }
   }
@@ -177,18 +196,24 @@ for (const day of days(from, until)) {
       if (m !== null) add(line as never, to, pick(OPENERS), day, m);
     }
   }
-  // Line ↔ line: A opens, B answers 3–12 min later, sometimes A answers back.
+  // Line ↔ line: a short scripted conversation (a few texts each way over a
+  // few minutes, 15 s–2 min apart), then a break of at least LINE_GAP_MIN.
   for (let i = 0; i < lines.length; i++)
     for (let j = i + 1; j < lines.length; j++)
       for (let c = 0; c < lineChats; c++) {
         const [a, b] = c % 2 === 0 ? [lines[i], lines[j]] : [lines[j], lines[i]];
-        const m = slot(a.id, day, START_MIN, END_MIN - 40);
+        const m = slot([a.id, b.id], day, START_MIN, END_MIN - 20);
         if (m === null) continue;
-        add(a as never, b.phone, pick(OPENERS), day, m);
-        const r = m + rand(3, 12);
-        (taken.get(`${b.id}|${day}`) ?? taken.set(`${b.id}|${day}`, []).get(`${b.id}|${day}`)!).push(r);
-        add(b as never, a.phone, pick(REPLIES), day, r);
-        if (Math.random() < 0.5) add(a as never, b.phone, pick(REPLIES), day, r + rand(2, 10));
+        const convo = pick(CONVOS);
+        let offsetMs = 0;
+        let prev = -1;
+        for (const [who, text] of convo) {
+          // Same speaker again = a quick follow-up; a reply takes longer.
+          if (prev !== -1) offsetMs += who === prev ? rand(4, 15) * 1000 : rand(15, 120) * 1000;
+          prev = who;
+          const [from, to] = who === 0 ? [a, b] : [b, a];
+          plan.push({ lineId: from.id, label: from.label, to: to.phone, text, at: new Date(zonedToUtc(day, m).getTime() + offsetMs) });
+        }
       }
 }
 const future = plan.filter((r) => r.at.getTime() > now + 60_000).sort((x, y) => x.at.getTime() - y.at.getTime());
