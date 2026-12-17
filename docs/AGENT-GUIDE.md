@@ -140,15 +140,32 @@ floors.
 
 Unlikely (`isLeadUnlikely` in `src/lib/leadSections.ts`): every lot/land
 listing (`home_type` `LOT`, for now, Lukas 2026-11-13), under the price
-floor, no agent, a builder, Redfin (books its own media; not even synced), a
-declined or ignored agent, and Berkshire Hathaway HomeServices NW Real Estate listings in
-the Portland market (`hasAssignedMediaInMarket`: that office assigns its agents
-a photographer, learned from Tim Sellers 2026-11-12; its Eugene/Florence
-listings and the Netarts office are unaffected). That rule lives on the market
+floor, no agent, a builder or corporate brokerage (next paragraph), a
+declined or ignored agent, and Berkshire Hathaway HomeServices NW Real Estate
+listings in the Portland market (`hasAssignedMediaInMarket`: that office
+assigns its agents a photographer, learned from Tim Sellers 2026-11-12; its
+Eugene/Florence listings and the Netarts office are unaffected). That rule
+lives on the market
 row now (`markets.outreach.assignedMediaBrokers`, backfilled for Portland); the
 code regex is the fallback while the list is empty. Also: a cold agent whose
 number isn't a cell (`isNotCellLine`: `phone_line_type` landline, fixedVoip,
 nonFixedVoip, tollFree, invalid…; not `mobile` or `unknown`, since 2026-11-30).
+
+Builders & corporate (2026-12-17): hard excludes are a `/community/` listing
+URL, the word "Plan" in the address, a builder brokerage, or a corporate
+brokerage (Opendoor/Redfin — no agent to win; Redfin also books its own media
+and isn't synced). The name lists live in the `builder_brokers` table
+(Settings → "Builder & corporate brokers"; `src/lib/builderBrokers.ts`),
+matched normalized (case/punctuation stripped, so the Sekisui spellings are
+one entry), with a generic fingerprint in code ("… Homes, Inc.",
+"… Construction") on top. Softer builder fingerprints — no house number,
+"rendering" in `score_reasoning`, $…990/999 pricing, an agent with 15+
+listings in 60 days under a builder-ish broker, Lot/Phase/Residence/
+Collection in the address, ≤3 photos while coming soon — exclude only in
+combination (2+, at least one strong; two weaks like pricing + the stale
+photo snapshot never do). Which rule fired is stored in
+`listings.unlikely_reason`; `scripts/builder-filter-audit.mts` replays the
+rules over the last 60 days with samples both ways (`--write` stores them).
 
 Map positions: `listings` and `bookings` both have `lat`, `lng`,
 `geocoded_at`, `geocode_source` (`census`, `osm`, or `osm_street` = matched
@@ -1121,9 +1138,11 @@ or test-send to an agent without his explicit ask).
   line until the next day's window + push "{market} texts not arriving";
   everything not_sent = offline (warn event only). A `health_hold` run that
   passes pushes "texts are arriving" (slow day, not a block). Results are
-  `bridge_events` kind `deliverability`. Twilio (account in env
-  `TWILIO_ACCOUNT_SID`) can't buy a number until Lukas finishes the Trust Hub
-  KYC profile; sending back from Twilio would also need A2P 10DLC.
+  `bridge_events` kind `deliverability`. The Twilio receiver is **(279)
+  296-0744** (bought 2026-12-17 on the Hahn Media account, env
+  `TWILIO_ACCOUNT_SID`, Primary Business Profile approved; SmsUrl = the
+  webhook above). It only receives: Twilio texting back needs A2P 10DLC
+  registration (not done). First live test: all three lines' SMS arrived.
 - **Mac offline** (asleep, off the hotspot): nothing sends and nothing piles
   up; the bridge backs off and resumes alone, one text then normal gaps. A
   text in flight when it dropped is failed as "bridge timeout" after 10 min,
