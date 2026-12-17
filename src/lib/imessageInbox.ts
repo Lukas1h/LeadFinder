@@ -23,7 +23,7 @@ import { EMAIL_RE, normalizeEmail, normalizePhone } from "@/lib/normalize";
 import { classifyReply, type ReplyClassification } from "@/lib/replyIntent";
 import { toE164 } from "@/lib/phoneLineType";
 import { notifyImessageReply } from "@/lib/push";
-import { LUKAS_PHONES } from "@/lib/lukasPhones";
+import { LUKAS_OWN_NUMBERS } from "@/lib/lukasPhones";
 import { brokerageForAgent } from "@/lib/agentBrokerage";
 import type { ThreadReplyTools } from "@/lib/inboxActions";
 import { getThreadActivities, type ThreadActivity } from "@/lib/threadActivity";
@@ -154,7 +154,7 @@ const AGENT_COLUMNS = {
 export async function findAgentsByHandle(handles: string[]): Promise<Map<string, HandleAgent | null>> {
   // Lukas's own numbers are never an agent (there's a "Lukas Hahn" agent row
   // with the 541 for testing): a text to or from them stays unmatched.
-  const own = new Set(LUKAS_PHONES.map((p) => tenDigits(p.e164)));
+  const own = new Set(LUKAS_OWN_NUMBERS.map((p) => tenDigits(p)));
   const unique = [...new Set(handles.filter(Boolean))].filter((h) => h.includes("@") || !own.has(tenDigits(h)));
   const byHandle = new Map<string, HandleAgent | null>();
   if (unique.length === 0) return byHandle;
@@ -232,7 +232,7 @@ export async function conversationRouteForPhone(phone: string): Promise<Conversa
   const normalized = normalizeHandle(phone ?? "");
   const digits = tenDigits(normalized);
   if (!normalized || normalized.includes("@") || !digits) return { lineId: null };
-  const own = new Set(LUKAS_PHONES.map((p) => tenDigits(p.e164)));
+  const own = new Set(LUKAS_OWN_NUMBERS.map((p) => tenDigits(p)));
   if (own.has(digits)) return { lineId: null };
 
   const [row] = await db

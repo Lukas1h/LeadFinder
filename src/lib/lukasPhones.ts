@@ -10,7 +10,7 @@
  *
  * Old rule (Lukas, 2026-11-27): the agent's own area code decides.
  * - 541 (and its 458 overlay) → his 541 number
- * - 503 / 971 (Portland) → (971) 480-3552 (541 since 2026-12-15, see below)
+ * - 503 / 971 (Portland) → the Portland line, (971) 871-2900 since 2026-12-16
  * - any California area code → (916) 820-4640 (until there are more CA numbers)
  * An agent with no phone, or another area code, falls back to the page's
  * market: Portland → 971, a California market → 916, else 541.
@@ -18,10 +18,11 @@
  * The website (lukashahn.media, its area pages, /book and their contact
  * cards): a California market → 916, anything else → 541.
  *
- * The 971 (Portland) line can't send since 2026-12-15 (likely carrier spam
- * flag; it still receives), so nothing hands it out any more: Portland area
- * codes and the Portland market fall back to 541 like the rest of Oregon, and
- * the website shows 541 (it used to keep the personal 541 off the site).
+ * The old Portland number (971) 480-3552 was carrier-blocked for sending on
+ * 2026-12-15 and is retired (incoming only, on Lukas's iPhone 16e); a page
+ * that still picks it shows the new (971) 871-2900 instead, and it stays in
+ * LUKAS_OWN_NUMBERS so texts from it are never matched to an agent. The
+ * website still shows 541.
  */
 
 import type { MarketDef, MarketIndex } from "@/lib/markets";
@@ -32,14 +33,21 @@ export interface LukasPhone {
 }
 
 export const LUKAS_PHONE_541 = "+15414303372";
-export const LUKAS_PHONE_971 = "+19714803552";
+export const LUKAS_PHONE_971 = "+19718712900";
+/** Retired 2026-12-16 (carrier-blocked for sending); incoming only. */
+export const LUKAS_PHONE_971_OLD = "+19714803552";
+export const LUKAS_PHONE_951 = "+19519059425";
 export const LUKAS_PHONE_916 = "+19168204640";
 
 export const LUKAS_PHONES: LukasPhone[] = [
   { e164: LUKAS_PHONE_541, label: "(541) 430-3372 · Eugene / rest of Oregon" },
-  { e164: LUKAS_PHONE_971, label: "(971) 480-3552 · Portland (can't send — don't use)" },
+  { e164: LUKAS_PHONE_971, label: "(971) 871-2900 · Portland" },
+  { e164: LUKAS_PHONE_951, label: "(951) 905-9425 · Southern California" },
   { e164: LUKAS_PHONE_916, label: "(916) 820-4640 · California" },
 ];
+
+/** Every number that is Lukas's, retired ones included: never an agent's. */
+export const LUKAS_OWN_NUMBERS: string[] = [...LUKAS_PHONES.map((p) => p.e164), LUKAS_PHONE_971_OLD, "+19094965572"];
 
 const PORTLAND_CODES = new Set(["503", "971"]);
 
@@ -68,7 +76,7 @@ export function lukasPhoneForAgentPhone(
   const m = markets?.all.find((x) => x.areaCodes.includes(code) && x.phone);
   if (m?.phone) return m.phone;
   if (code === "541" || code === "458") return LUKAS_PHONE_541;
-  if (PORTLAND_CODES.has(code)) return LUKAS_PHONE_541; // 971 line down (2026-12-15)
+  if (PORTLAND_CODES.has(code)) return LUKAS_PHONE_971;
   if (CALIFORNIA_CODES.has(code)) return LUKAS_PHONE_916;
   return null;
 }
@@ -98,6 +106,7 @@ export function resolveLukasPhone(input: {
 }): string {
   const m = input.market ?? input.markets?.get(input.marketKey) ?? null;
   const own = [m?.phone, m?.websitePhone].filter((p): p is string => !!p);
+  if (input.myPhone === LUKAS_PHONE_971_OLD) return LUKAS_PHONE_971;
   if (input.myPhone && (isLukasPhone(input.myPhone) || own.includes(input.myPhone))) return input.myPhone;
   if (input.website) {
     return m?.websitePhone ?? m?.phone ?? ((input.marketState ?? "").toUpperCase() === "CA" ? LUKAS_PHONE_916 : LUKAS_PHONE_541);

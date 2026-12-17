@@ -3,6 +3,9 @@
 //   btctl list            paired devices as JSON
 //   btctl connect <addr>  open the ACL link, wait up to 20 s
 //   btctl pair <addr>     pair with a device, wait up to 60 s
+//   btctl unpair <addr>   forget a paired device (a reset iPhone keeps an
+//                         address the Mac still holds stale keys for, and
+//                         every link then fails until the pairing is removed)
 //
 // Addresses may use ':' or '-' separators, in any case. Every command prints
 // one JSON object (or array) on stdout: list → an array of
@@ -171,6 +174,23 @@ func pair(_ address: String) -> Never {
   emit(["ok": true], exitCode: 0)
 }
 
+// MARK: - unpair
+
+func unpair(_ address: String) -> Never {
+  guard let device = IOBluetoothDevice(addressString: address) else {
+    fail("unknown device")
+  }
+  if device.isConnected() { device.closeConnection() }
+  // `remove` is IOBluetoothDevice's private "forget this device" (what the
+  // Bluetooth pane's Remove does); there is no public API for it.
+  let selector = NSSelectorFromString("remove")
+  guard device.responds(to: selector) else { fail("this macOS has no IOBluetoothDevice.remove") }
+  device.perform(selector)
+  Thread.sleep(forTimeInterval: 1)
+  if device.isPaired() { fail("still paired after remove") }
+  emit(["ok": true], exitCode: 0)
+}
+
 // MARK: - main
 
 let args = CommandLine.arguments
@@ -180,20 +200,22 @@ switch command {
 case "list":
   listDevices()
 
-case "connect", "pair":
+case "connect", "pair", "unpair":
   guard args.count > 2 else { fail("usage: btctl \(command) <address>") }
   guard let address = normalizeAddress(args[2]) else {
     fail("not a Bluetooth address")
   }
   if command == "connect" {
     connect(address)
+  } else if command == "unpair" {
+    unpair(address)
   } else {
     pair(address)
   }
 
 default:
   FileHandle.standardError.write(
-    "usage: btctl list | btctl connect <addr> | btctl pair <addr>\n".data(using: .utf8)!
+    "usage: btctl list | btctl connect <addr> | btctl pair <addr> | btctl unpair <addr>\n".data(using: .utf8)!
   )
   exit(2)
 }

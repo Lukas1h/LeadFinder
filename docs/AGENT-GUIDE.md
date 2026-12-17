@@ -198,9 +198,9 @@ edited in the market dialog), `portfolio_area`, `page_location`, `vcard_city` /
 `pricing_template` (a `pricing_templates` key, default `standard`),
 `phone` / `website_phone` (E.164: the number agents in this market see, and
 the one the public site shows; null = the code rule: a California market
-916, else 541). Since 2026-12-15 every Oregon market (Portland included) has
-541 in both: the 971 line can't send (likely carrier spam flag), so nothing
-shows it; put 971 back on Portland once it works again), `area_slug` /
+916, else 541). Every Oregon market has 541 in both except Portland, which
+has the new (971) 871-2900 since 2026-12-16 (541 Dec 15–16 while the old 971
+was blocked)), `area_slug` /
 `area_page` (the public `/area/<slug>` page: title, description, intro,
 region, towns), `portfolio` (`streetOnly`, `testimonialNameOnly`,
 `showTourOfHomes`, `showOffer`, `leadPhoto`, `video`: the starting defaults for
@@ -1060,8 +1060,14 @@ or test-send to an agent without his explicit ask).
   **Portland 971** (+19718712900, iPhone SE 2, iMessage on), both on the
   iMac; the bridge configs' `expectedPhone` changed with them
   (`~/.leadfinder-map-{ie,pdx}.json`, old copies `.bak-*`). The Inland Empire
-  market's `phone`/`website_phone` is the 951. Sacramento's 916 is unchanged
-  but its iPhone 12 Pro was reset (bridge and Bluetooth pairing to redo).
+  market's `phone`/`website_phone` is the 951, Portland's is the new 971
+  (`LUKAS_PHONE_971`; Portland area codes resolve to it again, and a page whose
+  `myPhone` is still the old 971 shows the new one). `LUKAS_OWN_NUMBERS`
+  (lib/lukasPhones.ts) keeps the retired numbers as Lukas's, so texts from
+  them are never matched to an agent. Sacramento's 916 is unchanged but its
+  iPhone 12 Pro was reset: the Mac's stale pairing was removed with
+  `btctl unpair` (new, `bridge/hub/btctl`), and it needs pairing, Show
+  Notifications and WebDriverAgent again.
 - **Warm-up for new numbers** (since 2026-12-16): a fresh number that only
   sends cold texts gets blocked fast, so new lines first send ordinary two-way
   traffic. `scripts/warmup-lines.mts` (dry run unless `--write`; `--list`,
@@ -2058,12 +2064,10 @@ next listing comes up (usually 1–4 weeks after first contact).
   Create portfolio; the iPhone API takes `myPhone`, omitted on update = keep).
   Null = Auto (`resolveLukasPhone`, `src/lib/lukasPhones.ts`), worked out on
   every view so it applies to old links too: by the linked agent's area code
-  — the market whose `area_codes` hold it → its `phone` (541/458 and, since
-  the 971 line went down 2026-12-15, 503/971 → (541) 430-3372; California →
+  — the market whose `area_codes` hold it → its `phone` (541/458 → (541) 430-3372; 503/971 → (971) 871-2900; California →
   its market's number) — else the page's market `phone`, else 541. Area
   pages, `/book` without a link, and their vCards (`/api/area/...`) use
-  `website: true` → the market's `website_phone` (Oregon: 541 since
-  2026-12-15, was 971), else 916 for CA, else 541. The lukashahn.media home
+  `website: true` → the market's `website_phone` (Portland: the new 971; rest of Oregon: 541), else 916 for CA, else 541. The lukashahn.media home
   page (repo `lukashahnart`) hardcodes the same 541.
 - Agent page pricing (both styles, above the last section): a highlighted
   "Most booked" Interior & Exterior Photography $300 box with "Edited by
