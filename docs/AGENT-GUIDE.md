@@ -1413,7 +1413,15 @@ or test-send to an agent without his explicit ask).
   which stays out of both the main list and Cold), then conversations; every
   row carries the agent's relationship badge (no "Cold" chip inside the cold
   list); typing sends through
-  the outbox (`queueManualText`). A thread's header says which line it's on
+  the outbox (`queueManualText`). The thread header's **Screenshot** button
+  (since 2026-12-17) asks the phone hub to capture the thread as it appears in
+  Messages on the line's real iPhone: a `screenshot_requests` row
+  (lib/threadScreenshot.ts) rides the next hub report poll (≤ 60 s), the hub
+  drives WDA (unlock → Messages `sms:` deep link → session screenshot →
+  Home; `bridge/hub/lib/screenshot.mjs`) and posts the PNG to
+  `/api/hub/v1/screenshot-result`; the web polls and shows/downloads it
+  (requests expire to failed after 10 min unanswered, images pruned at 7 d).
+  A thread's header says which line it's on
   ("from your (916) 820-4640"); each automated text has "Sent automatically ·
   {template} · {variant}" above it (`ThreadBubble.sentBy`, from the outbox
   row the message links to). iPhone API: `GET /inbox`,
