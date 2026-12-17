@@ -243,8 +243,11 @@ export function btctlOutcome(result) {
   };
 }
 
-/** Small WDA client: just the requests pairing / notifications need. */
-class WdaClient {
+/**
+ * Small WDA client: just the requests pairing / notifications (and, since
+ * 2026-12-17, screenshot.mjs's thread captures) need. Exported for reuse.
+ */
+export class WdaClient {
   constructor(ctx, port) {
     this.ctx = ctx;
     this.base = `http://127.0.0.1:${port}`;
@@ -282,9 +285,9 @@ class WdaClient {
     return json;
   }
 
-  async openSession() {
+  async openSession(bundleId = PREFERENCES_BUNDLE_ID) {
     const json = await this.req("POST", "/session", {
-      capabilities: { alwaysMatch: { bundleId: PREFERENCES_BUNDLE_ID } },
+      capabilities: { alwaysMatch: { bundleId } },
     });
     const sid = json?.sessionId ?? json?.value?.sessionId ?? null;
     if (!sid) throw new Error("WebDriverAgent did not return a session id");

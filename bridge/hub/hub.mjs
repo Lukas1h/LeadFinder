@@ -24,6 +24,7 @@ import { createServer } from "./lib/http.mjs";
 import { createReporter } from "./lib/leadfinder.mjs";
 import { pairPhone, showNotifications } from "./lib/pairing.mjs";
 import { run } from "./lib/proc.mjs";
+import { createScreenshotController } from "./lib/screenshot.mjs";
 import {
   createResignController,
   createResignScheduler,
@@ -155,6 +156,11 @@ async function main() {
     const supervisor = supervisors.get(phoneId);
     if (supervisor) await supervisor.tick();
   };
+
+  // Thread screenshots arrive in each report reply (lib/screenshot.mjs);
+  // the reporter hands them to this queue, which captures one at a time.
+  const screenshotController = createScreenshotController(ctx);
+  ctx.onScreenshots = (list) => screenshotController.enqueue(list);
 
   const hubReporter = createReporter(ctx);
 

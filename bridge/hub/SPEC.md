@@ -33,6 +33,7 @@ bridge/hub/
   lib/wda.mjs             per-phone WebDriverAgent supervisor (runner + forwards + health)
   lib/resign.mjs          re-sign + reinstall WDA (free Apple ID), nightly scheduler
   lib/smssync.mjs         nightly sms.db backup + text check, nightly scheduler
+  lib/screenshot.mjs      on-demand thread screenshots via WDA (from the web inbox)
   lib/attributed-body.mjs copy of bridge/imessage's attributedBody decoder
   lib/bluetooth.mjs       paired/connected via `btctl list`; connect/pair
   lib/pairing.mjs         pair via btctl + WDA taps the iPhone's alert; Show Notifications
@@ -133,6 +134,7 @@ PhoneState = {
              lastResult, nextAt },                         // lastResult = server reply
   bluetooth: { paired, connected, name } | null,           // from btctl list (ACL link)
   pairing: { state: "pairing"|"ok"|"failed", at, error } | null,  // last BT pairing run
+  screenshot: { state: "capturing"|"done"|"failed", at, error } | null,  // last thread screenshot
   map: { bridgeLoaded, bridgeRunning, pid, connected, connectedSince,
          lastDisconnectAt, lastError, statusAt, snapshot } | null,
   assignment: { lineId, linePhone, marketKey, marketLabel, autoSend, pausedReason } | null,
@@ -282,6 +284,27 @@ Called every 10 s. Per tick, for its phone:
   "Check texts" button (`POST /api/phones/:id/sms-sync`). A manual check is
   queued behind a running one.
 
+### screenshot.mjs — `createScreenshotController(ctx)` → `{ enqueue(list), pendingCount }`
+On-demand thread screenshots (since 2026-12-17), requested from the web inbox
+(`screenshot_requests` in LeadFinder; the hub never creates requests). The
+report reply's `screenshots: [{ id, phoneId, handle }]` is handed to
+`ctx.onScreenshots` by leadfinder.mjs; `enqueue` queues them (deduped by id
+while queued or running) and drains one capture at a time across the hub:
+1. Refuse a paused phone or one whose `wda.state !== "ready"`; wait (up to
+   60 s) while that phone is `pairing.state === "pairing"` or
+   `ctx.resign.isResigning(phoneId)`, then fail with that in the error.
+2. `POST /wda/unlock` (best-effort), open a WDA session on
+   `com.apple.MobileMessaging` (pairing.mjs's exported `WdaClient`), then
+   `POST /session/:id/url` with `sms:<handle>` (opens Messages on the existing
+   thread), settle 2.5 s, `GET /session/:id/screenshot`.
+3. Always clean up (`POST /wda/homescreen`, delete the session), then POST
+   the result to `/api/hub/v1/screenshot-result`: `{ id, phoneId, ok: true,
+   imageBase64 }` or `{ id, phoneId, ok: false, error }` (120 s timeout).
+   A failed delivery of a good capture is logged, never re-reported as a
+   failed capture — the server-side request simply expires.
+`screenshot` state on the phone is updated at capture start/finish. Injectable
+for tests: `ctx.fetch`, `ctx.sleep`, and `options.postResult`.
+
 ### bluetooth.mjs
 - `btctl list` prints JSON `[{ "address": "E8-A7-30-12-CF-D3", "name": "…", "connected": true, "paired": true }]`
   (paired devices only). Polled every 15 s → `phone.bluetooth`
@@ -350,7 +373,9 @@ that alert's "Pair" is tapped within ~20 s, which WebDriverAgent does.
   stats?: { [phoneId]: LineStats } }` → copied onto `state.phones[i].assignment` /
   `.queue` / `.stats` (a response without queues/stats leaves the last ones).
   `assignment`, `queue` and `stats` are never sent back in the report. A label
-  from LeadFinder overrides the config label in state (not in the file).
+  from LeadFinder overrides the config label in state (not in the file). A
+  `screenshots` array in the response (pending thread-screenshot requests for
+  the reported phones' lines) goes to `ctx.onScreenshots` (screenshot.mjs).
 - Errors → `state.leadfinder.lastError`, retried next tick; never throws.
 - `POST /api/hub/v1/alert` body `{ key, phoneId, title, body }`.
 - Exports `postJson(ctx, path, body, timeoutMs)` for other modules (sms-sync).
@@ -389,8 +414,13 @@ that alert's "Pair" is tapped within ~20 s, which WebDriverAgent does.
   (newest 10) + the first 10 `queue_snapshot` entries (sliced in SQL, never the
   whole snapshot) + sentToday/cap/nextSendAt, and `stats` (LineStats above:
   small aggregates and capped lists only — `last_seen_info` is read
-  path-by-path, never whole).
+  path-by-path, never whole). Every reply also carries `screenshots`: pending
+  `screenshot_requests` (lib/threadScreenshot.ts, oldest 20) for the reported
+  phones' lines, each with its hub `phoneId`.
 - `alert`: push kind `phone-hub` (title, body, url `/server`).
+- `screenshot-result`: `{ id, phoneId, ok, imageBase64?, error? }` → completes
+  the `screenshot_requests` row (done with the PNG, or failed with the error);
+  an already-completed id is a no-op success, an unknown id 404s.
 
 ## Appendix A — resign steps (from the MacBook's resign.sh)
 ```

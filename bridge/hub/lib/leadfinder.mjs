@@ -168,6 +168,17 @@ export function createReporter(ctx) {
         if (phone) phone.stats = stats ?? null;
       }
     }
+
+    // Pending thread-screenshot requests (lib/screenshot.mjs, wired as
+    // ctx.onScreenshots in hub.mjs): hand them over; captures run outside
+    // the report tick so a slow phone never delays the next report.
+    if (Array.isArray(response?.screenshots) && typeof ctx.onScreenshots === "function") {
+      try {
+        ctx.onScreenshots(response.screenshots);
+      } catch (err) {
+        log.warn(`screenshots: ${errorText(err)}`);
+      }
+    }
   }
 
   async function pushAlerts() {
