@@ -1073,13 +1073,35 @@ or test-send to an agent without his explicit ask).
   traffic. `scripts/warmup-lines.mts` (dry run unless `--write`; `--list`,
   `--cancel`) schedules casual texts from each line to Lukas's 541, to
   friends' numbers passed with `--to` (they agreed to reply; agent numbers are
-  refused), and back and forth between the lines, 10:00–19:30 PT. They are
+  refused), and scripted conversations between the lines (4–7 texts, 15 s–2
+  min apart, then a ≥ 25 min break), 10:00–19:30 PT. They are
   `imessage_outbox` rows of kind `warmup` with `send_after`; the bridge's
   `next` claims them after manual rows once `send_after` passes, ignoring
   pause/auto_send and pacing, and they never count as cold texts. Both new
   lines sit paused with a "Warming up…" `paused_reason` and
   `ramp_started_at` = Mon 2026-12-21, so cold outreach starts at 5/day when
   Lukas unpauses and switches them on.
+- **Line chat — the lines answer Lukas** (since 2026-12-16). When Lukas texts
+  a line from his 541, a persona replies: **Marco** (951), **June** (971),
+  **Dez** (916). `bridge/linechat/linechat.mjs` runs on imac-server
+  (LaunchAgent `com.leadfinder.linechat`, Node from ~/leadfinder-bridge,
+  config `~/.leadfinder-linechat/config.json`, log
+  `~/Library/Logs/leadfinder-linechat.log`). It polls
+  `GET /api/linechat/v1/inbox` every 3 s, waits 4 s for him to finish, runs
+  `harness.mjs` — a small tool-calling loop on the OpenCode Go API
+  (`https://opencode.ai/zen/go/v1/chat/completions`, DeepSeek V4.1 Flash, Go
+  key in `~/.leadfinder-linechat/go-key`, `x-opencode-session` header
+  required) — and queues the answer with `POST /api/linechat/v1/send`
+  (`lib/lineChat.ts`: bearer token hashed in env `LINECHAT_TOKEN_HASH`; the
+  recipient is always his 541; ≤ 60 texts/line/hour; rows are kind `warmup`
+  due now). OpenCode itself can't run there (the 2010 i7 has no AVX; Bun
+  crashes). Each persona has its own folder `~/linechat/<name>` (PERSONA.md
+  = `bridge/linechat/personas/<name>.md` + `_shared.md`, QUERIES.md,
+  NOTES.md it keeps as memory, LEADFINDER-GUIDE.md) and tools: bash in that
+  folder, read/write files, and `sql` on the read-only Postgres role
+  `linechat_ro` (SELECT only, no `imessage_files`/`portfolio_images`/
+  `receipts`, 20 s timeout; URL in `~/.leadfinder-linechat/ro-url`). Only
+  texts from the 541 are answered; friends' and other lines' texts are not.
 - **Mac offline** (asleep, off the hotspot): nothing sends and nothing piles
   up; the bridge backs off and resumes alone, one text then normal gaps. A
   text in flight when it dropped is failed as "bridge timeout" after 10 min,
