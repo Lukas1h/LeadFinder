@@ -167,6 +167,20 @@ for (const f of friends) if (ownNumbers.has(f) || f === LUKAS_541) throw new Err
 const agentHits = await q`select name, phone from agents where right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = any(${friends.map((f) => f.slice(2))})`;
 if (agentHits.length) throw new Error(`these --to numbers belong to agents, not friends: ${agentHits.map((a) => `${a.name} ${a.phone}`).join("; ")}`);
 
+// Openers each line has already used (sent or queued) per recipient, so the
+// same line never asks the same person the same thing twice.
+const usedOpeners = new Map<string, Set<string>>();
+for (const r of await q`select line_id, recipient_phone, parts[1] as text from imessage_outbox where kind = 'warmup' and status in ('pending', 'sending', 'sent')`)
+  (usedOpeners.get(`${r.line_id}|${r.recipient_phone}`) ?? usedOpeners.set(`${r.line_id}|${r.recipient_phone}`, new Set()).get(`${r.line_id}|${r.recipient_phone}`)!).add(r.text);
+function freshOpener(lineId: string, to: string): string {
+  const key = `${lineId}|${to}`;
+  const used = usedOpeners.get(key) ?? usedOpeners.set(key, new Set()).get(key)!;
+  const unused = OPENERS.filter((o) => !used.has(o));
+  const text = pick(unused.length ? unused : OPENERS);
+  used.add(text);
+  return text;
+}
+
 interface Row { lineId: string; label: string; to: string; text: string; at: Date }
 const plan: Row[] = [];
 const taken = new Map<string, number[]>(); // lineId+day → minutes used
@@ -193,7 +207,7 @@ for (const day of days(from, until)) {
     const targets = [...Array(perLukas).fill(LUKAS_541), ...friends.flatMap((f) => Array(perFriend).fill(f))];
     for (const to of targets) {
       const m = slot(line.id, day);
-      if (m !== null) add(line as never, to, pick(OPENERS), day, m);
+      if (m !== null) add(line as never, to, freshOpener(line.id as string, to), day, m);
     }
   }
   // Line ↔ line: a short scripted conversation (a few texts each way over a

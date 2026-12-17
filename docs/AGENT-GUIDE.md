@@ -1196,7 +1196,10 @@ or test-send to an agent without his explicit ask).
   iPhones also hand over recent inbox history (`initial` events), which is
   uploaded only if newer than the bridge's last heartbeat (first run:
   `historySince` in the config), so nothing already ingested is duplicated.
-  Guids are `map-out:<outboxId>:<i>` / `map-in:<sha1>`. Every 5 min (idle,
+  Guids are `map-out:<outboxId>:<i>` / `map-in:<sha1>` (the sha1 hashes the
+  timestamp, and MAP sometimes reports one incoming text twice a second
+  apart, so ingest drops a `map-in` row matching another incoming row's
+  handle + body within 3 s: `dropMapEchoes`, since 2026-12-17). Every 5 min (idle,
   connected) the bridge runs `mapd --snapshot` — a separate short process that
   opens the phone's Hands-Free channel (RFCOMM 8), reads battery/signal bars
   (0–5), service, roaming, call state, carrier (`AT+COPS`) and the phone's own

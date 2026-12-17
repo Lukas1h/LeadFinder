@@ -741,6 +741,55 @@ async function cancelInterruptedReplyFlow(lineId: string, handle: string): Promi
  * that happened outside the outbox: texts Lukas typed on the phone, and
  * inbound replies. Nothing here sends anything.
  */
+/** Two Bluetooth copies of one incoming text are at most this far apart. */
+const MAP_ECHO_MS = 3_000;
+
+/**
+ * The Bluetooth (MAP) bridge sometimes reports one incoming text twice, with
+ * timestamps a second apart. Its guid hashes the timestamp, so both copies
+ * were stored and the conversation showed (and line chat read) "I do / I do"
+ * (2026-12-17). Drops an incoming map-in row whose handle and body match
+ * another incoming row on the line — in this batch or already stored — within
+ * MAP_ECHO_MS. A real double text that fast is rare enough to lose.
+ */
+async function dropMapEchoes(lineId: string, rows: NormalizedMessage[]): Promise<NormalizedMessage[]> {
+  const isMapIn = (row: NormalizedMessage) => row.direction === "in" && row.guid.startsWith("map-in:");
+  const candidates = rows.filter(isMapIn);
+  if (candidates.length === 0) return rows;
+
+  const times = candidates.map((row) => row.sentAt.getTime());
+  const stored = await db
+    .select({ guid: imessageMessages.guid, handle: imessageMessages.handle, body: imessageMessages.body, sentAt: imessageMessages.sentAt })
+    .from(imessageMessages)
+    .where(
+      and(
+        eq(imessageMessages.lineId, lineId),
+        eq(imessageMessages.direction, "in"),
+        inArray(imessageMessages.handle, [...new Set(candidates.map((row) => row.handle))]),
+        gte(imessageMessages.sentAt, new Date(Math.min(...times) - MAP_ECHO_MS)),
+        lte(imessageMessages.sentAt, new Date(Math.max(...times) + MAP_ECHO_MS))
+      )
+    );
+
+  const kept: { guid: string; handle: string; body: string | null; at: number }[] = stored.map((row) => ({
+    guid: row.guid,
+    handle: row.handle,
+    body: row.body,
+    at: row.sentAt.getTime(),
+  }));
+  const drop = new Set<string>();
+  for (const row of [...candidates].sort((x, y) => x.sentAt.getTime() - y.sentAt.getTime())) {
+    const at = row.sentAt.getTime();
+    const echo = kept.some(
+      (other) =>
+        other.guid !== row.guid && other.handle === row.handle && (other.body ?? "") === (row.body ?? "") && Math.abs(other.at - at) <= MAP_ECHO_MS
+    );
+    if (echo) drop.add(row.guid);
+    else kept.push({ guid: row.guid, handle: row.handle, body: row.body, at });
+  }
+  return drop.size ? rows.filter((row) => !drop.has(row.guid)) : rows;
+}
+
 export async function ingestBridgeMessages(
   line: ImessageLine,
   messages: BridgeIncomingMessage[]
@@ -751,7 +800,7 @@ export async function ingestBridgeMessages(
     const normalized = normalizeMessage(message);
     byGuid.set(normalized.guid, normalized);
   }
-  const rows = [...byGuid.values()];
+  const rows = await dropMapEchoes(line.id, [...byGuid.values()]);
   if (rows.length === 0) {
     return { stored: 0, inserted: 0, linkedOutbox: 0, loggedOutbound: 0, loggedInbound: 0, autoReplies: [] };
   }
