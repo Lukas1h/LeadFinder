@@ -578,7 +578,7 @@ function sessionIdFor(persona, day, handle = "") {
   return `linechat-${persona}-${String(handle).replace(/\D/g, "").slice(-4)}-${day}`;
 }
 
-async function runHarness(cfg, persona, messages, signal, handle = "") {
+async function runHarness(cfg, persona, messages, signal, handle = "", line = null) {
   return await runAgent({
     persona,
     messages,
@@ -586,6 +586,8 @@ async function runHarness(cfg, persona, messages, signal, handle = "") {
     log,
     sessionId: sessionIdFor(persona, localDay(), handle),
     signal,
+    // The send_text tool sends only from this thread's line.
+    thread: line ? { lineId: line.id || null, linePhone: line.phone || "", handle } : null,
   });
 }
 
@@ -776,7 +778,7 @@ async function generateForLine(cfg, args, st, agent, batch, threadSnapshot) {
   try {
     const contextText = buildCrossThreadContext(threadCache, st.key);
     const messages = buildChatMessages(cfg, agent, threadSnapshot, batch, contextText);
-    finalText = await runHarness(cfg, agent, messages, controller.signal, st.handle);
+    finalText = await runHarness(cfg, agent, messages, controller.signal, st.handle, st.line);
   } catch (e) {
     log(
       `[${lineId}] agent failed (${errText(e)}); messages handled, sending nothing`
@@ -1038,7 +1040,14 @@ async function runTestMode(cfg, args) {
   const timeoutTimer = setTimeout(() => controller.abort(), RUN_TIMEOUT_MS);
   if (typeof timeoutTimer.unref === "function") timeoutTimer.unref();
   try {
-    finalText = await runHarness(cfg, agent, messages, controller.signal);
+    finalText = await runHarness(
+      cfg,
+      agent,
+      messages,
+      controller.signal,
+      args.handle || "",
+      line ? { id: null, phone: line } : null
+    );
   } catch (e) {
     log(`test: agent failed (${errText(e)})`);
     process.exitCode = 1;

@@ -2595,6 +2595,21 @@ export const screenshotRequests = pgTable("screenshot_requests", {
 
 export type ScreenshotRequest = typeof screenshotRequests.$inferSelect;
 
+// People the line-chat feature may text (bridge/linechat/): Lukas and the
+// friends who agreed, plus anyone Lukas enables chat mode with from inside a
+// line-chat conversation (the send_text tool asks first). Seeded with
+// LINECHAT_CONTACTS in lib/lineChat.ts; this table is the runtime source of
+// truth so enabling persists without a deploy. Agents are never eligible
+// here — /api/linechat/v1/send-text refuses agent numbers outright.
+export const linechatContacts = pgTable("linechat_contacts", {
+  // E.164, e.g. "+15417337873".
+  phone: text("phone").primaryKey(),
+  label: text("label"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type LinechatContact = typeof linechatContacts.$inferSelect;
+
 // Deliverability check (since 2026-12-17, lib/deliverability/): each run texts
 // a short code from every line to the other lines and to the Twilio receiver
 // (env DELIVERABILITY_TWILIO_NUMBER), then looks for it on the other side. One

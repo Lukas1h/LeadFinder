@@ -108,6 +108,27 @@ const TOOLS = [
   {
     type: "function",
     function: {
+      name: "send_text",
+      description:
+        "Send one text from the line you are chatting on to a person. Only people chat mode is enabled for can be texted (your human and the enabled friends). For anyone else the result comes back needs_confirmation and NOTHING is sent: ask your human first, and only call again with enable_chat_mode=true after they say yes. Agents can never be texted this way.",
+      parameters: {
+        type: "object",
+        properties: {
+          to: { type: "string", description: "Recipient phone number." },
+          text: { type: "string", description: "The text to send (one text, in character)." },
+          enable_chat_mode: {
+            type: "boolean",
+            description:
+              "Set true ONLY after your human confirmed enabling chat mode with this person. Default false.",
+          },
+        },
+        required: ["to", "text"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "sql",
       description:
         "Run a read-only SQL query against the Postgres database. Returns rows as JSON.",
@@ -282,8 +303,39 @@ async function runSql(query, config) {
   }
 }
 
+/** Call the linechat send-text endpoint as this thread's persona. Never throws. */
+async function callSendText(config, thread, args) {
+  if (!thread?.lineId) return "error: no line context for send_text in this conversation";
+  const to = typeof args?.to === "string" ? args.to : "";
+  const text = typeof args?.text === "string" ? args.text.trim() : "";
+  if (!to || !text) return "error: send_text needs to and text";
+  try {
+    const tokenPath = expandTilde(config.tokenFile, process.env.HOME || "");
+    const token = fs.readFileSync(tokenPath, "utf8").trim();
+    const base = String(config.url || "").replace(/\/+$/, "");
+    const res = await fetch(`${base}/api/linechat/v1/send-text`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        lineId: thread.lineId,
+        to,
+        text: text.slice(0, 700),
+        enableChatMode: args?.enable_chat_mode === true,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      return `error: ${data?.error || `HTTP ${res.status}`}`;
+    }
+    return JSON.stringify(data).slice(0, 1000);
+  } catch (e) {
+    return `error: send_text failed (${e && e.message ? e.message : String(e)})`;
+  }
+}
+
 async function executeTool(name, args, ctx) {
-  const { personaDir, config, signal } = ctx;
+  const { personaDir, config, signal, thread } = ctx;
   switch (name) {
     case "bash": {
       const command = typeof args.command === "string" ? args.command : "";
@@ -325,6 +377,9 @@ async function executeTool(name, args, ctx) {
       const query = typeof args.query === "string" ? args.query : "";
       if (!query) return "error: query is required";
       return await runSql(query, config);
+    }
+    case "send_text": {
+      return await callSendText(config, thread, args || {});
     }
     default:
       return `error: unknown tool ${name}`;
@@ -473,6 +528,7 @@ export async function runAgent({
   log,
   sessionId,
   signal,
+  thread = null,
 }) {
   const logFn = typeof log === "function" ? log : () => {};
   const cfg = config || {};
@@ -485,7 +541,7 @@ export async function runAgent({
   const sid = sessionId || `linechat-${persona}-${easternDay()}`;
   const model = cfg.model || "deepseek-v4.1-flash";
 
-  const toolCtx = { personaDir, config: cfg, signal };
+  const toolCtx = { personaDir, config: cfg, signal, thread };
 
   const workingMessages = (Array.isArray(messages) ? messages : []).map((m) =>
     Object.assign({}, m)

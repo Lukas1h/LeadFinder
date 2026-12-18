@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { LINECHAT_CONTACTS, requireLineChat } from "@/lib/lineChat";
+import { getChatContacts, requireLineChat } from "@/lib/lineChat";
 
 /**
  * Texts from the line-chat contacts (LINECHAT_CONTACTS) to the automated lines
@@ -17,7 +17,8 @@ export async function GET(req: Request) {
   const sinceRaw = new URL(req.url).searchParams.get("since");
   const since = sinceRaw && !Number.isNaN(Date.parse(sinceRaw)) ? new Date(sinceRaw) : new Date(Date.now() - 10 * 60_000);
   const now = new Date();
-  const contacts = sql.join(LINECHAT_CONTACTS.map((c) => sql`${c}`), sql`, `);
+  const contactList = await getChatContacts();
+  const contacts = sql.join(contactList.map((c) => sql`${c}`), sql`, `);
 
   const lines = await db.execute<{ id: string; label: string; phone: string; market_key: string | null }>(sql`
     select id, label, phone, market_key from imessage_lines where kind = 'imessage_bridge' order by label`);

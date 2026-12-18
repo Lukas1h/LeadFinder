@@ -1125,8 +1125,15 @@ or test-send to an agent without his explicit ask).
   4 s for the sender to finish, runs `harness.mjs` (OpenCode Go API,
   DeepSeek V4.1 Flash, `x-opencode-session` header required) and queues the
   answer with `POST /api/linechat/v1/send {lineId, to, texts}` — `to` must
-  be a contact, ≤ 250 texts/line/contact/hour, rows are kind `warmup` due
-  now. OpenCode itself can't run on the iMac (no AVX). The read-only DB role
+  be chat-enabled, ≤ 250 texts/line/contact/hour, rows are kind `warmup` due
+  now. Chat-enabled people live in `linechat_contacts` (seeded with Lukas +
+  the two friends; `getChatContacts` unions the seeds as a safety net). The
+  personas also have a `send_text` tool (`POST /api/linechat/v1/send-text`,
+  pinned to the thread's own line): texting someone new first returns
+  `needsConfirmation` — the persona asks its human, and only a repeat call
+  with `enableChatMode: true` after a yes enables the number (persisted) and
+  sends. Agent numbers and the lines' own numbers are refused outright.
+  OpenCode itself can't run on the iMac (no AVX). The read-only DB role
   is `linechat_ro` (SELECT only, no `imessage_files`/`portfolio_images`/
   `receipts`, 20 s timeout; URL in `~/.leadfinder-linechat/ro-url`).
 - **Deliverability check** (since 2026-12-17, `lib/deliverability/`, table
