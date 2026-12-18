@@ -711,6 +711,33 @@ async function pollAndEnqueue(cfg) {
   return enqueuedCount;
 }
 
+/**
+ * Warm the cross-thread context cache at startup: one inbox read over the
+ * last 48 h whose threads (not messages) populate threadCache, so personas
+ * can reference other conversations from the first reply after a restart.
+ */
+async function primeThreadCache(cfg) {
+  try {
+    const since = new Date(Date.now() - 48 * 3600_000).toISOString();
+    const data = await getInbox(cfg, since);
+    for (const line of Array.isArray(data.lines) ? data.lines : []) {
+      if (line && line.id) knownLines.set(line.id, line);
+    }
+    let primed = 0;
+    if (data.threads && typeof data.threads === "object") {
+      for (const [key, entries] of Object.entries(data.threads)) {
+        if (Array.isArray(entries)) {
+          threadCache.set(key, entries);
+          primed++;
+        }
+      }
+    }
+    log(`context cache primed: ${primed} thread(s)`);
+  } catch (e) {
+    log(`context cache prime failed (${errText(e)}); will warm up from live polls`);
+  }
+}
+
 async function pollSafe(cfg) {
   try {
     await pollAndEnqueue(cfg);
@@ -1104,6 +1131,7 @@ async function main() {
   log(
     `linechat daemon start pollMs=${cfg.pollMs} dryRun=${args.dryRun} url=${cfg.url}`
   );
+  await primeThreadCache(cfg);
   tickTimer = setInterval(() => tick(cfg, args), TICK_MS);
 
   const pollLoop = async () => {
