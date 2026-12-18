@@ -1206,7 +1206,12 @@ or test-send to an agent without his explicit ask).
   the phone only acknowledges *accepting* a text, not delivery (the SE 2 once
   accepted texts it never sent); MAP cannot tell iMessage from SMS
   (`service` is null on these rows); attachments are refused ("attachments not
-  supported over Bluetooth"); there is no Messages-history check before cold
+  supported over Bluetooth"); **mark-read works over MAP** (since 2026-12-17:
+  mapd's `markread` command sends SetMessageStatus read=yes for the sender's
+  latest inbound handle, and the bridge calls it right before sending a reply
+  job — the sender sees a read receipt when the line's Read Receipts toggle is
+  on; verified on the 12 Pro, response 0xA0 + unread dot cleared; best-effort,
+  never blocks the send); there is no Messages-history check before cold
   texts. Inbound is live (mapd checks the inbox every 3 s); on connect some
   iPhones also hand over recent inbox history (`initial` events), which is
   uploaded only if newer than the bridge's last heartbeat (first run:
