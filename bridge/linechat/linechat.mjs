@@ -130,19 +130,27 @@ function loadConfig(configPath) {
   cfg.model = cfg.model || DEFAULT_CONFIG.model;
   cfg.lines = Array.isArray(cfg.lines) ? cfg.lines.map(String) : [];
   cfg.toolRoutes = Array.isArray(cfg.toolRoutes) ? cfg.toolRoutes : [];
-  cfg.toolPersonas = ["assistant"];
+  // "assistant" = Lukas's own thread (tools); "friend" = a trusted friend's
+  // thread that also gets tools (shell/sql) under a friend-appropriate prompt.
+  cfg.toolPersonas = ["assistant", "friend"];
   return cfg;
 }
 
+/** Lukas's own number: his route is the "assistant" persona (see toolRoutes). */
+const LUKAS_HANDLE = "+15414303372";
+
 /**
- * Which prompt folder answers a conversation: "assistant" (tools) for a
- * line/contact pair in config.toolRoutes, "chat" (no tools) for any other
- * contact on a configured line, null for a line not in config.lines.
+ * Which prompt folder answers a conversation: a tool route in config gives
+ * tools — "assistant" for Lukas's own handle, "friend" for a trusted friend's
+ * handle (e.g. June at 541-733-7873, since 2026-12-17) — "chat" (no tools)
+ * for any other contact on a configured line, null for a line not configured.
+ * A route may name its persona explicitly (`persona` field).
  */
 function personaFor(cfg, linePhone, handle) {
   if (!cfg.lines.includes(linePhone)) return null;
-  const tool = cfg.toolRoutes.some((r) => r && r.line === linePhone && r.handle === handle);
-  return tool ? "assistant" : "chat";
+  const route = cfg.toolRoutes.find((r) => r && r.line === linePhone && r.handle === handle);
+  if (!route) return "chat";
+  return route.persona || (handle === LUKAS_HANDLE ? "assistant" : "friend");
 }
 
 function readToken(cfg) {
@@ -274,7 +282,7 @@ process.on("exit", releasePid);
 
 // ---------- state ----------
 
-let state = { cursor: null, sessions: {}, handled: [] };
+let state = { cursor: null, sessions: {}, handled: [], proactive: { byThread: {}, topics: [] } };
 let handledSet = new Set();
 let ignoreNextPoll = false;
 
@@ -307,6 +315,19 @@ function loadOrInitState() {
       handled: Array.isArray(parsed.handled)
         ? parsed.handled.map(String).slice(-HANDLED_LIMIT)
         : [],
+      proactive:
+        parsed.proactive &&
+        typeof parsed.proactive === "object" &&
+        !Array.isArray(parsed.proactive) &&
+        parsed.proactive.byThread &&
+        typeof parsed.proactive.byThread === "object"
+          ? {
+              byThread: { ...parsed.proactive.byThread },
+              topics: Array.isArray(parsed.proactive.topics)
+                ? parsed.proactive.topics.slice(-50)
+                : [],
+            }
+          : { byThread: {}, topics: [] },
     };
     handledSet = new Set(state.handled);
   } catch (e) {
@@ -385,7 +406,65 @@ function messageSig(body, time) {
   return `${String(body ?? "")}\u0000${timeKey(time)}`;
 }
 
-function buildChatMessages(cfg, persona, threadEntries, newMessages) {
+/** Friendly labels for the known contacts (no names invented — Lukas's name for his own number, numbers for the friends). */
+const HANDLE_LABELS = {
+  "+15414303372": "Lukas",
+  "+15417337873": "your friend at 541-733-7873",
+  "+15413750022": "your friend at 541-375-0022",
+};
+
+const LINE_AREA_LABELS = {
+  "+19168204640": "916",
+  "+19519059425": "951",
+  "+19718712900": "971",
+};
+
+/** lineId -> line object from the latest inbox poll (for labels/personas). */
+const knownLines = new Map();
+
+function whoForThread(key, entry) {
+  const sep = String(key).indexOf("|");
+  const handle = sep >= 0 ? String(key).slice(sep + 1) : "";
+  const lineId = sep >= 0 ? String(key).slice(0, sep) : "";
+  const line = knownLines.get(lineId);
+  const area = LINE_AREA_LABELS[line?.phone] || line?.label || "line";
+  const name = HANDLE_LABELS[handle] || handle;
+  return entry && entry.direction === "out" ? `you (the ${area} line)` : `${name} (to your ${area} line)`;
+}
+
+/**
+ * A short background digest from the OTHER conversations the daemon has seen
+ * recently (shared thread cache), so a persona can reference what happened
+ * elsewhere when asked — e.g. June-the-friend (541-733) asking what Lukas
+ * said on the 916 thread. Empty string when there is nothing recent.
+ */
+function buildCrossThreadContext(threadCache, currentKey, { maxEntries = 16, maxAgeMs = 48 * 3600_000 } = {}) {
+  const cutoff = Date.now() - maxAgeMs;
+  const items = [];
+  for (const [key, entries] of threadCache.entries()) {
+    if (key === currentKey || !Array.isArray(entries)) continue;
+    for (const e of entries) {
+      if (!e || !e.body) continue;
+      const at = Date.parse(e.sentAt || "");
+      if (Number.isNaN(at) || at < cutoff) continue;
+      const body = String(e.body).replace(/\s+/g, " ").trim().slice(0, 140);
+      if (!body) continue;
+      items.push({ at, who: whoForThread(key, e), body });
+    }
+  }
+  if (items.length === 0) return "";
+  items.sort((a, b) => b.at - a.at);
+  const lines = items.slice(0, maxEntries).map((i) => {
+    const time = shortTimeFmt.format(new Date(i.at)).toLowerCase();
+    return `- [${time}] ${i.who}: "${i.body}"`;
+  });
+  return (
+    "Background from your other conversations in the last couple of days (only use it if relevant or asked; don't dump it unprompted):\n" +
+    lines.join("\n")
+  );
+}
+
+function buildChatMessages(cfg, persona, threadEntries, newMessages, contextText = "") {
   const entries = Array.isArray(threadEntries) ? threadEntries.slice() : [];
   entries.sort((a, b) => {
     const ta = Date.parse(a && a.sentAt);
@@ -416,6 +495,7 @@ function buildChatMessages(cfg, persona, threadEntries, newMessages) {
 
   const system = buildSystemPrompt(persona, cfg);
   const messages = [{ role: "system", content: system }];
+  if (contextText) messages.push({ role: "system", content: String(contextText) });
 
   const pushTurn = (role, text) => {
     const last = messages[messages.length - 1];
@@ -581,7 +661,10 @@ async function pollAndEnqueue(cfg) {
 
   const linesById = new Map();
   for (const line of Array.isArray(data.lines) ? data.lines : []) {
-    if (line && line.id) linesById.set(line.id, line);
+    if (line && line.id) {
+      linesById.set(line.id, line);
+      knownLines.set(line.id, line);
+    }
   }
   if (data.threads && typeof data.threads === "object") {
     for (const [key, entries] of Object.entries(data.threads)) {
@@ -662,7 +745,8 @@ async function generateForLine(cfg, args, st, agent, batch, threadSnapshot) {
   const timeoutTimer = setTimeout(() => controller.abort(), RUN_TIMEOUT_MS);
   if (typeof timeoutTimer.unref === "function") timeoutTimer.unref();
   try {
-    const messages = buildChatMessages(cfg, agent, threadSnapshot, batch);
+    const contextText = buildCrossThreadContext(threadCache, st.key);
+    const messages = buildChatMessages(cfg, agent, threadSnapshot, batch, contextText);
     finalText = await runHarness(cfg, agent, messages, controller.signal, st.handle);
   } catch (e) {
     log(
@@ -706,6 +790,182 @@ async function generateForLine(cfg, args, st, agent, batch, threadSnapshot) {
   }
 }
 
+/** Start one generation for a thread state (shared by the tick loop and proactive starts). */
+function beginGeneration(cfg, args, st, batch) {
+  const agent = args.agent || st.persona;
+  const threadSnapshot = (threadCache.get(st.key) || []).slice();
+  st.phase = "generating";
+  activeRuns++;
+  log(
+    `[${st.lineId}] generating with agent ${agent} for ${batch.length} message(s)`
+  );
+
+  generateForLine(cfg, args, st, agent, batch, threadSnapshot)
+    .catch((e) => {
+      log(`[${st.lineId}] generation error: ${errText(e)}`);
+      for (const m of batch) addHandled(m.id);
+      saveState();
+    })
+    .finally(() => {
+      activeRuns = Math.max(0, activeRuns - 1);
+      if (st.pending.length > 0) {
+        st.phase = "debounce";
+      } else {
+        st.phase = "idle";
+      }
+      maybeFinishOnce();
+    });
+}
+
+// ---------- proactive chatter (friend threads, HN + activity topics) ----------
+
+/** Friend handles a proactive opener may land on (never Lukas's own thread). */
+const PROACTIVE_FRIEND_HANDLES = ["+15417337873", "+15413750022"];
+const PROACTIVE_CHECK_MS = 5 * 60_000;
+const PROACTIVE_THREAD_GAP_MS = 25 * 60_000;
+const PROACTIVE_THREAD_COOLDOWN_MS = 3 * 3600_000;
+const PROACTIVE_TOPIC_WINDOW_MS = 24 * 3600_000;
+const PROACTIVE_TOPIC_CAP = 12;
+
+let lastProactiveCheckAt = 0;
+let hnCache = { at: 0, titles: [] };
+let activityCache = { at: 0, lines: [] };
+
+function pacificHour() {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: TZ,
+    hour: "numeric",
+    hour12: false,
+  }).formatToParts(new Date());
+  const hour = Number((parts.find((p) => p.type === "hour") || {}).value);
+  return Number.isFinite(hour) ? hour % 24 : 12;
+}
+
+async function fetchJson(url, timeoutMs = 10_000) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function fetchHnTitles() {
+  if (Date.now() - hnCache.at < 30 * 60_000) return hnCache.titles;
+  try {
+    const ids = await fetchJson("https://hacker-news.firebaseio.com/v0/topstories.json");
+    const top = Array.isArray(ids) ? ids.slice(0, 12) : [];
+    const items = await Promise.all(
+      top.map(async (id) => {
+        try {
+          const item = await fetchJson(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, 8_000);
+          return typeof item?.title === "string" ? item.title : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    hnCache = { at: Date.now(), titles: items.filter(Boolean).slice(0, 5) };
+  } catch {
+    hnCache = { at: Date.now(), titles: [] };
+  }
+  return hnCache.titles;
+}
+
+async function fetchActivityLines(cfg) {
+  if (Date.now() - activityCache.at < 15 * 60_000) return activityCache.lines;
+  let lines = [];
+  try {
+    const data = await apiRequest(cfg, "GET", "/api/linechat/v1/activity");
+    for (const e of Array.isArray(data.events) ? data.events : []) {
+      if (e && e.title) lines.push(`activity: ${String(e.title).slice(0, 120)}`);
+    }
+    for (const r of Array.isArray(data.replies) ? data.replies : []) {
+      if (r && r.name) lines.push(`an agent (${r.name}) texted: "${String(r.body || "").slice(0, 80)}"`);
+    }
+    for (const b of Array.isArray(data.bookings) ? data.bookings : []) {
+      if (b && b.address) lines.push(`shoot coming up: ${String(b.address).slice(0, 80)} on ${b.jobDate || "soon"}`);
+    }
+  } catch (e) {
+    log(`proactive: activity fetch failed (${errText(e)})`);
+  }
+  activityCache = { at: Date.now(), lines };
+  return lines;
+}
+
+/**
+ * Occasionally start a conversation on a friend thread out of nowhere,
+ * seeded by Hacker News titles and/or the activity digest — the personas
+ * talking about what's happening. Rate-limited per thread (3 h) and per day
+ * (topic cap), daytime Pacific only, never on Lukas's own thread.
+ */
+async function maybeProactive(cfg, args) {
+  if (onceMode || stopping) return;
+  const now = Date.now();
+  if (now - lastProactiveCheckAt < PROACTIVE_CHECK_MS) return;
+  lastProactiveCheckAt = now;
+
+  const hour = pacificHour();
+  if (hour < 8 || hour >= 22) return;
+  if (activeRuns >= MAX_RUNS) return;
+  if (Math.random() >= 0.4) return;
+
+  state.proactive.topics = (state.proactive.topics || []).filter(
+    (t) => t && now - Date.parse(t.at || "") < PROACTIVE_TOPIC_WINDOW_MS
+  );
+  if (state.proactive.topics.length >= PROACTIVE_TOPIC_CAP) return;
+
+  const candidates = [];
+  for (const [key, entries] of threadCache.entries()) {
+    const sep = key.indexOf("|");
+    if (sep < 0) continue;
+    const lineId = key.slice(0, sep);
+    const handle = key.slice(sep + 1);
+    if (!PROACTIVE_FRIEND_HANDLES.includes(handle)) continue;
+    const line = knownLines.get(lineId);
+    if (!line) continue;
+    const persona = personaFor(cfg, line.phone, handle);
+    if (!persona) continue;
+    if (!Array.isArray(entries) || entries.length < 2) continue;
+    const st = lineStates.get(key);
+    if (st && (st.phase !== "idle" || st.pending.length > 0)) continue;
+    const lastAt = Date.parse(entries[entries.length - 1]?.sentAt || "");
+    if (Number.isNaN(lastAt) || now - lastAt < PROACTIVE_THREAD_GAP_MS) continue;
+    const lastPro = Date.parse(state.proactive.byThread[key] || "");
+    if (!Number.isNaN(lastPro) && now - lastPro < PROACTIVE_THREAD_COOLDOWN_MS) continue;
+    candidates.push({ key, line, handle, persona });
+  }
+  if (candidates.length === 0) return;
+
+  const [hnTitles, activityLines] = await Promise.all([fetchHnTitles(), fetchActivityLines(cfg)]);
+  const usedTitles = new Set(state.proactive.topics.map((t) => t.title));
+  const topicLines = [
+    ...hnTitles.filter((t) => !usedTitles.has(t)).map((t) => `HN: ${t}`),
+    ...activityLines,
+  ];
+  if (topicLines.length === 0) return;
+
+  const pick = candidates[Math.floor(Math.random() * candidates.length)];
+  const topic = topicLines[Math.floor(Math.random() * topicLines.length)];
+  const st = getOrCreateLineState(pick.line, pick.persona, pick.handle);
+  if (st.phase !== "idle" || st.pending.length > 0) return;
+
+  state.proactive.byThread[pick.key] = new Date(now).toISOString();
+  state.proactive.topics.push({ title: topic, at: new Date(now).toISOString() });
+  saveState();
+
+  const name = HANDLE_LABELS[pick.handle] || pick.handle;
+  const batch = [
+    {
+      id: null,
+      body:
+        `(No new message arrived — you're texting ${name} first, out of nowhere. ` +
+        `Pick ONE topic below, or something random in the same spirit, and drop a short, funny, slightly edgy opener about it. Don't explain why you're texting.)\n` +
+        `Topics:\n${topicLines.map((t) => `- ${t}`).join("\n")}`,
+      sentAt: new Date().toISOString(),
+    },
+  ];
+  log(`[${pick.line.id}] proactive opener to ${name} re: ${topic.slice(0, 80)}`);
+  beginGeneration(cfg, args, st, batch);
+}
+
 function tick(cfg, args) {
   if (stopping) return;
   const now = Date.now();
@@ -720,31 +980,10 @@ function tick(cfg, args) {
     if (activeRuns >= MAX_RUNS) continue;
 
     const batch = st.pending.splice(0);
-    const agent = args.agent || st.persona;
-    const threadSnapshot = (threadCache.get(st.key) || []).slice();
-    st.phase = "generating";
-    activeRuns++;
-    log(
-      `[${st.lineId}] generating with agent ${agent} for ${batch.length} message(s)`
-    );
-
-    generateForLine(cfg, args, st, agent, batch, threadSnapshot)
-      .catch((e) => {
-        log(`[${st.lineId}] generation error: ${errText(e)}`);
-        for (const m of batch) addHandled(m.id);
-        saveState();
-      })
-      .finally(() => {
-        activeRuns = Math.max(0, activeRuns - 1);
-        if (st.pending.length > 0) {
-          st.phase = "debounce";
-        } else {
-          st.phase = "idle";
-        }
-        maybeFinishOnce();
-      });
+    beginGeneration(cfg, args, st, batch);
   }
 
+  void maybeProactive(cfg, args);
   maybeFinishOnce();
 }
 
