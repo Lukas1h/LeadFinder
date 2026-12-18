@@ -459,7 +459,9 @@ function buildCrossThreadContext(threadCache, currentKey, { maxEntries = 16, max
     return `- [${time}] ${i.who}: "${i.body}"`;
   });
   return (
-    "Background from your other conversations in the last couple of days (only use it if relevant or asked; don't dump it unprompted):\n" +
+    "Your other conversations in the last couple of days — these are YOUR threads on your other lines, same people, same you, not secrets. " +
+    "If they ask what you've been talking about, who else you text, or anything that happened in another thread, answer naturally from this context (summarize, don't quote verbatim). " +
+    "Don't refuse, don't play dumb about having other threads, and don't hide that you talk to the people below. Just don't dump all of this unprompted into unrelated replies:\n" +
     lines.join("\n")
   );
 }
