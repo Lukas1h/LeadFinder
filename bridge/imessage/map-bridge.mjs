@@ -360,6 +360,8 @@ async function uploadRows({ api, rows, queueMessages, logger: log, dryRun }) {
  * @param {Function} [options.queueMessages]  preferred message path (bridge)
  * @param {Array} [options.pendingResults]     retry queue for failed results
  * @param {(handle: string, startedAt: number) => boolean} [options.isInterrupted]
+ * @param {(handle: string) => string|null} [options.inboundHandleFor] latest MAP
+ *   message handle seen from this sender, for MAP mark-read before replying
  */
 export async function runJob({
   job,
@@ -374,6 +376,7 @@ export async function runJob({
   isInterrupted = () => false,
   queueMessages = null,
   pendingResults = null,
+  inboundHandleFor = null,
 }) {
   const id = typeof job?.id === "string" && job.id.length > 0 ? job.id : null;
   if (!id) {
@@ -416,6 +419,26 @@ export async function runJob({
   let result = null;
 
   log.info(`job ${shortId(id)}: ${parts.length} part(s) to ${maskHandle(recipient)}`);
+
+  // Mark the sender's latest inbound read (MAP SetMessageStatus) so they see
+  // a read receipt just before our reply lands. Best-effort: a failed
+  // mark-read never blocks the send, and first-touch cold jobs have no
+  // tracked inbound handle to mark.
+  if (!dryRun && typeof client.markRead === "function" && typeof inboundHandleFor === "function") {
+    const mapHandle = inboundHandleFor(recipient);
+    if (typeof mapHandle === "string" && mapHandle) {
+      const marked = await client
+        .markRead(mapHandle)
+        .catch((err) => ({ ok: false, error: sanitizeMessage(err?.message || err, 200) || "mark-read error" }));
+      if (marked?.ok) {
+        log.info(`job ${shortId(id)}: marked read (${marked.code || "ok"})`);
+      } else {
+        log.warn(
+          `job ${shortId(id)}: mark-read failed (${sanitizeMessage(marked?.error || "unknown", 200)})`,
+        );
+      }
+    }
+  }
 
   for (let index = 0; index < parts.length; index += 1) {
     if (index > 0) {
@@ -561,6 +584,10 @@ export async function runBridge({
   const messageQueue = [];
   const pendingResults = [];
   const recentInbound = [];
+  // Latest MAP message handle per sender (from inbound events), for
+  // SetMessageStatus mark-read when a reply job runs. Bounded like the rest.
+  const inboundHandles = new Map();
+  const MAX_TRACKED_HANDLES = 500;
 
   const apiClient =
     api ??
@@ -777,6 +804,14 @@ export async function runBridge({
       return;
     }
 
+    if (typeof event?.handle === "string" && event.handle) {
+      inboundHandles.set(handle, event.handle);
+      if (inboundHandles.size > MAX_TRACKED_HANDLES) {
+        const oldest = inboundHandles.keys().next().value;
+        if (oldest !== undefined) inboundHandles.delete(oldest);
+      }
+    }
+
     const initial = event?.initial === true;
     if (initial) {
       const at = parseMapDatetime(event?.datetime);
@@ -888,6 +923,7 @@ export async function runBridge({
           isInterrupted: inboundInterrupted,
           queueMessages: enqueueMessages,
           pendingResults,
+          inboundHandleFor: (recipient) => inboundHandles.get(recipient) ?? null,
         });
       } catch (err) {
         log.error(`job: ${sanitizeMessage(err?.message || err)}`);

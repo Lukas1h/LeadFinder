@@ -311,6 +311,35 @@ test("MapClient reports send_failed as a value", async () => {
   }
 });
 
+test("MapClient markRead resolves ok and failure as values", async () => {
+  const client = new MapClient({
+    mapdPath: "fake-mapd",
+    address: "E8-A7-30-12-CF-D3",
+    logger: silentLogger(),
+    spawnFn: fakeSpawn(),
+    respawnMs: 50,
+  });
+
+  try {
+    const connected = waitFor(client, "status", (status) => status.connected === true);
+    client.start();
+    await connected;
+
+    assert.deepEqual(await client.markRead("ABCDEF0123456789"), {
+      ok: true,
+      handle: "ABCDEF0123456789",
+      code: "0xA0",
+    });
+    assert.deepEqual(await client.markRead("BADHANDLE"), {
+      ok: false,
+      error: "fake mark-read failed",
+    });
+    assert.deepEqual(await client.markRead(""), { ok: false, error: "handle required" });
+  } finally {
+    client.stop();
+  }
+});
+
 test("MapClient refuses to write when the phone is not connected", async () => {
   let spawned = false;
   const client = new MapClient({

@@ -71,6 +71,15 @@ lines.on("line", (line) => {
     return;
   }
 
+  if (command?.cmd === "markread") {
+    if (command.handle === "BADHANDLE") {
+      emit({ ev: "markread_failed", req: command.req, error: "fake mark-read failed" });
+      return;
+    }
+    emit({ ev: "markread", req: command.req, handle: command.handle, code: "0xA0" });
+    return;
+  }
+
   if (command?.cmd === "send") {
     const text = String(command.text ?? "");
     if (text.includes("FAIL")) {

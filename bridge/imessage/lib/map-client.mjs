@@ -17,6 +17,7 @@ import { sanitizeMessage } from "./log.mjs";
 
 const DEFAULT_RESPAWN_MS = 5_000;
 const DEFAULT_SEND_TIMEOUT_MS = 30_000;
+const DEFAULT_MARKREAD_TIMEOUT_MS = 15_000;
 const DEFAULT_PING_TIMEOUT_MS = 10_000;
 
 const silentLogger = {
@@ -208,6 +209,22 @@ export class MapClient extends EventEmitter {
         });
         break;
       }
+      case "markread": {
+        this._resolve(message.req, {
+          ok: true,
+          handle: typeof message.handle === "string" && message.handle ? message.handle : null,
+          code: typeof message.code === "string" ? message.code : null,
+        });
+        break;
+      }
+      case "markread_failed": {
+        this._resolve(message.req, {
+          ok: false,
+          error:
+            typeof message.error === "string" && message.error ? message.error : "mark-read failed",
+        });
+        break;
+      }
       case "pong": {
         this._resolve(message.req, { ok: true, connected: Boolean(message.connected) });
         break;
@@ -265,6 +282,50 @@ export class MapClient extends EventEmitter {
 
       try {
         child.stdin.write(`${JSON.stringify({ cmd: "send", req, to, text })}\n`);
+      } catch (err) {
+        clearTimeout(timer);
+        this._pending.delete(req);
+        resolve({
+          ok: false,
+          error: `mapd write failed (${sanitizeMessage(err?.message || err, 120)})`,
+        });
+      }
+    });
+  }
+
+  /**
+   * Mark one inbound message read on the phone (MAP SetMessageStatus), which
+   * is what makes the sender see a read receipt. Never rejects.
+   *
+   * @param {string} handle  the MAP message handle from an inbound event
+   * @param {{timeoutMs?: number}} [options]
+   * @returns {Promise<{ok: boolean, handle?: string|null, code?: string|null, error?: string}>}
+   */
+  markRead(handle, { timeoutMs = DEFAULT_MARKREAD_TIMEOUT_MS } = {}) {
+    if (typeof handle !== "string" || !handle) {
+      return Promise.resolve({ ok: false, error: "handle required" });
+    }
+    if (!this._connected) {
+      return Promise.resolve({ ok: false, error: "phone not connected" });
+    }
+
+    const child = this.child;
+    if (!child || !child.stdin || child.stdin.destroyed || !child.stdin.writable) {
+      return Promise.resolve({ ok: false, error: "mapd not running" });
+    }
+
+    const req = `m${++this._requestSeq}`;
+
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this._pending.delete(req);
+        resolve({ ok: false, error: "mapd timeout" });
+      }, timeoutMs);
+
+      this._pending.set(req, { resolve, timer });
+
+      try {
+        child.stdin.write(`${JSON.stringify({ cmd: "markread", req, handle })}\n`);
       } catch (err) {
         clearTimeout(timer);
         this._pending.delete(req);

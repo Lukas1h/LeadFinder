@@ -50,6 +50,7 @@ func log(_ s: String) {
 struct SendCmd { let req: String; let to: String; let text: String }
 let queueLock = NSLock()
 var pendingSends: [SendCmd] = []
+var pendingMarkReads: [(req: String, handle: String)] = []
 var connectedFlag = false  // read by the stdin thread for pings
 var stdinClosed = false
 
@@ -64,6 +65,10 @@ Thread.detachNewThread {
       let to = obj["to"] as? String ?? "", text = obj["text"] as? String ?? ""
       if to.isEmpty || text.isEmpty { emit(["ev": "send_failed", "req": req, "error": "to and text required"]); continue }
       queueLock.lock(); pendingSends.append(SendCmd(req: req, to: to, text: text)); queueLock.unlock()
+    case "markread":
+      let handle = obj["handle"] as? String ?? ""
+      if handle.isEmpty { emit(["ev": "markread_failed", "req": req, "error": "handle required"]); continue }
+      queueLock.lock(); pendingMarkReads.append((req: req, handle: handle)); queueLock.unlock()
     case "ping":
       queueLock.lock(); let c = connectedFlag; queueLock.unlock()
       emit(["ev": "pong", "req": req, "connected": c])
@@ -222,6 +227,20 @@ final class Session: NSObject, IOBluetoothRFCOMMChannelDelegate {
     guard let a = s.range(of: "BEGIN:MSG\r\n"), let b = s.range(of: "\r\nEND:MSG", options: .backwards), a.upperBound <= b.lowerBound else { return nil }
     return String(s[a.upperBound..<b.lowerBound]).replacingOccurrences(of: "\r\n", with: "\n")
   }
+
+  /// SetMessageStatus(readStatus=yes) for one message handle (MAP 5.7):
+  /// tells the phone the message was read, which is what makes the sender's
+  /// phone show a read receipt (when read receipts are on for the line).
+  /// Verified on a real iPhone (12 Pro, iOS 26) 2026-12-17: response 0xA0
+  /// and the conversation's unread dot cleared. Returns the response code.
+  func setRead(_ handle: String) throws -> UInt8 {
+    // Application Parameters: StatusIndicator(0x17)=readStatus(0x00),
+    // StatusValue(0x18)=yes(0x01); EndOfBody filler byte '0' (0x30).
+    let apparams: [UInt8] = [0x17, 0x01, 0x00, 0x18, 0x01, 0x01]
+    let body = hdrUnicode(0x01, handle) + hdrAscii(0x42, "x-bt/messageStatus") + hdrBytes(0x4C, apparams) + hdrBytes(0x49, [0x30])
+    let r = try op(0x82, body)
+    return r.code
+  }
 }
 
 final class ListingParser: NSObject, XMLParserDelegate {
@@ -361,8 +380,10 @@ while true {
 
   if !connected {
     // Fail queued sends fast instead of letting them wait on a dead link.
-    queueLock.lock(); let stale = pendingSends; pendingSends.removeAll(); queueLock.unlock()
+    queueLock.lock(); let stale = pendingSends; pendingSends.removeAll()
+    let staleMarks = pendingMarkReads; pendingMarkReads.removeAll(); queueLock.unlock()
     for s in stale { emit(["ev": "send_failed", "req": s.req, "error": "phone not connected"]) }
+    for m in staleMarks { emit(["ev": "markread_failed", "req": m.req, "error": "phone not connected"]) }
 
     if Date() >= nextConnectAt {
       do {
@@ -385,6 +406,22 @@ while true {
     }
   } else {
     if session.closed { dropConnection("channel closed by phone"); continue }
+
+    // Mark-reads go first: the bridge queues one right before a reply job,
+    // so the read receipt lands just before our text does.
+    queueLock.lock(); let markJob = pendingMarkReads.isEmpty ? nil : pendingMarkReads.removeFirst(); queueLock.unlock()
+    if let m = markJob {
+      do {
+        let code = try session.setRead(m.handle)
+        emit(["ev": "markread", "req": m.req, "handle": m.handle, "code": String(format: "0x%02X", code)])
+      } catch MapError.io(let why) {
+        emit(["ev": "markread_failed", "req": m.req, "error": why])
+        dropConnection("markread: \(why)")
+      } catch {
+        emit(["ev": "markread_failed", "req": m.req, "error": "\(error)"])
+      }
+      continue
+    }
 
     queueLock.lock(); let job = pendingSends.isEmpty ? nil : pendingSends.removeFirst(); queueLock.unlock()
     if let s = job {
