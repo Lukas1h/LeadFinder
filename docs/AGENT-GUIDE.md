@@ -1103,11 +1103,20 @@ or test-send to an agent without his explicit ask).
   the two warm-up friends ((541) 375-0022, (541) 733-7873;
   `LINECHAT_CONTACTS` in `lib/lineChat.ts`) texts a line, an LLM answers in
   one casual, dry/sarcastic style that keeps the chat going with random
-  questions, jokes, fun facts (`bridge/linechat/personas/style.md`). Only
-  the **916 ↔ Lukas's 541** conversation gets tools (`assistant`: + 
-  `assistant-tools.md`): bash in `~/linechat/assistant` (curl for news,
-  weather, web pages), read-only SQL, files, QUERIES.md and the guide;
-  everyone else gets `chat`, no tools at all. Lines don't answer each other
+  questions, jokes, fun facts (`bridge/linechat/personas/style.md`). Two
+  conversations get tools: **916 ↔ Lukas's 541** (`assistant`: +
+  `assistant-tools.md`) and, since 2026-12-17, the **541-733-7873 friend on
+  all three lines** (`friend`: + `friend-tools.md` — same bash/SQL/file tools
+  under a friend-appropriate prompt; `cfg.toolRoutes` entries pick the persona,
+  defaulting to `assistant` for Lukas's handle and `friend` otherwise);
+  everyone else gets `chat`, no tools at all. Every reply also carries a
+  background digest of the other recent conversations (`buildCrossThreadContext`
+  from the daemon's thread cache), so a persona can reference what Lukas or a
+  friend said on another line when asked. Friend threads also get proactive
+  openers (`maybeProactive`, daytime PT only): a dormant thread (25 min+ quiet,
+  3 h per-thread cooldown, 12 topics/day) is started from Hacker News titles
+  and/or `GET /api/linechat/v1/activity` (recent bridge events, newest agent
+  replies, upcoming bookings). Lines don't answer each other
   (their scripted warm-up conversations stay). `bridge/linechat/linechat.mjs`
   runs on imac-server (LaunchAgent `com.leadfinder.linechat`, config
   `~/.leadfinder-linechat/config.json`: `lines`, `toolRoutes`; log
