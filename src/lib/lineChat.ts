@@ -15,7 +15,7 @@ import { LUKAS_PHONE_541 } from "@/lib/lukasPhones";
 /** Who the lines may chat with: Lukas's 541 and the two warm-up friends. */
 export const LINECHAT_CONTACTS: readonly string[] = [LUKAS_PHONE_541, "+15413750022", "+15417337873"];
 /** Most texts one line may queue to one contact through `send` per rolling hour. */
-export const LINECHAT_HOURLY_CAP = 40;
+export const LINECHAT_HOURLY_CAP = 250;
 
 /** Bearer token whose sha256 hex equals env LINECHAT_TOKEN_HASH, else a 401 response. */
 export function requireLineChat(req: Request): Response | null {

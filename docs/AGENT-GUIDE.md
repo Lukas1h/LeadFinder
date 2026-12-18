@@ -1125,7 +1125,7 @@ or test-send to an agent without his explicit ask).
   4 s for the sender to finish, runs `harness.mjs` (OpenCode Go API,
   DeepSeek V4.1 Flash, `x-opencode-session` header required) and queues the
   answer with `POST /api/linechat/v1/send {lineId, to, texts}` — `to` must
-  be a contact, ≤ 40 texts/line/contact/hour, rows are kind `warmup` due
+  be a contact, ≤ 250 texts/line/contact/hour, rows are kind `warmup` due
   now. OpenCode itself can't run on the iMac (no AVX). The read-only DB role
   is `linechat_ro` (SELECT only, no `imessage_files`/`portfolio_images`/
   `receipts`, 20 s timeout; URL in `~/.leadfinder-linechat/ro-url`).
