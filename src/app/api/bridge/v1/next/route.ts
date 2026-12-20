@@ -6,7 +6,7 @@ import { imessageLines, imessageOutbox } from "@/db/schema";
 import { requireBridgeLine } from "@/lib/autoOutreach/bridgeAuth";
 import { dispatchDueRuns } from "@/lib/autoReply/dispatch";
 import { dispatchDueRuns as dispatchDueAutomationRuns } from "@/lib/automations/runtime";
-import { coldSendDue, randomGapMs } from "@/lib/autoOutreach/pacing";
+import { coldGapMs, coldSendDue } from "@/lib/autoOutreach/pacing";
 import { claimNextCold } from "@/lib/autoOutreach/pick";
 import { countColdSentToday } from "@/lib/autoOutreach/status";
 import { checkLineHealth } from "@/lib/autoOutreach/healthDb";
@@ -148,7 +148,7 @@ export async function POST(req: Request) {
     }
 
     const sentToday = await countColdSentToday(line, now);
-    const due = coldSendDue(line, sentToday, now);
+    const due = coldSendDue(line, sentToday, now, line.id);
     if (!due.due) return NextResponse.json({ job: null });
 
     // Early stop: a bad day (or texts not arriving) holds the line for today.
@@ -170,7 +170,7 @@ export async function POST(req: Request) {
     // still waits it out.
     const reserved = await db
       .update(imessageLines)
-      .set({ nextSendAt: new Date(now.getTime() + randomGapMs(line)) })
+      .set({ nextSendAt: new Date(now.getTime() + coldGapMs(line, now)) })
       .where(
         and(
           eq(imessageLines.id, line.id),

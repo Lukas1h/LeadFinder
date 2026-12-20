@@ -7,8 +7,12 @@
  * `send_start_minute`..`send_end_minute`, `next_send_at` has passed, and fewer
  * than `effective_cap` auto cold texts have gone out today (local day). The cap
  * ramps from the day `ramp_started_at` was set: 5/day for week one, 10/day for
- * week two, 20/day for week three, then `daily_cap`. An optional mid-day break
- * (`break_start_minute`..`break_end_minute`) holds cold texts only; replies
+ * week two, 20/day for week three, 30/day for week four, then `daily_cap`.
+ * Week four (30/day) added 2026-12-20 to match iMessage vendor ramps
+ * (exports/warmup-research/REPORT.md). New conversations are spread across the
+ * day (`coldGapMs`), and the first cold text of the day waits a per-line,
+ * per-day jitter after the window opens (`firstSendOffsetMinutes`). An optional
+ * mid-day break (`break_start_minute`..`break_end_minute`) holds cold texts only; replies
  * and the bridge's "is it sending hours?" checks still use the plain window.
  *
  * Everything here works in the line's own `time_zone` (America/Los_Angeles by
@@ -151,10 +155,12 @@ export function addLocalDays(dayStart: Date, days: number, timeZone: string): Da
 
 /**
  * The day's cold-text allowance: 5/day for the first 7 days of the ramp,
- * 10/day for the next 7, 20/day for the third week, then `dailyCap`. Slower
- * since 2026-12-16: two new numbers were carrier-blocked within days at
- * 25–50/day, likely from the low reply rate of a fresh number's cold texts.
- * No ramp start = already at the cap.
+ * 10/day for the next 7, 20/day for the third week, 30/day for the fourth
+ * week, then `dailyCap`. Week four (30/day) added 2026-12-20 to match iMessage
+ * vendor ramps (exports/warmup-research/REPORT.md). Slower since 2026-12-16:
+ * two new numbers were carrier-blocked within days at 25–50/day, likely from
+ * the low reply rate of a fresh number's cold texts. No ramp start = already at
+ * the cap.
  */
 export function effectiveCap(line: PacingLine, now: Date): number {
   if (!line.rampStartedAt) return line.dailyCap;
@@ -162,6 +168,7 @@ export function effectiveCap(line: PacingLine, now: Date): number {
   if (days < 7) return Math.min(5, line.dailyCap);
   if (days < 14) return Math.min(10, line.dailyCap);
   if (days < 21) return Math.min(20, line.dailyCap);
+  if (days < 28) return Math.min(30, line.dailyCap);
   return line.dailyCap;
 }
 
@@ -233,6 +240,48 @@ export function randomGapMs(line: PacingLine, rand: () => number = Math.random):
   return Math.round((min + r * (max - min)) * 1000);
 }
 
+/**
+ * Delay before the next cold text (cold sends only; follow-ups keep
+ * `randomGapMs`). Spreads the day's allowance over the whole window — vendors
+ * say to spread new conversations across hours, 10–15+ min apart early in a
+ * ramp — so at 5/day texts are about 42–92 min apart, while at 40/day the
+ * spread shrinks and this falls back to the min/max gap columns.
+ */
+export function coldGapMs(line: PacingLine, now: Date, rand: () => number = Math.random): number {
+  const base = randomGapMs(line, rand);
+  let openMinutes = line.sendEndMinute - line.sendStartMinute;
+  if (
+    line.breakStartMinute != null &&
+    line.breakEndMinute != null &&
+    line.breakEndMinute > line.breakStartMinute &&
+    line.breakStartMinute >= line.sendStartMinute &&
+    line.breakEndMinute <= line.sendEndMinute
+  ) {
+    openMinutes -= line.breakEndMinute - line.breakStartMinute;
+  }
+  openMinutes = Math.max(60, openMinutes);
+  const cap = effectiveCap(line, now);
+  if (cap <= 0) return base;
+  const spreadMs = (openMinutes * 60_000) / cap;
+  const r = Math.min(Math.max(rand(), 0), 0.999_999);
+  const spreadGap = spreadMs * (0.5 + 0.6 * r);
+  return Math.round(Math.max(base, spreadGap));
+}
+
+/**
+ * Deterministic first-send jitter (0–44 minutes) for a line on a local day, so
+ * the day's first cold text isn't always at the exact window start.
+ */
+export function firstSendOffsetMinutes(lineKey: string, dateKey: string): number {
+  const input = `${lineKey}|${dateKey}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0) % 45;
+}
+
 export type ColdDueReason = "off" | "paused" | "outside_window" | "cap_reached" | "waiting_gap" | "due";
 
 export interface ColdDue {
@@ -247,7 +296,12 @@ export interface ColdDue {
  * reason so the UI can say why not. `sentToday` is the line's auto_cold sends
  * with status "sent" since local midnight.
  */
-export function coldSendDue(line: PacingLine, sentToday: number, now: Date): ColdDue {
+export function coldSendDue(
+  line: PacingLine,
+  sentToday: number,
+  now: Date,
+  lineKey?: string
+): ColdDue {
   if (!line.autoSend) return { due: false, reason: "off", nextAt: null };
   if (line.pausedReason) return { due: false, reason: "paused", nextAt: null };
   if (line.heldUntil && line.heldUntil.getTime() > now.getTime()) {
@@ -266,6 +320,26 @@ export function coldSendDue(line: PacingLine, sentToday: number, now: Date): Col
     // Reported as outside_window: the apps (iOS decodes a fixed set) already
     // show "Sending today at …" from nextAt.
     return { due: false, reason: "outside_window", nextAt: breakEnd(line, now) };
+  }
+  if (lineKey && sentToday === 0) {
+    const local = localParts(now, line.timeZone);
+    const offset = firstSendOffsetMinutes(lineKey, local.dateKey);
+    const earliestMinute = line.sendStartMinute + offset;
+    if (local.minuteOfDay < earliestMinute) {
+      const w = wallClock(now, line.timeZone);
+      return {
+        due: false,
+        reason: "waiting_gap",
+        nextAt: wallTimeToDate(
+          w.year,
+          w.month,
+          w.day,
+          Math.floor(earliestMinute / 60),
+          earliestMinute % 60,
+          line.timeZone
+        ),
+      };
+    }
   }
   if (line.nextSendAt && line.nextSendAt.getTime() > now.getTime()) {
     return { due: false, reason: "waiting_gap", nextAt: line.nextSendAt };

@@ -1053,9 +1053,14 @@ or test-send to an agent without his explicit ask).
   `sender` on Lukas's Mac. 541 and 971 are never automated. Pacing columns:
   `send_days` (0 = Sunday), `send_start_minute`/`send_end_minute` in
   `time_zone` (Mon–Fri 9:00–17:00 PT), `daily_cap` 40 ramped from
-  `ramp_started_at` (5/day week 1, 10 week 2, 20 week 3 since 2026-12-16 —
-  was 5/15), a random `min_gap_seconds`–`max_gap_seconds` (60–300) gap
-  (`next_send_at`). The numbers come from `exports/send-timing/REPORT.md`
+  `ramp_started_at` (5/day week 1, 10 week 2, 20 week 3, 30 week 4 since
+  2026-12-20 to match iMessage vendor ramps — was 5/10/20 — and 5/15 before
+  that), a random `min_gap_seconds`–`max_gap_seconds` (60–300) gap
+  (`next_send_at`); cold sends use `coldGapMs`, which spreads the day's
+  allowance over the open window (5/day ≈ 42–92 min apart early in a ramp)
+  instead of just the random gap, and the day's first cold text waits a
+  deterministic 0–44 min jitter after window start per line per day
+  (`firstSendOffsetMinutes`). The numbers come from `exports/send-timing/REPORT.md`
   (days with 26–50 sends replied 33%, 51+ days 15%). Since 2026-12-08 Lukas
   set the caps to his recent daily volume instead, with no ramp: Portland 53,
   Sacramento 88 (median of Nov 30–Dec 7; `exports/send-timing/daily-by-market.mts`).
@@ -1094,10 +1099,14 @@ or test-send to an agent without his explicit ask).
   min apart, then a ≥ 25 min break), 10:00–19:30 PT. They are
   `imessage_outbox` rows of kind `warmup` with `send_after`; the bridge's
   `next` claims them after manual rows once `send_after` passes, ignoring
-  pause/auto_send and pacing, and they never count as cold texts. Both new
-  lines sit paused with a "Warming up…" `paused_reason` and
-  `ramp_started_at` = Mon 2026-12-21, so cold outreach starts at 5/day when
-  Lukas unpauses and switches them on.
+  pause/auto_send and pacing, and they never count as cold texts. Lukas
+  switched all three lines on early (2026-12-17, 5 cold/day); the 951/971
+  keep `ramp_started_at` = Mon 2026-12-21. Warm-up traffic is scheduled
+  through 2026-12-30 (14 days, the iMessage-vendor minimum) alongside cold
+  sends. Vendor/carrier norms behind this (steady cap 30–40 new contacts/day,
+  50 hard max; reply-rate floor ~15%; ≥1 inbound per 2–3 outbound; no links
+  or repeated openers in first texts) are in
+  `exports/warmup-research/REPORT.md`; Portland's `daily_cap` went 50 → 40 for it.
 - **Line chat — the lines answer the warm-up contacts** (since 2026-12-16,
   reworked 2026-12-17: no names or personas). When Lukas's 541 or one of
   the two warm-up friends ((541) 375-0022, (541) 733-7873;

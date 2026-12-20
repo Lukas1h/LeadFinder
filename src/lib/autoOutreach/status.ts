@@ -106,7 +106,7 @@ export async function getAutoOutreachStatus(marketKey: string): Promise<AutoOutr
     countColdSentToday(line, now),
     baselineRate == null ? Promise.resolve([]) : getLineDaySends(line, todayStart, tomorrowStart),
   ]);
-  const due = coldSendDue(line, sentToday, now);
+  const due = coldSendDue(line, sentToday, now, line.id);
   const evaluation =
     baselineRate == null ? null : evaluateHealth({ today: todaySends, baselineRate, probe: false, now });
 

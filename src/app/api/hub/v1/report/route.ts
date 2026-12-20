@@ -240,7 +240,7 @@ async function queueAndStatsFor(
       sent7d: counts.sent7d,
       failed7d: counts.failed7d,
       cap,
-      due: coldSendDue(line, counts.sentToday, now),
+      due: coldSendDue(line, counts.sentToday, now, line.id),
     },
     now
   );
