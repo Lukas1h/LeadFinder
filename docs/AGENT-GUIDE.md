@@ -1343,6 +1343,18 @@ or test-send to an agent without his explicit ask).
   3–5 phones per Mac. The Mac must auto-login `phonectl` (the LaunchAgents and
   the Tailscale app live in that session). The older Messages-based bridge
   below is kept for reference.
+- **Wi-Fi watchdog on imac-server (since 2026-12-21).** After the
+  2026-12-20 power cut the iMac booted and logged in but sat "searching" for
+  Wi-Fi for a day (all lines offline). `bridge/hub/wifi-watchdog.sh`, run every
+  60 s by LaunchAgent `com.leadfinder.wifi-watchdog` (installed as
+  `~/leadfinder-bridge/wifi-watchdog.sh`, no sudo): online = router or 1.1.1.1
+  pings; after 2 failed checks it power-cycles Wi-Fi, then joins the first
+  preferred network if still offline; one repair per 5 min. Log
+  `~/Library/Logs/leadfinder-wifi-watchdog.log`. Tested by switching Wi-Fi off:
+  back online ~2.5 min later. Same day: linechat's pid lock now only counts a
+  live `linechat.mjs` (a stale pid reused by another process kept it down after
+  the reboot). The iMac's `~/linechat/linechat.mjs` carries local 2026-12-20
+  edits (friend auto-texting off) not in the repo — patch it, don't overwrite.
 - **Phone hub (`bridge/hub/`, since 2026-12-13) — the phone Mac's one
   supervisor.** Spec: `bridge/hub/SPEC.md`. A Node LaunchAgent
   `com.leadfinder.phonehub` on `imac-server` (user `lukashahn`, config

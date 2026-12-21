@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.leadfinder.wifi-watchdog</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/lukashahn/leadfinder-bridge/wifi-watchdog.sh</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>60</integer>
+  <key>StandardErrorPath</key><string>/Users/lukashahn/Library/Logs/leadfinder-wifi-watchdog.log</string>
+  <key>StandardOutPath</key><string>/Users/lukashahn/Library/Logs/leadfinder-wifi-watchdog.log</string>
+</dict>
+</plist>

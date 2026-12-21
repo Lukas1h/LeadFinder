@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { execFileSync } from "node:child_process";
 import { runAgent, buildSystemPrompt } from "./harness.mjs";
 
 const HOME = os.homedir();
@@ -228,9 +229,17 @@ function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch (e) {
-    return Boolean(e && e.code === "EPERM");
+    if (!(e && e.code === "EPERM")) return false;
+  }
+  // After a reboot the pid in a stale lock file can belong to an unrelated
+  // process (2026-12-21: imklaunchagent held 468 and linechat never started).
+  // Only a running linechat.mjs counts.
+  try {
+    const cmd = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+    return cmd.includes("linechat.mjs");
+  } catch {
+    return false;
   }
 }
 
