@@ -913,7 +913,15 @@ npx tsx --env-file=.env.local scripts/check-templates.mts
   restored on 2026-12-02: identical texts trip carrier spam filters, so keep
   several wordings enabled even when a test has a winner. Every market's A–D
   are enabled at weight 0.25 each, "Portland E" and "Sacramento E" at 1, so E
-  goes out as often as A–D together. Across markets the
+  goes out as often as A–D together. **Since 2026-12-21 Backup Option runs
+  mostly on parts** (see Parts): P1 (greeting · what_i_do · listing_hook ·
+  backup_pitch · services, then ask) 0.3, P2 (same + soft_closer text) 0.2,
+  new shapes G (listing first) / H (question first) / I (one text) 0.1 each,
+  and the old A–D 0.025 / E–F 0.05 each (a fifth of sends together). Near
+  your shoots P (weight 3), New agent P and New agent: office client P use
+  parts too. backup_pitch C/D ("Photos look great…") are disabled while
+  Bad Photos is off, since weak-photo listings get Backup Option. Seeded by
+  `exports/message-parts/seed-2026-12-21.mts`. Across markets the
   "Hey {{firstName}}! I'm Lukas," opener (C/D) got more replies than "Hey
   {{firstName}}, I'm Lukas!" (A/B): about 28% vs 23% pooled. "you probably
   have" vs "I'm sure you have" made no difference. Same day: "Portland E" added to test
