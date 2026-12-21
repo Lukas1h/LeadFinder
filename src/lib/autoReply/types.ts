@@ -79,6 +79,8 @@ export interface FrozenStepMeta {
    */
   frozenSubject?: string;
   frozenBody?: string;
+  /** Which {{> part}} versions the rendered text/email used (null when none). */
+  partPicks?: Record<string, string> | null;
 }
 
 /** A step that survived rendering; this is exactly what a live run would send. */

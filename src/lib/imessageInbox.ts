@@ -28,6 +28,7 @@ import { brokerageForAgent } from "@/lib/agentBrokerage";
 import type { ThreadReplyTools } from "@/lib/inboxActions";
 import { getThreadActivities, type ThreadActivity } from "@/lib/threadActivity";
 import { partDelaysMs, splitLinkMessages } from "@/lib/template/messages";
+import { partPicksForMessageSend } from "@/lib/template/parts";
 import { warmIfStillCold } from "@/lib/autoReply/stop";
 import { nextSegment } from "@/lib/autoReply/steps";
 import type { RenderedCandidate, RenderedReplyStep } from "@/lib/autoReply/types";
@@ -999,6 +1000,12 @@ export async function ingestBridgeMessages(
           const preset = auto.presetId ? automationPresets.get(auto.presetId) : undefined;
           let sendId: string | null = null;
           if (auto.presetId && auto.variantId && preset) {
+            const partPicks = await partPicksForMessageSend({
+              presetId: auto.presetId,
+              variantId: auto.variantId,
+              agentId: entry.agentId,
+              phone: entry.message.handle,
+            });
             const [sent] = await db
               .insert(messageSends)
               .values({
@@ -1011,6 +1018,7 @@ export async function ingestBridgeMessages(
                 sentAt: entry.message.sentAt,
                 body: auto.body || entry.message.body,
                 recipientName: agentByHandle.get(entry.message.handle)?.name ?? null,
+                partPicks,
               })
               .returning({ id: messageSends.id });
             sendId = sent?.id ?? null;

@@ -43,7 +43,7 @@ export async function recordColdFollowUpSend(agentId: string, feedKey: string): 
     getMarkets(),
     agentMarkets([agentId]),
   ]);
-  const { text1, text2, pitch, error, text2Ref } = renderColdTexts(
+  const { text1, text2, pitch, error, text2Ref, partPicks } = renderColdTexts(
     candidate,
     segments.get(agentId),
     templates,
@@ -73,6 +73,7 @@ export async function recordColdFollowUpSend(agentId: string, feedKey: string): 
       // Only a Showcase shoot earns the share ask, so only it is remembered:
       // the portfolio page built for a yes leads with this shoot.
       featuredBookingId: candidate.shoot?.showcase ? candidate.shoot.bookingId : null,
+      partPicks: partPicks ?? null,
     })
     .returning({ id: messageSends.id });
   return send?.id ?? null;

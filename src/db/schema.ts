@@ -1333,6 +1333,42 @@ export const messagePresetVariants = pgTable("message_preset_variants", {
 });
 
 export type MessagePresetVariant = typeof messagePresetVariants.$inferSelect;
+
+// Interchangeable message parts (2026-12-21). A template body can say
+// {{> greeting}}; each send picks one enabled version of that part (weighted,
+// deterministic per agent + template, lib/template/parts.ts) so first texts
+// don't all open with the same words (carrier/iMessage filters flag repeated
+// openers — exports/warmup-research/REPORT.md). Shared across templates.
+export const messageParts = pgTable("message_parts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // What templates write between {{> and }}: letters, digits, underscore.
+  name: text("name").notNull().unique(),
+  // What the part is for, shown on the Messaging page.
+  description: text("description"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+});
+
+export type MessagePart = typeof messageParts.$inferSelect;
+
+export const messagePartVersions = pgTable("message_part_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  partId: uuid("part_id")
+    .notNull()
+    .references(() => messageParts.id, { onDelete: "cascade" }),
+  label: text("label").notNull(),
+  // Template text: variables and {{#if}} allowed, no {{> part}} inside a part.
+  // May be empty (a part that is sometimes left out).
+  body: text("body").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  // Relative share of picks among the part's enabled versions (above 0).
+  weight: doublePrecision("weight").notNull().default(1),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  // Kept, not deleted, once a send used it: message_sends.part_picks point here.
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+});
+
+export type MessagePartVersion = typeof messagePartVersions.$inferSelect;
 export type NewMessagePresetVariant = typeof messagePresetVariants.$inferInsert;
 
 // One row per actual text sent — the append-only log the A/B stats are
@@ -1372,6 +1408,9 @@ export const messageSends = pgTable("message_sends", {
   // Null on rows from before 2026-10-19, which fall back to re-rendering.
   body: text("body"),
   recipientName: text("recipient_name"),
+  // Which version of each {{> part}} this send used: { partName: versionId }.
+  // Null when the template has no parts. The per-part-version stats source.
+  partPicks: jsonb("part_picks").$type<Record<string, string>>(),
 });
 
 export type MessageSend = typeof messageSends.$inferSelect;

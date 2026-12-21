@@ -26,6 +26,7 @@ import { portfolioLinkForAgent } from "@/lib/portfolioLinkEmail";
 import { recentWorkLine } from "@/lib/recentWork";
 import { EMAIL_RE } from "@/lib/normalize";
 import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
+import { expandPartsForSeed, partPicksOrNull, partSeed } from "@/lib/template/parts";
 import { renderCandidates, type RenderCandidatesResult } from "./render";
 import type { MatchedCandidate, RenderStepResult, RenderedReplyStep } from "./types";
 
@@ -211,14 +212,27 @@ export async function renderMatchedCandidates(
     // An email keeps just the body (the extra messages are texts).
     const messages = variantMessages(variant);
     if (messages.length === 0) return { ok: false, error: `"${preset.name}" has no text.` };
-    if (messages.some((message) => message.includes(PORTFOLIO_LINK_MARKER))) {
+    const seed = partSeed({ agentId: context.agentId, phone: context.agentEmail, presetId: preset.id });
+    const expanded =
+      step.type === "email"
+        ? await expandPartsForSeed([variant.subject ?? "", variant.body], seed)
+        : await expandPartsForSeed(messages, seed);
+    if (!expanded.ok) return { ok: false, error: expanded.errors.join("; ") };
+    const expandedSubject = step.type === "email" ? expanded.texts[0] : null;
+    const expandedMessages = step.type === "email" ? [expanded.texts[1]] : expanded.texts;
+    const partPicks = partPicksOrNull(expanded.picks);
+    if (
+      [...(expandedSubject != null ? [expandedSubject] : []), ...expandedMessages].some((message) =>
+        message.includes(PORTFOLIO_LINK_MARKER)
+      )
+    ) {
       const link = await linkForAgent();
       extras.portfolioLink = link.url;
     }
 
     if (step.type === "email") {
       const rendered = tryRenderMessageBody(
-        variant.body,
+        expandedMessages[0],
         context.agentName,
         context.address,
         context.city,
@@ -229,7 +243,7 @@ export async function renderMatchedCandidates(
       if ("error" in rendered) return { ok: false, error: rendered.error };
       const to = (context.readEmail?.trim() || context.agentEmail?.trim() || "").toLowerCase();
       if (!EMAIL_RE.test(to)) return { ok: false, error: "No email address for this agent." };
-      const subject = tryRenderSubject(variant.subject ?? "", context.agentName, extras);
+      const subject = tryRenderSubject(expandedSubject ?? "", context.agentName, extras);
       if ("error" in subject) return { ok: false, error: subject.error };
       if (!subject.text.trim()) return { ok: false, error: `"${preset.name}" has no subject line.` };
       const emailLeak = checkRenderedText(rendered.text, "Email body");
@@ -258,6 +272,7 @@ export async function renderMatchedCandidates(
           frozenSubject: subject.text,
           frozenBody: rendered.text,
           to,
+          partPicks,
         },
       };
     }
@@ -265,7 +280,7 @@ export async function renderMatchedCandidates(
     // Render each message on its own: one that can't be said exactly drops the
     // whole candidate rather than sending half the template.
     const rendered: string[] = [];
-    for (const message of messages) {
+    for (const message of expandedMessages) {
       const result = tryRenderMessageBody(
         message,
         context.agentName,
@@ -300,6 +315,7 @@ export async function renderMatchedCandidates(
         ? parts.join("\n\n").split(PORTFOLIO_LINK_PLACEHOLDER).join("your portfolio link")
         : parts.join("\n\n"),
       parts,
+      partPicks,
     };
     return { ok: true, step: stepResult };
   }

@@ -9,6 +9,7 @@ import { getMarkets } from "@/lib/marketsData";
 import { agentMarkets } from "@/lib/agentMarket";
 import { getComposeEmailOptions } from "@/app/composeEmailActions";
 import { normalizeEmail, normalizeName, normalizePhone } from "@/lib/normalize";
+import { expandPartsForSeed, partPicksOrNull, partSeed } from "@/lib/template/parts";
 
 // Same ceiling reasoning as /api/cron/sync-listings — SMTP send + the
 // best-effort IMAP Sent-folder append can run long on a slow connection.
@@ -92,9 +93,14 @@ export async function POST(request: NextRequest) {
   const mk = await getMarkets();
   const market = existing ? (await agentMarkets([existing.id])).get(existing.id) ?? null : null;
   const extras = { markets: mk, marketKey: market, channel: "email" as const };
-  const renderedSubject = tryRenderSubject(variant.subject ?? "", name, extras);
+  const expanded = await expandPartsForSeed(
+    [variant.subject ?? "", variant.body],
+    partSeed({ agentId: existing?.id ?? null, phone: existing?.phone ?? email, presetId: preset.id })
+  );
+  if (!expanded.ok) return NextResponse.json({ status: "failed", error: expanded.errors.join("; ") }, { status: 422 });
+  const renderedSubject = tryRenderSubject(expanded.texts[0], name, extras);
   if ("error" in renderedSubject) return NextResponse.json({ status: "failed", error: renderedSubject.error }, { status: 422 });
-  const rendered = tryRenderMessageBody(variant.body, name, null, null, null, null, extras);
+  const rendered = tryRenderMessageBody(expanded.texts[1], name, null, null, null, null, extras);
   if ("error" in rendered) return NextResponse.json({ status: "failed", error: rendered.error }, { status: 422 });
   const subject = renderedSubject.text;
   const text = rendered.text;
@@ -143,6 +149,7 @@ export async function POST(request: NextRequest) {
     sentAt: now,
     body: text,
     recipientName: name,
+    partPicks: partPicksOrNull(expanded.picks),
   });
 
   return NextResponse.json({ status: "sent", agentId });

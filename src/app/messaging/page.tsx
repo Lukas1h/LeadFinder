@@ -22,6 +22,9 @@ import { PresetsSkeleton } from "./loading";
 import { ArchivedTemplates } from "./ArchivedTemplates";
 import { AutoOutreachPanel } from "../AutoOutreachPanel";
 import { getAutoOutreachStatus } from "@/lib/autoOutreach/status";
+import { listPartsWithStats } from "./partActions";
+import { PartsSection } from "./PartsSection";
+import { PartNamesProvider } from "./PartNamesContext";
 
 const { attachments: _files, ...presetColumnsWithoutFiles } = getTableColumns(messagePresets);
 
@@ -60,6 +63,7 @@ async function MessagingContent() {
     goal,
     mk,
     lineMarkets,
+    parts,
   ] = await Promise.all([
     // Names and sizes only: the files themselves are megabytes per template,
     // and reading them on every page view used up the database's monthly
@@ -103,6 +107,7 @@ async function MessagingContent() {
       .select({ marketKey: imessageLines.marketKey })
       .from(imessageLines)
       .orderBy(imessageLines.createdAt),
+    listPartsWithStats(),
   ]);
 
   const automatedMarkets = [...new Set(lineMarkets.map((l) => l.marketKey).filter((key): key is string => !!key))];
@@ -149,8 +154,10 @@ async function MessagingContent() {
     })),
   ];
 
+  const partNames = parts.filter((p) => !p.archived).map((p) => p.name);
+
   return (
-    <>
+    <PartNamesProvider names={partNames}>
       <header className="mb-6 flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">Messaging</h1>
@@ -205,13 +212,17 @@ async function MessagingContent() {
         markets={markets}
       />
 
+      <Separator className="my-8" />
+
+      <PartsSection parts={parts} />
+
       {archivedItems.length > 0 && (
         <>
           <Separator className="my-8" />
           <ArchivedTemplates items={archivedItems} />
         </>
       )}
-    </>
+    </PartNamesProvider>
   );
 }
 

@@ -327,6 +327,7 @@ export async function dispatchDueRuns(now: Date = new Date(), limit = 10): Promi
                 subject: step.type === "email" ? step.frozenSubject ?? step.subject : undefined,
                 body: step.type === "email" ? step.frozenBody ?? step.body : undefined,
                 to: step.type === "email" ? step.to : undefined,
+                partPicks: "partPicks" in step ? step.partPicks ?? null : null,
               }
             : undefined;
         const sent = await sendThreadQuickAction(run.lineId, run.handle, step.presetId, {

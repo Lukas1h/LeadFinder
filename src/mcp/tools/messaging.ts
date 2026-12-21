@@ -14,6 +14,7 @@ import type { MarketIndex } from "@/lib/markets";
 import { getFollowUpAfterDays } from "@/lib/settings";
 import { text, errorText, EMAIL_RE } from "./shared";
 import { normalizeEmail, normalizeName, normalizePhone } from "@/lib/normalize";
+import { expandPartsForSeed, partPicksOrNull, partSeed } from "@/lib/template/parts";
 
 interface BulkSendResult {
   name: string;
@@ -59,7 +60,14 @@ async function sendBulkTemplateEmail(
     return { name, email, status: "skipped", reason: "already contacted", agentId: existingAgent.id };
   }
 
-  const subjectResult = tryRenderSubject(variant.subject ?? "", name, {
+  const expanded = await expandPartsForSeed(
+    [variant.subject ?? "", variant.body],
+    partSeed({ agentId: existingAgent?.id ?? null, phone: phone ?? email, presetId })
+  );
+  if (!expanded.ok) return { name, email, status: "failed", reason: expanded.errors.join("; ") };
+  const expandedSubject = expanded.texts[0];
+  const expandedBody = expanded.texts[1];
+  const subjectResult = tryRenderSubject(expandedSubject, name, {
     markets: mk,
     marketKey: variant.market,
     channel: "email",
@@ -70,13 +78,13 @@ async function sendBulkTemplateEmail(
   // {{portfolioLink}} is the agent's newest existing page; none = this contact
   // fails before SMTP, with the sentence Lukas sees.
   let portfolioLink: string | null = null;
-  if (variant.body.includes(PORTFOLIO_LINK_MARKER)) {
+  if (expandedBody.includes(PORTFOLIO_LINK_MARKER)) {
     if (!existingAgent?.id) return { name, email, status: "failed", reason: noPortfolioLinkMessage(name) };
     const link = await portfolioLinkForAgent(existingAgent.id);
     if ("error" in link) return { name, email, status: "failed", reason: link.error };
     portfolioLink = link.url;
   }
-  const rendered = tryRenderMessageBody(variant.body, name, null, null, null, null, {
+  const rendered = tryRenderMessageBody(expandedBody, name, null, null, null, null, {
     markets: mk,
     marketKey: variant.market,
     channel: "email",
@@ -130,6 +138,7 @@ async function sendBulkTemplateEmail(
     sentAt: now,
     body,
     recipientName: name,
+    partPicks: partPicksOrNull(expanded.picks),
   });
 
   return { name, email, status: "sent", agentId };
@@ -281,8 +290,15 @@ export function registerMessagingTools(server: McpServer): void {
         : variant.market;
       const subjectInput = subjectOverride ?? variant.subject ?? "";
       const bodyInput = bodyOverride ?? variant.body;
+      const expanded = await expandPartsForSeed(
+        [subjectInput, bodyInput],
+        partSeed({ agentId: existingAgent?.id ?? null, phone: existingAgent?.phone ?? email, presetId })
+      );
+      if (!expanded.ok) return errorText(expanded.errors.join("; "));
+      const expandedSubject = expanded.texts[0];
+      const expandedBody = expanded.texts[1];
       let portfolioLink: string | null = null;
-      if (bodyInput.includes(PORTFOLIO_LINK_MARKER)) {
+      if (expandedBody.includes(PORTFOLIO_LINK_MARKER)) {
         if (!existingAgent?.id) return errorText(noPortfolioLinkMessage(name));
         const link = await portfolioLinkForAgent(existingAgent.id);
         if ("error" in link) return errorText(link.error);
@@ -294,9 +310,9 @@ export function registerMessagingTools(server: McpServer): void {
         channel: "email" as const,
         portfolioLink,
       };
-      const renderedSubject = tryRenderSubject(subjectInput, name, extras);
+      const renderedSubject = tryRenderSubject(expandedSubject, name, extras);
       if ("error" in renderedSubject) return errorText(renderedSubject.error);
-      const renderedBody = tryRenderMessageBody(bodyInput, name, null, null, null, null, extras);
+      const renderedBody = tryRenderMessageBody(expandedBody, name, null, null, null, null, extras);
       if ("error" in renderedBody) return errorText(renderedBody.error);
       const subject = renderedSubject.text;
       const body = renderedBody.text;
@@ -321,7 +337,18 @@ export function registerMessagingTools(server: McpServer): void {
 
       const [send] = await db
         .insert(messageSends)
-        .values({ listingId: null, agentId, presetId, variantId, type: variant.type, channel: "email", sentAt: now, body, recipientName: name })
+        .values({
+          listingId: null,
+          agentId,
+          presetId,
+          variantId,
+          type: variant.type,
+          channel: "email",
+          sentAt: now,
+          body,
+          recipientName: name,
+          partPicks: partPicksOrNull(expanded.picks),
+        })
         .returning({ id: messageSends.id });
 
       return text({ sent: true, agentId, messageSendId: send.id, subject, body });

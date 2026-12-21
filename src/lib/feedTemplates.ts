@@ -7,6 +7,13 @@ import { buildTemplateContext, type BuildTemplateContextInput } from "@/lib/temp
 import { renderTemplate } from "@/lib/template/render";
 import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { pickNextVariant, rotationSendCounts, type RotationEntry } from "@/lib/variantRotation";
+import {
+  expandParts,
+  loadPartsIndex,
+  partPicksOrNull,
+  partSeed,
+  type PartsIndex,
+} from "@/lib/template/parts";
 
 /**
  * The Follow up feeds' copy lives in DB templates (message_presets type
@@ -244,6 +251,8 @@ export interface FeedPreset {
   presetId: string;
   variants: FeedPresetVariant[];
   rotation: Map<string, RotationEntry>;
+  /** Enabled part versions, loaded with the presets (lib/template/parts.ts). */
+  partsIndex?: PartsIndex;
 }
 
 export type FeedPresetMap = Map<string, FeedPreset>;
@@ -255,7 +264,7 @@ export const loadAllFeedPresets = cache(async (): Promise<FeedPresetMap> =>
 
 /** Read the named presets (type follow_up, sms, enabled, not archived) by system key, and their enabled variants. */
 export async function loadFeedPresets(names: readonly string[]): Promise<FeedPresetMap> {
-  const [rows, rotation] = await Promise.all([
+  const [rows, rotation, partsIndex] = await Promise.all([
     db
       .select({
         systemKey: messagePresets.systemKey,
@@ -282,6 +291,7 @@ export async function loadFeedPresets(names: readonly string[]): Promise<FeedPre
       )
       .orderBy(messagePresets.name, messagePresetVariants.label),
     rotationSendCounts(),
+    loadPartsIndex(),
   ]);
 
   const out: FeedPresetMap = new Map();
@@ -295,6 +305,7 @@ export async function loadFeedPresets(names: readonly string[]): Promise<FeedPre
         presetId: row.presetId,
         variants: [],
         rotation,
+        partsIndex,
       };
       out.set(row.systemKey, preset);
     }
@@ -325,6 +336,8 @@ export interface RenderedFeedText {
   /** Every rendered message in order, links split out into their own messages. */
   messages: string[];
   variant: FeedPresetVariant;
+  /** Which {{> part}} versions this render picked (null when none). */
+  partPicks: Record<string, string> | null;
 }
 
 export type FeedRenderResult = RenderedFeedText | { error: string };
@@ -355,8 +368,15 @@ export function renderFeedPreset(preset: FeedPreset, input: FeedRenderInput): Fe
   }
   const templates = variantMessages(variant);
   if (templates.length === 0) return { error: `Template "${preset.name}" has an empty variant` };
+  const seed = partSeed({
+    agentId: input.agent?.id ?? null,
+    phone: input.agent?.phone ?? input.agent?.email ?? null,
+    presetId: preset.presetId,
+  });
+  const expanded = expandParts(templates, preset.partsIndex ?? new Map(), seed);
+  if (!expanded.ok) return { error: expanded.errors.join("; ") };
   const rendered: string[] = [];
-  for (const template of templates) {
+  for (const template of expanded.texts) {
     const message = renderVariantBody(template, variant.label, input);
     if (!message.ok) return { error: message.error };
     rendered.push(message.text);
@@ -368,6 +388,7 @@ export function renderFeedPreset(preset: FeedPreset, input: FeedRenderInput): Fe
     secondText: messages.slice(1).join("\n\n") || null,
     messages,
     variant,
+    partPicks: partPicksOrNull(expanded.picks),
   };
 }
 

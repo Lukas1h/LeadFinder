@@ -123,8 +123,11 @@ function ComposeEmailForm({ recipient, onSent }: { recipient?: ComposeRecipient;
     setBody(text.body);
   }
 
+  const loadedEmailRef = useRef<string | null>(null);
   useEffect(() => {
-    getComposeEmailOptions().then(({ presets: options }) => {
+    const initialEmail = email.trim() || null;
+    loadedEmailRef.current = initialEmail;
+    getComposeEmailOptions(undefined, { email: initialEmail }).then(({ presets: options }) => {
       setPresets(options);
       const recommended = options.find((p) => p.recommended) ?? options[0] ?? null;
       setSelectedPresetId(recommended?.presetId ?? "");
@@ -142,6 +145,32 @@ function ComposeEmailForm({ recipient, onSent }: { recipient?: ComposeRecipient;
     // Runs once on open — Compose always shows every enabled email template.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The deterministic {{> part}} pick is seeded by the recipient's identity
+  // (their saved agent id, else this email), so refresh the template text when
+  // the typed email changes and the user hasn't edited the draft yet.
+  useEffect(() => {
+    if (!presetsLoaded) return;
+    const nextEmail = email.trim() || null;
+    if (nextEmail === loadedEmailRef.current) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      getComposeEmailOptions(undefined, { email: nextEmail }).then(({ presets: options }) => {
+        if (cancelled) return;
+        loadedEmailRef.current = nextEmail;
+        setPresets(options);
+        if (!contentEdited) {
+          const option = options.find((p) => p.presetId === selectedPresetId) ?? options.find((p) => p.recommended) ?? options[0] ?? null;
+          applyTemplate(option, name);
+        }
+      });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [email, presetsLoaded]);
 
   const handleSelectPreset = (presetId: string) => {
     setSelectedPresetId(presetId);

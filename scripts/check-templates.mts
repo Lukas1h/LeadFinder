@@ -18,6 +18,12 @@ const { validateTemplate } = await import("../src/lib/template");
 const { buildTemplateContext } = await import("../src/lib/template/context");
 const { renderTemplate } = await import("../src/lib/template/render");
 const { tryRenderSubject } = await import("../src/lib/messageTemplate");
+const { expandParts, loadPartsIndex } = await import("../src/lib/template/parts");
+
+// Expand {{> part}} tags with one fixed seed before validating/rendering, so
+// the check covers the text a send actually renders.
+const partsIndex = await loadPartsIndex();
+const PART_CHECK_SEED = "check-templates";
 
 // Read only the market columns the templates need, rather than every column:
 // this script must keep working while another worker's schema change is waiting
@@ -114,10 +120,24 @@ for (const row of rows) {
     { name: "subject", text: row.subject },
     ...extraMessages.map((message, index) => ({ name: `message ${index + 2}`, text: message })),
   ];
-  for (const field of fields) {
+  const expandedFields = fields.map((field) => {
+    if (!field.text) return { ...field, expanded: null as string | null, expandError: null as string | null };
+    const expanded = expandParts([field.text], partsIndex, PART_CHECK_SEED);
+    return {
+      ...field,
+      expanded: expanded.ok ? expanded.texts[0] : null,
+      expandError: expanded.ok ? null : expanded.errors.join("; "),
+    };
+  });
+  const expandedText = (name: string) => expandedFields.find((field) => field.name === name)?.expanded ?? null;
+  for (const field of expandedFields) {
     if (!field.text) continue;
+    if (field.expandError) {
+      fail(row, row.market ?? "-", `${field.name} parts`, field.expandError);
+      continue;
+    }
     checks++;
-    for (const error of validateTemplate(field.text, { marketKeys })) {
+    for (const error of validateTemplate(field.expanded ?? "", { marketKeys })) {
       fail(row, row.market ?? "-", `${field.name} validation`, error);
     }
   }
@@ -159,18 +179,26 @@ for (const row of rows) {
       recentWork: "Here's Oak street in Eugene we just finished, if you'd like to check it out: https://gallery.lukashahn.media/sample",
       office: AGENT.brokerage,
     };
-    const body = renderBody(row.body);
-    checks++;
-    if ("error" in body) fail(row, market, "body render", body.error ?? "render failed");
+    const bodyText = expandedText("body");
+    if (bodyText != null) {
+      const body = renderBody(bodyText);
+      checks++;
+      if ("error" in body) fail(row, market, "body render", body.error ?? "render failed");
+    }
 
     if (row.subject) {
-      const subject = tryRenderSubject(row.subject, AGENT.name, extras);
-      checks++;
-      if ("error" in subject) fail(row, market, "subject render", subject.error);
+      const subjectText = expandedText("subject");
+      if (subjectText != null) {
+        const subject = tryRenderSubject(subjectText, AGENT.name, extras);
+        checks++;
+        if ("error" in subject) fail(row, market, "subject render", subject.error);
+      }
     }
     for (const [index, message] of extraMessages.entries()) {
       if (!message.trim()) continue;
-      const rendered = renderBody(message);
+      const messageText = expandedText(`message ${index + 2}`);
+      if (messageText == null) continue;
+      const rendered = renderBody(messageText);
       checks++;
       if ("error" in rendered) fail(row, market, `message ${index + 2} render`, rendered.error ?? "render failed");
     }

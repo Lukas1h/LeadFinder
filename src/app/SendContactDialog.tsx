@@ -111,7 +111,7 @@ export function SendContactDialog({
     setEditedBody("");
     setIsDraftingEmailAi(false);
     setEmailAiInstruction("");
-    getComposeEmailOptions({ type, agentName, address, city, listingId }).then(({ presets }) => {
+    getComposeEmailOptions({ type, agentName, address, city, listingId, agentPhone, agentEmail }).then(({ presets }) => {
       setEmailPresets(presets);
       // Same as the text tab: the recommended template, Blank as the fallback.
       const blank = presets.find((p) => p.blank);

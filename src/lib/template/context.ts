@@ -22,8 +22,11 @@ import type { TemplateContext } from "./variables";
 export const PHOTOS_SLOT = "[photos shown here]";
 
 export interface ContextAgent {
+  /** Used for the deterministic {{> part}} seed; not a template variable. */
+  id?: string | null;
   name?: string | null;
   phone?: string | null;
+  email?: string | null;
   brokerage?: string | null;
   homeCity?: string | null;
   licenseState?: string | null;

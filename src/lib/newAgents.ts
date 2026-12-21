@@ -30,6 +30,12 @@ import { variantsForMarket, type Market, type MarketIndex } from "@/lib/markets"
 import { isNotCellLine } from "@/lib/leadSections";
 import { tryRenderMessageBody, checkRenderedText } from "@/lib/messageTemplate";
 import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
+import {
+  expandPartsForSeed,
+  partPicksForMessageSend,
+  partPicksOrNull,
+  partSeed,
+} from "@/lib/template/parts";
 import { normalizeName } from "@/lib/normalize";
 import { presetSections } from "@/lib/presetSections";
 import { clientOffices, officeKey, type OfficeClient } from "@/lib/clientOffices";
@@ -219,12 +225,19 @@ function pickVariant(template: NewAgentTemplate, market: Market): NewAgentVarian
 }
 
 /** All the variant's texts, rendered for this agent's own market ({{area}}, prices, {{firstName}}). */
-function renderTexts(
+async function renderTexts(
   variant: NewAgentVariant,
   agent: Agent,
   market: Market,
-  mk: MarketIndex
-): { text1: string; text2: string | null; messages: string[]; error?: string } {
+  mk: MarketIndex,
+  presetId: string
+): Promise<{
+  text1: string;
+  text2: string | null;
+  messages: string[];
+  error?: string;
+  partPicks: Record<string, string> | null;
+}> {
   // Rosters often shout the town ("ROSEVILLE"); a text shouldn't. Mixed-case
   // names (McKinleyville) are left alone, as in placeOf and normalizeName.
   const homeCity = agent.homeCity?.trim();
@@ -238,18 +251,33 @@ function renderTexts(
     leadSection: NEW_AGENT_SECTION,
     office: agent.brokerage,
   };
+  const expanded = await expandPartsForSeed(
+    variantMessages(variant),
+    partSeed({ agentId: agent.id, phone: agent.phone ?? agent.email, presetId })
+  );
+  if (!expanded.ok) {
+    const error = expanded.errors.join("; ");
+    return { text1: error, text2: null, messages: [], error, partPicks: null };
+  }
   const rendered: string[] = [];
-  for (const templateText of variantMessages(variant)) {
+  for (const templateText of expanded.texts) {
     const message = tryRenderMessageBody(templateText, agent.name, null, city, null, null, extras);
-    if ("error" in message) return { text1: message.error, text2: null, messages: [], error: message.error };
+    if ("error" in message) {
+      return { text1: message.error, text2: null, messages: [], error: message.error, partPicks: null };
+    }
     rendered.push(message.text);
   }
   const messages = splitLinkMessages(rendered);
   if (messages.length === 0) {
     const error = "The Newly licensed template has an empty variant";
-    return { text1: error, text2: null, messages: [], error };
+    return { text1: error, text2: null, messages: [], error, partPicks: null };
   }
-  return { text1: messages[0], text2: messages.slice(1).join("\n\n") || null, messages };
+  return {
+    text1: messages[0],
+    text2: messages.slice(1).join("\n\n") || null,
+    messages,
+    partPicks: partPicksOrNull(expanded.picks),
+  };
 }
 
 /** "Roseville, CA" — the city title-cased, the issuing state as stored. */
@@ -278,7 +306,7 @@ export async function getNewAgentLeads(
     if (market && agentMarket !== market) continue;
 
     const variant = template ? pickVariant(template, agentMarket) : null;
-    const texts = variant && template ? renderTexts(variant, agent, agentMarket, mk) : null;
+    const texts = variant && template ? await renderTexts(variant, agent, agentMarket, mk, template.presetId) : null;
     leads.push({
       agent,
       market: agentMarket,
@@ -351,7 +379,7 @@ export async function recordNewAgentSend(agentId: string, variantId: string): Pr
   const variant = variantsForMarket(template.variants, agentMarket).find((v) => v.id === variantId);
   if (!variant) return null;
 
-  const { text1, text2, error } = renderTexts(variant, agent, agentMarket, mk);
+  const { text1, text2, error, partPicks } = await renderTexts(variant, agent, agentMarket, mk, template.presetId);
   if (error) return null;
   const [send] = await db
     .insert(messageSends)
@@ -366,6 +394,7 @@ export async function recordNewAgentSend(agentId: string, variantId: string): Pr
       // Both texts, the way one tap sends them (see coldFollowUp/record.ts).
       body: text2 ? `${text1}\n\n${text2}` : text1,
       recipientName: agent.name,
+      partPicks,
     })
     .returning({ id: messageSends.id });
   return send?.id ?? null;
@@ -497,7 +526,7 @@ async function loadAgentLeadContext(agentId: string, prefetch?: AgentLeadPrefetc
   return { agent, mk, rotation, ...offer };
 }
 
-function buildAgentLeadOptionsFromContext(context: AgentLeadContext): AgentLeadOption[] {
+async function buildAgentLeadOptionsFromContext(context: AgentLeadContext): Promise<AgentLeadOption[]> {
   const { agent, mk, market, brand, officeClient, groups, rotation } = context;
   const options: AgentLeadOption[] = [];
   for (const group of groups) {
@@ -513,7 +542,13 @@ function buildAgentLeadOptionsFromContext(context: AgentLeadContext): AgentLeadO
     };
     const renderedMessages: string[] = [];
     let renderError: string | undefined;
-    for (const messageText of variantMessages(picked)) {
+    const expanded = await expandPartsForSeed(
+      variantMessages(picked),
+      partSeed({ agentId: agent.id, phone: agent.phone ?? agent.email, presetId: picked.presetId })
+    );
+    if (!expanded.ok) renderError = expanded.errors.join("; ");
+    for (const messageText of expanded.ok ? expanded.texts : []) {
+      if (renderError) break;
       const message = tryRenderMessageBody(
         messageText,
         agent.name,
@@ -568,7 +603,7 @@ export async function getAgentLeadOptions(agentId: string): Promise<AgentLeadOpt
   const mk = await getMarkets();
   await ensureNewAgentPreset();
   const context = await loadAgentLeadContext(agentId, { mk });
-  return context ? buildAgentLeadOptionsFromContext(context) : [];
+  return context ? await buildAgentLeadOptionsFromContext(context) : [];
 }
 
 /** Read-only getAgentLeadOptions (no ensureNewAgentPreset insert). */
@@ -577,7 +612,7 @@ export async function getAgentLeadOptionsReadOnly(
   prefetch?: AgentLeadPrefetch
 ): Promise<AgentLeadOption[]> {
   const context = await loadAgentLeadContext(agentId, prefetch);
-  return context ? buildAgentLeadOptionsFromContext(context) : [];
+  return context ? await buildAgentLeadOptionsFromContext(context) : [];
 }
 
 /**
@@ -627,6 +662,12 @@ export async function recordAgentLeadSend(
     .where(and(eq(messagePresetVariants.id, variantId), eq(messagePresets.id, presetId)));
   if (!row || !(row.protected || presetSections(row.leadSection).includes(NEW_AGENT_SECTION))) return null;
 
+  const partPicks = await partPicksForMessageSend({
+    presetId,
+    variantId,
+    agentId,
+    phone: agent.phone ?? agent.email,
+  });
   const [send] = await db
     .insert(messageSends)
     .values({
@@ -639,6 +680,7 @@ export async function recordAgentLeadSend(
       sentAt: new Date(),
       body,
       recipientName: agent.name,
+      partPicks,
     })
     .returning({ id: messageSends.id });
   return send?.id ?? null;

@@ -25,6 +25,7 @@ import {
 } from "@/db/schema";
 import { tryRenderMessageBody, tryRenderSubject, checkRenderedText } from "@/lib/messageTemplate";
 import { contactByChannel } from "@/lib/agentLastContact";
+import { expandPartsForSeed, partSeed } from "@/lib/template/parts";
 // The AI drafting lives in these server-action modules; called here as plain
 // functions (they only read the DB and call the model, no revalidation).
 import { draftAiPresetOption } from "@/app/messageActions";
@@ -236,15 +237,36 @@ export async function queueMessages(input: QueueMessagesInput): Promise<QueueMes
       leadSection: null,
       office: listing?.brokerName ?? agent.brokerage,
     };
-    const renderedBody = ai ? null : tryRenderMessageBody(rawBody, agent.name, listing?.address ?? null, listing?.city ?? null, null, null, extras);
-    if (renderedBody && "error" in renderedBody) {
-      result.skipped.push({ target, reason: `template error: ${renderedBody.error}` });
-      continue;
-    }
-    const renderedSubject = ai || rawSubject == null ? null : tryRenderSubject(rawSubject, agent.name, extras);
-    if (renderedSubject && "error" in renderedSubject) {
-      result.skipped.push({ target, reason: `template error: ${renderedSubject.error}` });
-      continue;
+    let renderedBody: ReturnType<typeof tryRenderMessageBody> | null = null;
+    let renderedSubject: ReturnType<typeof tryRenderSubject> | null = null;
+    if (!ai) {
+      const expanded = await expandPartsForSeed(
+        [rawSubject ?? "", rawBody],
+        partSeed({ agentId: agent.id, phone: agent.phone ?? agent.email, presetId: preset?.id ?? "manual" })
+      );
+      if (!expanded.ok) {
+        result.skipped.push({ target, reason: `template error: ${expanded.errors.join("; ")}` });
+        continue;
+      }
+      renderedBody = tryRenderMessageBody(
+        expanded.texts[1],
+        agent.name,
+        listing?.address ?? null,
+        listing?.city ?? null,
+        null,
+        null,
+        extras
+      );
+      if ("error" in renderedBody) {
+        result.skipped.push({ target, reason: `template error: ${renderedBody.error}` });
+        continue;
+      }
+      renderedSubject =
+        rawSubject == null ? null : tryRenderSubject(expanded.texts[0], agent.name, extras);
+      if (renderedSubject && "error" in renderedSubject) {
+        result.skipped.push({ target, reason: `template error: ${renderedSubject.error}` });
+        continue;
+      }
     }
     const sendAfter = new Date(start.getTime() + index * spacingMs);
 

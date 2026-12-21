@@ -29,6 +29,7 @@ import { getMarkets } from "@/lib/marketsData";
 import { PORTFOLIO_LINK_MARKER, PORTFOLIO_LINK_PLACEHOLDER, checkRenderedText, tryRenderMessageBody } from "@/lib/messageTemplate";
 import { recentWorkLine } from "@/lib/recentWork";
 import { partDelaysMs, splitLinkMessages } from "@/lib/template/messages";
+import { expandPartsForSeed, partSeed } from "@/lib/template/parts";
 import { findAgentForHandle, InboxError, normalizeHandle } from "@/lib/imessageInbox";
 
 /**
@@ -222,6 +223,8 @@ export interface FrozenThreadStep {
   subject?: string | null;
   body?: string | null;
   to?: string | null;
+  /** Which {{> part}} versions the frozen text/email used (null when none). */
+  partPicks?: Record<string, string> | null;
 }
 
 /** The bridge's job shape: 1–20 texts, none blank, none over 2000 characters. */
@@ -257,7 +260,10 @@ async function quickActionMoreMessages(detail: SendDetail, action: QuickAction):
   const agent = detail.agent;
   if (!agent) return [];
   const [variant] = await db
-    .select({ label: messagePresetVariants.label, moreMessages: messagePresetVariants.moreMessages })
+    .select({
+      label: messagePresetVariants.label,
+      moreMessages: messagePresetVariants.moreMessages,
+    })
     .from(messagePresetVariants)
     .where(
       and(
@@ -292,9 +298,14 @@ async function quickActionMoreMessages(detail: SendDetail, action: QuickAction):
     extras.portfolioLink = link.url;
   }
 
+  const templates = variant.moreMessages.filter((template) => template.trim().length > 0);
+  const expanded = await expandPartsForSeed(
+    templates,
+    partSeed({ agentId: agent.id, phone: agent.phone ?? agent.email, presetId: action.presetId })
+  );
+  if (!expanded.ok) throw new InboxError(expanded.errors.join("; "), 400);
   const messages: string[] = [];
-  for (const template of variant.moreMessages) {
-    if (!template.trim()) continue;
+  for (const template of expanded.texts) {
     const rendered = tryRenderMessageBody(template, name, address, city, null, null, extras);
     if ("error" in rendered) throw new InboxError(rendered.error, 400);
     const leak = checkRenderedText(rendered.text, "Text");
@@ -352,6 +363,7 @@ async function sendFrozenThreadStep(
       to: step.to,
       attachments: step.attachments ?? [],
       inlinePhotos: step.inlinePhotos ?? [],
+      partPicks: step.partPicks ?? null,
     };
     const result = await sendQuickActionEmail(sendId, step.presetId, undefined, { frozen });
     if (result.error) throw new InboxError(result.error, 400);
@@ -407,6 +419,7 @@ async function sendFrozenThreadStep(
     recipientName: step.recipientName ?? null,
     agentId,
     listingId: latest.listingId,
+    partPicks: step.partPicks ?? null,
   } as unknown as NonNullable<(typeof imessageOutbox.$inferInsert)["afterSend"]>;
 
   const [row] = await db

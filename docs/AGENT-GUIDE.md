@@ -988,7 +988,13 @@ npx tsx --env-file=.env.local scripts/check-templates.mts
   or `manual`; the ids of that send, outbound interaction and latest reply are kept.
 - `message_sends`: one row per templated send (`sent_at`, `responded_at`,
   `result`: `pending | quoted | booked | declined`). This is the per-variant
-  stats source.
+  stats source. `part_picks` is `{ partName: versionId }` for the send's
+  `{{> part}}` picks (null when the template used no parts) — the per-part
+  version stats source.
+- `message_parts` / `message_part_versions`: interchangeable message parts
+  (2026-12-21). A part has a unique `name` and enabled, weighted `body`
+  versions; archived parts/versions are hidden from rotation and sends but kept
+  for history (see **Parts** below).
 - `agent_interactions`: the full contact timeline. `channel` is `call | text
   | email | in_person | other`, `direction` is `outbound | inbound`, and
   `outcome` is `answered | no_answer | voicemail | sent | not_sent`.
@@ -997,6 +1003,58 @@ npx tsx --env-file=.env.local scripts/check-templates.mts
 - `queued_messages`: legacy drafts (`status`: `queued | sent | skipped`).
   The web /queue page is gone (2026-12-08); only the MCP queue tools still
   read/write it, and auto-outreach eligibility counts its rows as contact.
+
+**Parts (since 2026-12-21).** A template text — a variant body, each
+`more_messages` entry, an email subject/body — can contain `{{> partName}}`
+(optional spaces; the name is `[A-Za-z][A-Za-z0-9_]*`). Each send picks ONE
+enabled version of every part name it references and substitutes that version's
+body BEFORE the normal validate/render pass; a part may appear several times
+(body, extra texts, subject) and always gets the same version in that send.
+Part bodies are ordinary template text (variables and `{{#if}}` allowed) but
+cannot contain another `{{>` tag. The renderer itself knows nothing about
+parts — every preview/send path expands first; helpers and the loader live in
+`src/lib/template/parts.ts` (`expandParts`, `loadPartsIndex`,
+`partPicksForMessageSend`).
+
+- **Deterministic pick.** `pickPartVersion` hashes FNV-1a 32-bit of
+  `${seed}|${partName}` to `[0, 1)` and walks the part's enabled versions by
+  cumulative `weight`. The seed is
+  `partSeed({ agentId ?? phone/email ?? "anon", presetId })` — the linked
+  agent id when known, else the recipient phone/email, plus the template id.
+  Same seed = same pick, so previews and sends agree with no extra plumbing
+  while different agents get different openers. Changing weights or versions
+  changes future picks; the Messaging page's variant preview
+  (`previewVariantWithParts(variantId, { seed?, market? })` in
+  `src/app/messaging/partActions.ts`) uses the variant form's sample
+  agent/listing and returns the rendered messages plus the picks with version
+  labels (a random seed when none is given, for a shuffle button).
+- **Fail closed.** An unknown/archived part, a part with no enabled versions,
+  or a chosen version body that contains `{{>` refuses the whole expansion;
+  callers stay fail-closed and send nothing. An empty version body is allowed;
+  after substitution doubled spaces are collapsed and spaces before
+  punctuation/line ends that the empty part left are trimmed. Saving a variant
+  checks `{{> name}}` references against non-archived part names and validates
+  the rest of the template with the part tags stripped. `scripts/check-templates.mts`
+  expands with a fixed seed before validating/rendering.
+- **Picks on sends.** Every `message_sends` insert sets `part_picks`
+  (`{ partName: versionId }`) — null when the template has no parts — using
+  `partPicksForMessageSend`; frozen auto-reply steps carry their picks through
+  the run snapshot. `listPartsWithStats()` aggregates sends / replied /
+  replyRate / booked per version in one SQL query from
+  `message_sends.part_picks`.
+- **Editing.** Actions live in `src/app/messaging/partActions.ts`:
+  `listPartsWithStats`, `createPart`, `updatePart`, `archivePart`,
+  `createPartVersion`, `updatePartVersion`, `deletePartVersion`,
+  `previewVariantWithParts`. Renaming a part refuses (with a clear message)
+  while any non-archived variant text references the old name; archiving
+  refuses while a non-archived enabled variant references it; deleting a
+  version archives + disables it if any `message_sends.part_picks` used it,
+  otherwise deletes it. Version bodies are validated with `validateTemplate`
+  (and reject `{{>`).
+- **Why.** Carrier/iMessage filters flag repeated openers in first cold texts
+  (`exports/warmup-research/REPORT.md`); swapping interchangeable opener
+  parts per agent keeps first texts from all starting with the same words
+  without splitting every template into near-duplicate variants.
 
 Email is plain text by choice: no HTML, no tracking pixels.
 

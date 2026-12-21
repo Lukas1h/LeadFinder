@@ -21,6 +21,7 @@ import {
 } from "@/db/schema";
 import { touchAgentContact } from "@/app/actions";
 import { recordAgentLeadSend } from "@/lib/newAgents";
+import { partPicksForMessageSend } from "@/lib/template/parts";
 
 /** The confirmed outbound text interaction every send records, shared by both branches. */
 async function recordConfirmedText(input: {
@@ -84,6 +85,12 @@ export async function recordColdSent(row: ImessageOutboxRow): Promise<string | n
       : row.agentId;
 
     if (row.presetId && row.variantId) {
+      const partPicks = await partPicksForMessageSend({
+        presetId: row.presetId,
+        variantId: row.variantId,
+        agentId: agentId ?? row.agentId,
+        phone: row.recipientPhone,
+      });
       const [send] = await db
         .insert(messageSends)
         .values({
@@ -96,6 +103,7 @@ export async function recordColdSent(row: ImessageOutboxRow): Promise<string | n
           sentAt,
           body,
           recipientName: lead?.agentName ?? null,
+          partPicks,
         })
         .returning({ id: messageSends.id });
       messageSendId = send?.id ?? null;
@@ -122,6 +130,12 @@ export async function recordColdSent(row: ImessageOutboxRow): Promise<string | n
         .select({ name: agents.name })
         .from(agents)
         .where(eq(agents.id, row.agentId));
+      const partPicks = await partPicksForMessageSend({
+        presetId: row.presetId,
+        variantId: row.variantId,
+        agentId: row.agentId,
+        phone: row.recipientPhone,
+      });
       const [send] = await db
         .insert(messageSends)
         .values({
@@ -134,6 +148,7 @@ export async function recordColdSent(row: ImessageOutboxRow): Promise<string | n
           sentAt,
           body,
           recipientName: agent?.name ?? null,
+          partPicks,
         })
         .returning({ id: messageSends.id });
       messageSendId = send?.id ?? null;

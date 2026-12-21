@@ -198,6 +198,7 @@ export async function POST(req: Request) {
             recipientName?: unknown;
             agentId?: unknown;
             listingId?: unknown;
+            partPicks?: unknown;
           };
           const frozen =
             typeof snapshot.presetName === "string" &&
@@ -213,6 +214,10 @@ export async function POST(req: Request) {
                   recipientName: typeof snapshot.recipientName === "string" ? snapshot.recipientName : null,
                   agentId: snapshot.agentId,
                   listingId: typeof snapshot.listingId === "string" ? snapshot.listingId : null,
+                  partPicks:
+                    snapshot.partPicks && typeof snapshot.partPicks === "object" && !Array.isArray(snapshot.partPicks)
+                      ? (snapshot.partPicks as Record<string, string>)
+                      : null,
                 }
               : undefined;
           const result = await recordQuickActionText(

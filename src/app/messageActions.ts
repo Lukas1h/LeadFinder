@@ -31,6 +31,7 @@ import {
   AI_DRAFT_VARIANT_SENTINEL,
 } from "@/lib/messageTemplate";
 import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
+import { expandPartsForSeed, partPicksForMessageSend, partSeed } from "@/lib/template/parts";
 import { draftMessage } from "@/lib/draftMessage";
 import {
   isKnownAgent,
@@ -344,7 +345,7 @@ async function loadListingOptionsContext(
   };
 }
 
-function buildMessageOptionsFromContext(context: ListingOptionsContext): MessageOptions {
+async function buildMessageOptionsFromContext(context: ListingOptionsContext): Promise<MessageOptions> {
   const { listing, offered, officeClient, mk, listingMarket, rotation, aiPreset, facts, knownAgent } = context;
   const recommendedPresetId = pickRecommendedPreset(
     offered.map((group) => ({ ...group[0], id: group[0].presetId })),
@@ -359,7 +360,8 @@ function buildMessageOptionsFromContext(context: ListingOptionsContext): Message
   // template comes first (the iPhone app does), and that is an opener.
   const blankForTexted = recommendedPresetId == null && facts.leadSection === "texted";
 
-  const presets: PresetOption[] = offered.map((group) => {
+  const presets: PresetOption[] = [];
+  for (const group of offered) {
     const picked = pickNextVariant(group, rotation, (r) => r.variantId) ?? group[0];
 
     const extras = {
@@ -375,7 +377,14 @@ function buildMessageOptionsFromContext(context: ListingOptionsContext): Message
     let renderError: string | undefined;
     const templates = variantMessages(picked);
     if (templates.length === 0) renderError = `Template "${picked.presetName}" has an empty variant`;
-    for (const template of templates) {
+    const expanded = renderError
+      ? null
+      : await expandPartsForSeed(
+          templates,
+          partSeed({ agentId: listing.agentId, phone: listing.agentPhone, presetId: picked.presetId })
+        );
+    if (expanded && !expanded.ok) renderError = expanded.errors.join("; ");
+    for (const template of expanded?.ok ? expanded.texts : []) {
       if (renderError) break;
       const message = tryRenderMessageBody(
         template,
@@ -391,7 +400,7 @@ function buildMessageOptionsFromContext(context: ListingOptionsContext): Message
     }
     const messages = renderError ? [] : splitLinkMessages(renderedMessages);
     if (!renderError && messages.length === 0) renderError = `Template "${picked.presetName}" rendered empty`;
-    return {
+    presets.push({
       presetId: picked.presetId,
       presetName: picked.presetName,
       systemKey: picked.systemKey ?? null,
@@ -403,8 +412,8 @@ function buildMessageOptionsFromContext(context: ListingOptionsContext): Message
       recommended: picked.presetId === recommendedPresetId || (blankForTexted && picked.protected),
       blank: picked.protected,
       secondMessage: messages.slice(1).join("\n\n") || null,
-    };
-  });
+    });
+  }
 
   // A placeholder only — no Gemini call here; drafting stays on demand so an
   // unused recommendation costs nothing. Appended, not unshifted, so it can't
@@ -454,7 +463,7 @@ export async function getMessageOptionsReadOnly(
   prefetch?: ListingOptionPrefetch
 ): Promise<MessageOptions> {
   const context = await loadListingOptionsContext(listingId, type, prefetch);
-  return context ? buildMessageOptionsFromContext(context) : { presets: [] };
+  return context ? await buildMessageOptionsFromContext(context) : { presets: [] };
 }
 
 /**
@@ -744,9 +753,18 @@ export async function sendMessage(
       ...(type === "initial_outreach" ? { status: sentStatus } : {}),
     })
     .where(eq(listings.id, listingId))
-    .returning({ agentPhone: listings.agentPhone, agentName: listings.agentName });
+    .returning({ agentId: listings.agentId, agentPhone: listings.agentPhone, agentName: listings.agentName });
 
   const agentId = lead ? await touchAgentContact(listingId, lead.agentPhone, lead.agentName) : null;
+
+  // Same seed the Send dialog's preview used: the listing's linked agent id
+  // if it had one, else the agent phone.
+  const partPicks = await partPicksForMessageSend({
+    presetId,
+    variantId: resolvedVariantId,
+    agentId: lead?.agentId ?? null,
+    phone: lead?.agentPhone ?? null,
+  });
 
   const [send] = await db
     .insert(messageSends)
@@ -760,6 +778,7 @@ export async function sendMessage(
       sentAt: now,
       body: finalText,
       recipientName: lead?.agentName ?? null,
+      partPicks,
     })
     .returning({ id: messageSends.id });
 

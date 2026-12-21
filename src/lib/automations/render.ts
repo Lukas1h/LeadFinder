@@ -11,6 +11,7 @@ import {
 import { getMarkets } from "@/lib/marketsData";
 import type { Market } from "@/lib/markets";
 import { rotationSendCounts } from "@/lib/variantRotation";
+import { loadPartsIndex } from "@/lib/template/parts";
 import { resolveTemplateRef, type AutomationNode, type PendingSend, type RunContext } from "./spec";
 
 export type SendNode = Extract<AutomationNode, { type: "send" }>;
@@ -44,7 +45,7 @@ async function loadExtraPresets(refs: string[]): Promise<FeedPresetMap> {
   const missing = [...new Set(refs)].filter(Boolean);
   if (missing.length === 0) return out;
 
-  const [rows, rotation] = await Promise.all([
+  const [rows, rotation, partsIndex] = await Promise.all([
     db
       .select({
         presetId: messagePresets.id,
@@ -61,6 +62,7 @@ async function loadExtraPresets(refs: string[]): Promise<FeedPresetMap> {
         )
       ),
     rotationSendCounts(),
+    loadPartsIndex(),
   ]);
   if (rows.length === 0) return out;
 
@@ -97,6 +99,7 @@ async function loadExtraPresets(refs: string[]): Promise<FeedPresetMap> {
     presetId: row.presetId,
     variants: variantsByPreset.get(row.presetId) ?? [],
     rotation,
+    partsIndex,
   });
 
   // First row wins per lookup string; systemKey beats a same-named display name.

@@ -18,6 +18,7 @@ import { z } from "zod";
 import { attachmentMetaSql, encodeAttachment, withContentTypes, type AttachmentMeta } from "@/lib/attachments";
 import { validateTemplate } from "@/lib/template";
 import { presetCategory, typeForCategory } from "@/lib/template/messages";
+import { loadPartsIndex, stripPartTags, validatePartReferences } from "@/lib/template/parts";
 
 const categorySchema = z.enum(PRESET_CATEGORIES);
 
@@ -52,10 +53,20 @@ function followUpColumns(input: PresetFollowUpInput) {
   };
 }
 
-/** Save-time engine check: [] means the template can be sent. Unknown variables and bad syntax are refused. */
+/**
+ * Save-time engine check: [] means the template can be sent. Unknown variables,
+ * bad syntax, and unknown {{> part}} names are refused; the flagged template
+ * itself is validated with the part tags stripped (part bodies are validated
+ * when saved on the part).
+ */
 async function templateErrors(text: string, label: string): Promise<string[]> {
   const mk = await getMarkets();
-  return validateTemplate(text, { marketKeys: mk.keys }).map((error) => `${label}: ${error}`);
+  const parts = await loadPartsIndex();
+  const referenceErrors = validatePartReferences(text, [...parts.keys()]).map((error) => `${label}: ${error}`);
+  const templateErrors = validateTemplate(stripPartTags(text), { marketKeys: mk.keys }).map(
+    (error) => `${label}: ${error}`
+  );
+  return [...referenceErrors, ...templateErrors];
 }
 
 const MAX_MORE_MESSAGES = 10;

@@ -1,11 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Shuffle, X } from "lucide-react";
 import type { MessagePresetVariant, MessageChannel } from "@/db/schema";
 import { createVariant, updateVariant } from "./actions";
+import { previewVariantDraft, type PreviewDraftResult } from "./partActions";
+import { usePartNames } from "./PartNamesContext";
 import { PORTFOLIO_LINK_PLACEHOLDER, tryRenderMessageBody, tryRenderSubject } from "@/lib/messageTemplate";
 import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
 import { Button } from "@/components/ui/button";
@@ -50,6 +52,10 @@ export function VariantForm({
   const [weight, setWeight] = useState(String(variant?.weight ?? 1));
   const [error, setError] = useState<string | null>(null);
 
+  const partNames = usePartNames();
+  // The text field the "Insert part" menu writes into: "subject", or a message index (0 = body).
+  const focusedField = useRef<{ field: "subject" | number; el: HTMLInputElement | HTMLTextAreaElement } | null>(null);
+
   const isEditing = !!variant;
   const isEmail = channel === "email";
   const messages = [body, ...moreMessages];
@@ -71,11 +77,56 @@ export function VariantForm({
     setMoreMessages(next.slice(1));
   };
 
+  const insertPart = (name: string) => {
+    const tag = `{{> ${name}}}`;
+    const target = focusedField.current ?? { field: 0 as const, el: null };
+    const current = target.field === "subject" ? subject : target.field === 0 ? body : (moreMessages[target.field - 1] ?? "");
+    const start = target.el?.selectionStart ?? current.length;
+    const end = target.el?.selectionEnd ?? current.length;
+    const next = current.slice(0, start) + tag + current.slice(end);
+    if (target.field === "subject") setSubject(next);
+    else setMessage(target.field, next);
+    const el = target.el;
+    if (el) {
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start + tag.length, start + tag.length);
+      });
+    }
+  };
+
   const removeMessage = (index: number) => {
     setMoreMessages((current) => current.filter((_, i) => i !== index - 1));
   };
 
   const previewChannel = isEmail ? ("email" as const) : ("sms" as const);
+  const moreMessagesKey = moreMessages.join("\u0000");
+  const hasPartTags = /\{\{\s*>/.test([subject, body, ...moreMessages].join("\n"));
+  const [previewSeed, setPreviewSeed] = useState(() => Math.random().toString(36).slice(2));
+  const [partPreviewState, setPartPreview] = useState<PreviewDraftResult | null>(null);
+  // Stale results are ignored once the text has no part tags (no setState in the effect).
+  const partPreview = hasPartTags ? partPreviewState : null;
+  useEffect(() => {
+    if (!hasPartTags) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      previewVariantDraft({
+        channel: previewChannel,
+        subject: isEmail ? subject : undefined,
+        body,
+        moreMessages: isEmail ? undefined : moreMessagesKey ? moreMessagesKey.split("\u0000") : [],
+        seed: previewSeed,
+      }).then((result) => {
+        if (!cancelled) setPartPreview(result);
+      });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasPartTags, subject, body, moreMessagesKey, isEmail, previewChannel, previewSeed]);
+
   const subjectPreview = tryRenderSubject(subject, "Sarah Nantucket", { channel: previewChannel });
   const bodyPreview = tryRenderMessageBody(body, "Sarah Nantucket", "827 Nantucket Ave", "Eugene", null, null, {
     channel: previewChannel,
@@ -93,6 +144,7 @@ export function VariantForm({
         return splitLinkMessages([rendered.text.replaceAll(PORTFOLIO_LINK_PLACEHOLDER, PORTFOLIO_LINK_SAMPLE)]);
       });
   const showPreview = isEmail ? body.trim().length > 0 || subject.trim().length > 0 : previewBubbles.length > 0;
+  const partPreviewBubbles = partPreview?.ok ? partPreview.messages : [];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,6 +254,7 @@ export function VariantForm({
                   id="variant-subject"
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
+                  onFocus={(e) => (focusedField.current = { field: "subject", el: e.currentTarget })}
                   placeholder="e.g. Backup photographer for {{firstName}}'s listings"
                   required
                 />
@@ -215,6 +268,7 @@ export function VariantForm({
                   id="variant-body"
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
+                  onFocus={(e) => (focusedField.current = { field: 0, el: e.currentTarget })}
                   placeholder="Hi {{firstName}}, I'm Lukas…"
                   rows={10}
                   required
@@ -270,6 +324,7 @@ export function VariantForm({
                         id={`variant-message-${index}`}
                         value={message}
                         onChange={(e) => setMessage(index, e.target.value)}
+                        onFocus={(e) => (focusedField.current = { field: index, el: e.currentTarget })}
                         placeholder={
                           index === 0
                             ? "Hey {{firstName}}, I saw your listing on {{street}} go up…"
@@ -298,10 +353,89 @@ export function VariantForm({
               </div>
             )}
 
+            {partNames.length > 0 && (
+              <div className="flex items-center gap-2 -mt-2">
+                <select
+                  aria-label="Insert part"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) insertPart(e.target.value);
+                  }}
+                  className="h-8 rounded-md border border-input bg-transparent px-2 text-xs text-muted-foreground"
+                >
+                  <option value="">Insert part…</option>
+                  {partNames.map((name) => (
+                    <option key={name} value={name}>
+                      {`{{> ${name}}}`}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-xs text-muted-foreground">at the cursor of the last text field you clicked</span>
+              </div>
+            )}
+
             {showPreview && (
               <div className="flex flex-col gap-1.5">
-                <Label className="text-xs text-muted-foreground">Preview</Label>
-                {isEmail ? (
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-xs text-muted-foreground">Preview</Label>
+                  {hasPartTags && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 text-xs text-muted-foreground"
+                      onClick={() => setPreviewSeed(Math.random().toString(36).slice(2))}
+                    >
+                      <Shuffle />
+                      Shuffle
+                    </Button>
+                  )}
+                </div>
+                {hasPartTags && partPreview && partPreview.picks.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {partPreview.picks.map((pick, i) => (
+                      <span key={pick.name}>
+                        {i > 0 && " · "}
+                        <code className="font-mono">{pick.name}</code> → {pick.label || "no enabled version"}
+                      </span>
+                    ))}
+                  </p>
+                )}
+                {hasPartTags ? (
+                  partPreview?.ok ? (
+                    isEmail ? (
+                      <>
+                        {partPreview.subject && (
+                          <p className="text-sm font-medium rounded-t-lg border border-input border-b-0 bg-muted/40 px-2.5 py-2">
+                            {partPreview.subject}
+                          </p>
+                        )}
+                        <p
+                          className={`text-sm border border-input bg-muted/40 px-2.5 py-2 whitespace-pre-wrap ${
+                            partPreview.subject ? "rounded-b-lg" : "rounded-lg"
+                          }`}
+                        >
+                          {partPreview.messages[0] ?? ""}
+                        </p>
+                      </>
+                    ) : (
+                      partPreviewBubbles.map((bubble, index) => (
+                        <p
+                          key={index}
+                          className="text-sm border border-input bg-muted/40 px-2.5 py-2 whitespace-pre-wrap break-words rounded-lg"
+                        >
+                          {bubble}
+                        </p>
+                      ))
+                    )
+                  ) : partPreview ? (
+                    <p className="text-sm border border-input bg-muted/40 px-2.5 py-2 whitespace-pre-wrap rounded-lg">
+                      Template error: {partPreview.errors?.join("; ") ?? "couldn't render"}
+                    </p>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Previewing…</p>
+                  )
+                ) : isEmail ? (
                   <>
                     {subject.trim() && (
                       <p className="text-sm font-medium rounded-t-lg border border-input border-b-0 bg-muted/40 px-2.5 py-2">

@@ -45,6 +45,12 @@ import {
 import { recentWorkLine } from "@/lib/recentWork";
 import { emailFilesFor, splitEmailFiles } from "@/lib/emailPhotos";
 import { splitLinkMessages, variantMessages } from "@/lib/template/messages";
+import {
+  expandPartsForSeed,
+  partPicksOrNull,
+  partSeed,
+  variantPartTexts,
+} from "@/lib/template/parts";
 import { noPortfolioLinkMessage } from "@/lib/portfolioLink";
 import { normalizeEmail, EMAIL_RE } from "@/lib/normalize";
 import { coldFollowUpSince, setAgentRelationshipStatus } from "@/lib/agentIdentity";
@@ -159,7 +165,14 @@ async function nextVariants(presetIds: string[], market: Market | null = null) {
 async function loadQuickActions(
   mk: MarketIndex,
   presetIds: string[],
-  who: { agentId: string | null; agentName: string | null; address: string | null; city: string | null; state: string | null },
+  who: {
+    agentId: string | null;
+    agentName: string | null;
+    phone?: string | null;
+    address: string | null;
+    city: string | null;
+    state: string | null;
+  },
   market: Market | null = null
 ): Promise<QuickAction[]> {
   if (presetIds.length === 0) return [];
@@ -194,6 +207,19 @@ async function loadQuickActions(
         const opensBuilder = preset.systemKey === PORTFOLIO_PRESET_SYSTEM_KEY;
         if (opensBuilder && !who.agentId) return [];
         const files = splitEmailFiles(attachmentsForMarket(withContentTypes(preset.attachments), variant.market), variant.inlinePhotos);
+        const rawTexts = variantPartTexts(variant);
+        const expanded = await expandPartsForSeed(
+          rawTexts,
+          partSeed({ agentId: who.agentId, phone: who.phone ?? null, presetId: preset.id })
+        );
+        const expansionError = expanded.ok ? undefined : expanded.errors.join("; ");
+        const subjectTemplate = expanded.ok ? expanded.texts[0] : (variant.subject ?? "");
+        const bodyTemplate = expanded.ok ? expanded.texts[1] : variant.body;
+        const moreTemplates = expanded.ok
+          ? expanded.texts
+              .slice(2)
+              .filter((_, index) => (variant.moreMessages?.[index] ?? "").trim().length > 0)
+          : [];
         // A preview never creates the page. An sms preview with no page yet
         // renders the placeholder sentinel itself: the thread send
         // path creates the page on send and swaps the URL in, and the
@@ -202,7 +228,7 @@ async function loadQuickActions(
           preset.channel === "sms"
             ? "url" in portfolio
               ? portfolio.url
-              : variantMessages(variant).some((template) => template.includes(PORTFOLIO_LINK_MARKER))
+              : [bodyTemplate, ...moreTemplates].some((template) => template.includes(PORTFOLIO_LINK_MARKER))
                 ? PORTFOLIO_LINK_PLACEHOLDER
                 : null
             : null;
@@ -217,22 +243,24 @@ async function loadQuickActions(
           // A preview: show how many photos go in the body, not the send marker.
           photos: files.inlinePhotos.length > 0 ? `[${files.inlinePhotos.length} photos shown here]` : "",
         };
-        const rendered = tryRenderMessageBody(
-          variant.body,
-          who.agentName,
-          who.address,
-          who.city,
-          null,
-          null,
-          extras
-        );
+        const rendered = expansionError
+          ? { error: expansionError }
+          : tryRenderMessageBody(
+              bodyTemplate,
+              who.agentName,
+              who.address,
+              who.city,
+              null,
+              null,
+              extras
+            );
         // Sms actions carry the variant's whole list (body, then moreMessages,
         // each rendered, links split); any message failing fails the action.
         let messages: string[] | undefined;
-        let messagesError: string | undefined;
-        if (preset.channel === "sms" && "text" in rendered) {
+        let messagesError: string | undefined = expansionError;
+        if (preset.channel === "sms" && !messagesError && "text" in rendered) {
           const parts: string[] = [];
-          for (const template of variantMessages(variant).slice(1)) {
+          for (const template of moreTemplates) {
             const extra = tryRenderMessageBody(template, who.agentName, who.address, who.city, null, null, extras);
             if ("error" in extra) {
               messagesError = extra.error;
@@ -242,7 +270,11 @@ async function loadQuickActions(
           }
           if (!messagesError) messages = splitLinkMessages([rendered.text, ...parts]);
         }
-        const renderedSubject = variant.subject ? tryRenderSubject(variant.subject, who.agentName, extras) : null;
+        const renderedSubject = expansionError
+          ? { error: expansionError }
+          : variant.subject
+            ? tryRenderSubject(subjectTemplate, who.agentName, extras)
+            : null;
         return [
           {
             presetId: preset.id,
@@ -255,7 +287,7 @@ async function loadQuickActions(
             subject: renderedSubject ? ("text" in renderedSubject ? renderedSubject.text : renderedSubject.error) : null,
             attachments: files.attachments,
             builderHref: opensBuilder ? `/portfolio-links/new?agent=${who.agentId}` : null,
-            usesPortfolioLink: preset.channel === "email" && variant.body.includes(PORTFOLIO_LINK_MARKER),
+            usesPortfolioLink: preset.channel === "email" && bodyTemplate.includes(PORTFOLIO_LINK_MARKER),
             error:
               messagesError ??
               ("error" in rendered ? rendered.error : undefined) ??
@@ -288,6 +320,7 @@ export async function getSendDetail(sendId: string): Promise<SendDetail | null> 
   const who = {
     agentId: row.agent?.id ?? null,
     agentName: greetingName(row.send, row.agent?.name, row.listing?.agentName),
+    phone: row.agent?.phone ?? row.agent?.email ?? row.listing?.agentPhone ?? null,
     address: row.listing?.address ?? null,
     city: row.listing?.city ?? row.agent?.homeCity ?? null,
     state: row.listing?.state ?? null,
@@ -296,17 +329,24 @@ export async function getSendDetail(sendId: string): Promise<SendDetail | null> 
   const market = row.listing ? mk.marketFor(row.listing) : row.agent ? await agentMarket(row.agent.id) : null;
   const quickActions = await loadQuickActions(mk, row.quickActionPresetIds, who, market);
 
-  const renderedFallback = row.send.body
-    ? null
-    : tryRenderMessageBody(
-        row.body,
-        who.agentName,
-        who.address,
-        who.city,
-        null,
-        null,
-        { markets: mk, marketKey: market, listingState: who.state, channel: row.send.channel }
-      );
+  let renderedFallback: { text: string } | { error: string } | null = null;
+  if (!row.send.body) {
+    const expandedFallback = await expandPartsForSeed(
+      [row.body],
+      partSeed({ agentId: who.agentId, phone: who.phone, presetId: row.send.presetId })
+    );
+    renderedFallback = expandedFallback.ok
+      ? tryRenderMessageBody(
+          expandedFallback.texts[0],
+          who.agentName,
+          who.address,
+          who.city,
+          null,
+          null,
+          { markets: mk, marketKey: market, listingState: who.state, channel: row.send.channel }
+        )
+      : { error: expandedFallback.errors.join("; ") };
+  }
   return {
     id: row.send.id,
     channel: row.send.channel,
@@ -509,6 +549,8 @@ export interface FrozenQuickActionEmail {
   to: string;
   attachments: FrozenAttachment[];
   inlinePhotos?: FrozenAttachment[];
+  /** Which {{> part}} versions the frozen text used (null/absent when none). */
+  partPicks?: Record<string, string> | null;
 }
 
 /**
@@ -528,6 +570,8 @@ export interface FrozenQuickActionTextRecord {
   recipientName?: string | null;
   agentId: string;
   listingId?: string | null;
+  /** Which {{> part}} versions the frozen text used (null/absent when none). */
+  partPicks?: Record<string, string> | null;
 }
 
 export interface QuickEmailOptions {
@@ -596,11 +640,18 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
   }
 
   const name = greetingName(row.send, agent.name, row.listingAgentName);
+  const expanded = await expandPartsForSeed(
+    [variant.subject ?? "", variant.body],
+    partSeed({ agentId: agent.id, phone: agent.phone ?? agent.email, presetId: preset.id })
+  );
+  if (!expanded.ok) return { error: expanded.errors.join("; ") } as const;
+  const expandedSubject = expanded.texts[0];
+  const expandedBody = expanded.texts[1];
   // {{portfolioLink}} is the agent's newest existing link. None = this exact
   // sentence as the preview error; on an actual send (createPortfolioLink)
   // the page is created now, on send.
   let portfolioLink: string | null = null;
-  if (variant.body.includes(PORTFOLIO_LINK_MARKER)) {
+  if (expandedBody.includes(PORTFOLIO_LINK_MARKER)) {
     const link = await portfolioLinkForAgent(agent.id);
     if ("error" in link) {
       if (!opts.createPortfolioLink) return { error: link.error } as const;
@@ -621,9 +672,9 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
     portfolioLink,
     recentWork: await recentWorkLine(row.city, mk),
   };
-  const rendered = tryRenderMessageBody(variant.body, name, row.address, row.city, null, null, extras);
+  const rendered = tryRenderMessageBody(expandedBody, name, row.address, row.city, null, null, extras);
   if ("error" in rendered) return { error: rendered.error } as const;
-  const renderedSubject = tryRenderSubject(variant.subject ?? "", name, extras);
+  const renderedSubject = tryRenderSubject(expandedSubject, name, extras);
   if ("error" in renderedSubject) return { error: renderedSubject.error } as const;
   const files = await emailFilesFor(variant.id, preset.attachments);
   return {
@@ -636,6 +687,7 @@ async function prepareQuickActionEmail(sendId: string, presetId: string, opts: Q
     subject: renderedSubject.text,
     body: rendered.text,
     files,
+    partPicks: partPicksOrNull(expanded.picks),
   } as const;
 }
 
@@ -771,6 +823,7 @@ async function sendFrozenQuickActionEmail(
       sentAt: now,
       body,
       recipientName: frozen.recipientName ?? agent.name ?? null,
+      partPicks: frozen.partPicks ?? null,
     });
   } else {
     console.error(
@@ -843,6 +896,7 @@ export async function sendQuickActionEmail(
     sentAt: now,
     body,
     recipientName: name,
+    partPicks: p.partPicks,
   });
   await recordReply(row.send, agent, "samples", `Replied: wants samples. Sent "${preset.name}" to ${email}.`);
 
@@ -890,6 +944,7 @@ export async function recordQuickActionText(
           sentAt: now,
           body: frozen.body,
           recipientName: frozen.recipientName ?? null,
+          partPicks: frozen.partPicks ?? null,
         })
         .returning({ id: messageSends.id });
       sentId = sent?.id ?? null;
@@ -962,8 +1017,13 @@ export async function recordQuickActionText(
     channel: "sms" as const,
     portfolioLink: "url" in existingLink ? existingLink.url : null,
   };
+  const expanded = await expandPartsForSeed(
+    variantMessages(variant),
+    partSeed({ agentId: agent.id, phone: agent.phone ?? agent.email, presetId: preset.id })
+  );
+  if (!expanded.ok) return { error: expanded.errors.join("; ") };
   const renderedParts: string[] = [];
-  for (const template of variantMessages(variant)) {
+  for (const template of expanded.texts) {
     const rendered = tryRenderMessageBody(template, name, row.address, row.city, null, null, renderExtras);
     if ("error" in rendered) return { error: rendered.error };
     renderedParts.push(rendered.text);
@@ -983,6 +1043,7 @@ export async function recordQuickActionText(
       sentAt: now,
       body: rendered.text,
       recipientName: name,
+      partPicks: partPicksOrNull(expanded.picks),
     })
     .returning({ id: messageSends.id });
   const interactionId = await startPendingInteraction({
@@ -1065,10 +1126,15 @@ async function portfolioLinkContext(agentId: string, url: string) {
     featuredShoot: !!link?.content.featuredBookingId,
     portfolioLink: url,
   };
+  const expanded = await expandPartsForSeed(
+    variantMessages(variant),
+    partSeed({ agentId: agent.id, phone: agent.phone ?? agent.email, presetId: preset.id })
+  );
+  if (!expanded.ok) return { error: expanded.errors.join("; ") } as const;
   // Every message of the variant, each rendered on its own, then links split
   // out: "Thanks!" and the link text go as two texts.
   const rendered: string[] = [];
-  for (const template of variantMessages(variant)) {
+  for (const template of expanded.texts) {
     const message = tryRenderMessageBody(template, name, null, null, null, null, extras);
     if ("error" in message) return { error: message.error } as const;
     rendered.push(message.text);
@@ -1084,6 +1150,7 @@ async function portfolioLinkContext(agentId: string, url: string) {
     first: messages[0],
     secondTemplate: messages.slice(1).join("\n\n"),
     messages,
+    partPicks: partPicksOrNull(expanded.picks),
   };
 }
 
@@ -1132,6 +1199,7 @@ export async function recordPortfolioLinkText(
       sentAt: now,
       body: ctx.messages.join("\n\n"),
       recipientName: name,
+      partPicks: ctx.partPicks,
     })
     .returning({ id: messageSends.id });
   const interactionId = await startPendingInteraction({

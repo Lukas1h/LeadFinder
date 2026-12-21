@@ -38,6 +38,7 @@ import type { PresetOption, MessageOptions } from "@/app/messageActions";
 import { isKnownAgent, listingAgeDays, listingMatchFacts, pickRecommendedPreset } from "@/lib/presetCriteria";
 import { isNearRecentShoot } from "@/lib/nearShoots";
 import { normalizeEmail, normalizeName, normalizePhone, EMAIL_RE } from "@/lib/normalize";
+import { expandPartsForSeed, partPicksForMessageSend, partSeed } from "@/lib/template/parts";
 
 /**
  * Idempotent — seeds one "Cold Outreach" email preset with Lukas's own
@@ -132,14 +133,21 @@ export async function ensureAiDraftEmailPreset(type: PresetType) {
  * renders {{firstName}}/{{street}} against that listing's actual agent,
  * the same way getMessageOptions does for SMS.
  */
-export async function getComposeEmailOptions(listingContext?: {
-  type: PresetType;
-  agentName: string | null;
-  address: string | null;
-  city: string | null;
-  /** When given, the recommendation follows the presets' criteria, same as texts (see pickRecommendedPreset). */
-  listingId?: string;
-}): Promise<MessageOptions> {
+export async function getComposeEmailOptions(
+  listingContext?: {
+    type: PresetType;
+    agentName: string | null;
+    address: string | null;
+    city: string | null;
+    /** When given, the recommendation follows the presets' criteria, same as texts (see pickRecommendedPreset). */
+    listingId?: string;
+    /** Recipient identity fallbacks for the deterministic {{> part}} seed. */
+    agentId?: string | null;
+    agentPhone?: string | null;
+    agentEmail?: string | null;
+  },
+  recipient?: { agentId?: string | null; email?: string | null; phone?: string | null }
+): Promise<MessageOptions> {
   await ensureDefaultEmailPreset();
   await ensureBlankEmailPreset();
   if (listingContext) await ensureAiDraftEmailPreset(listingContext.type);
@@ -204,9 +212,29 @@ export async function getComposeEmailOptions(listingContext?: {
   // (the Portland prices and pricing sheet); Compose, with no listing, the regular ones.
   const mk = await getMarkets();
   const listingMarket = listing ? mk.marketFor(listing) : null;
-  const presets: PresetOption[] = Array.from(rowsByPreset.values()).flatMap((all) => {
+  // The recipient identity for the deterministic part pick, matching the send:
+  // a known agent id first, else phone/email. Standalone Compose resolves the
+  // agent by the typed email when one is supplied.
+  const recipientEmail = recipient?.email?.trim() ? normalizeEmail(recipient.email) : null;
+  let emailAgentId: string | null = null;
+  if (!listing && recipientEmail) {
+    const [byEmail] = await db.select({ id: agents.id }).from(agents).where(eq(agents.email, recipientEmail));
+    emailAgentId = byEmail?.id ?? null;
+  }
+  const seedAgentId =
+    listing?.agentId ?? listingContext?.agentId ?? emailAgentId ?? recipient?.agentId ?? null;
+  const seedPhone =
+    listing?.agentPhone ??
+    listingContext?.agentPhone ??
+    listingContext?.agentEmail ??
+    recipient?.phone ??
+    recipientEmail ??
+    null;
+
+  const presets: PresetOption[] = [];
+  for (const all of rowsByPreset.values()) {
     const group = variantsForMarket(all, listingMarket);
-    if (group.length === 0) return [];
+    if (group.length === 0) continue;
 
     const picked = pickNextVariant(group, rotation, (r) => r.variantId) ?? group[0];
     const extras = {
@@ -218,9 +246,29 @@ export async function getComposeEmailOptions(listingContext?: {
       leadSection: picked.leadSection,
       office: listing?.brokerName ?? null,
     };
+    const seed = partSeed({ agentId: seedAgentId, phone: seedPhone, presetId: picked.presetId });
+    const expanded = await expandPartsForSeed([picked.subject ?? "", picked.body], seed);
+    if (!expanded.ok) {
+      const error = expanded.errors.join("; ");
+      presets.push({
+        presetId: picked.presetId,
+        presetName: picked.presetName,
+        variantId: picked.variantId,
+        variantLabel: picked.label,
+        text: error,
+        subject: error,
+        error,
+        attachments: attachmentsForMarket(picked.attachments, picked.market),
+        type: picked.presetType,
+        recommended: picked.presetId === recommendedPresetId,
+        blank: picked.protected,
+      });
+      continue;
+    }
+    const [expandedSubject, expandedBody] = expanded.texts;
     const rendered = listingContext
       ? tryRenderMessageBody(
-          picked.body,
+          expandedBody,
           listingContext.agentName,
           listingContext.address,
           listingContext.city,
@@ -229,15 +277,15 @@ export async function getComposeEmailOptions(listingContext?: {
           extras
         )
       : null;
-    const renderedSubject = listingContext ? tryRenderSubject(picked.subject ?? "", listingContext.agentName, extras) : null;
+    const renderedSubject = listingContext ? tryRenderSubject(expandedSubject, listingContext.agentName, extras) : null;
 
-    return {
+    presets.push({
       presetId: picked.presetId,
       presetName: picked.presetName,
       variantId: picked.variantId,
       variantLabel: picked.label,
-      text: rendered ? ("text" in rendered ? rendered.text : rendered.error) : picked.body,
-      subject: renderedSubject ? ("text" in renderedSubject ? renderedSubject.text : renderedSubject.error) : (picked.subject ?? ""),
+      text: rendered ? ("text" in rendered ? rendered.text : rendered.error) : expandedBody,
+      subject: renderedSubject ? ("text" in renderedSubject ? renderedSubject.text : renderedSubject.error) : expandedSubject,
       error:
         (rendered && "error" in rendered ? rendered.error : undefined) ??
         (renderedSubject && "error" in renderedSubject ? renderedSubject.error : undefined),
@@ -245,8 +293,8 @@ export async function getComposeEmailOptions(listingContext?: {
       type: picked.presetType,
       recommended: picked.presetId === recommendedPresetId,
       blank: picked.protected,
-    };
-  });
+    });
+  }
 
   // Add AI Draft preset for listing context (same pattern as SMS)
   if (listingContext) {
@@ -443,6 +491,7 @@ export async function sendListingEmail(input: SendListingEmailInput): Promise<{ 
   const [listing] = await db
     .select({
       agentId: listings.agentId,
+      agentPhone: listings.agentPhone,
       address: listings.address,
       city: listings.city,
       state: listings.state,
@@ -452,8 +501,17 @@ export async function sendListingEmail(input: SendListingEmailInput): Promise<{ 
     .where(eq(listings.id, input.listingId));
   const mk = await getMarkets();
   const market = listing ? mk.marketFor(listing) : null;
+  const seed = partSeed({
+    agentId: listing?.agentId ?? null,
+    phone: listing?.agentPhone ?? input.agentEmail,
+    presetId: input.presetId,
+  });
+  const expandedInputs = await expandPartsForSeed([subjectInput, bodyInput], seed);
+  if (!expandedInputs.ok) return { error: expandedInputs.errors.join("; ") };
+  const expandedSubject = expandedInputs.texts[0];
+  const expandedBody = expandedInputs.texts[1];
   let portfolioLink: string | null = null;
-  if (bodyInput.includes(PORTFOLIO_LINK_MARKER)) {
+  if (expandedBody.includes(PORTFOLIO_LINK_MARKER)) {
     // {{portfolioLink}}: the listing's agent's page, else whoever has this address.
     const [byEmail] = listing?.agentId ? [] : await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
     const linkAgentId = listing?.agentId ?? byEmail?.id ?? null;
@@ -470,9 +528,9 @@ export async function sendListingEmail(input: SendListingEmailInput): Promise<{ 
     office: listing?.brokerName ?? null,
     portfolioLink,
   };
-  const renderedSubject = tryRenderSubject(subjectInput, input.agentName, extras);
+  const renderedSubject = tryRenderSubject(expandedSubject, input.agentName, extras);
   if ("error" in renderedSubject) return { error: renderedSubject.error };
-  const renderedBody = tryRenderMessageBody(bodyInput, input.agentName, listing?.address ?? null, listing?.city ?? null, null, null, extras);
+  const renderedBody = tryRenderMessageBody(expandedBody, input.agentName, listing?.address ?? null, listing?.city ?? null, null, null, extras);
   if ("error" in renderedBody) return { error: renderedBody.error };
   const subject = renderedSubject.text.trim();
   const body = renderedBody.text.trim();
@@ -533,6 +591,12 @@ export async function sendListingEmail(input: SendListingEmailInput): Promise<{ 
 
   const agentId = lead ? await touchAgentEmailContact(input.listingId, lead.agentPhone, lead.agentName, email) : null;
 
+  const partPicks = await partPicksForMessageSend({
+    presetId: input.presetId,
+    variantId: resolvedVariantId,
+    agentId: listing?.agentId ?? null,
+    phone: listing?.agentPhone ?? input.agentEmail,
+  });
   await db.insert(messageSends).values({
     listingId: input.listingId,
     agentId,
@@ -543,6 +607,7 @@ export async function sendListingEmail(input: SendListingEmailInput): Promise<{ 
     sentAt: now,
     body,
     recipientName: input.agentName,
+    partPicks,
   });
 
   revalidatePath("/");
@@ -657,16 +722,21 @@ export async function sendComposeEmail(input: SendComposeEmailInput): Promise<{ 
   if (!subjectInput) return { error: "Subject is required" };
   if (!bodyInput) return { error: "Message body is required" };
   const [known] = await db.select({ id: agents.id }).from(agents).where(eq(agents.email, email));
+  const seed = partSeed({ agentId: known?.id ?? null, phone: email, presetId: input.presetId });
+  const expandedInputs = await expandPartsForSeed([subjectInput, bodyInput], seed);
+  if (!expandedInputs.ok) return { error: expandedInputs.errors.join("; ") };
+  const expandedSubject = expandedInputs.texts[0];
+  const expandedBody = expandedInputs.texts[1];
   let portfolioLink: string | null = null;
-  if (bodyInput.includes(PORTFOLIO_LINK_MARKER)) {
+  if (expandedBody.includes(PORTFOLIO_LINK_MARKER)) {
     if (!known?.id) return { error: noPortfolioLinkMessage(name) };
     const link = await portfolioLinkForAgent(known.id);
     if ("error" in link) return { error: link.error };
     portfolioLink = link.url;
   }
-  const renderedSubject = tryRenderSubject(subjectInput, name, { channel: "email", portfolioLink });
+  const renderedSubject = tryRenderSubject(expandedSubject, name, { channel: "email", portfolioLink });
   if ("error" in renderedSubject) return { error: renderedSubject.error };
-  const renderedBody = tryRenderMessageBody(bodyInput, name, null, null, null, null, { channel: "email", portfolioLink });
+  const renderedBody = tryRenderMessageBody(expandedBody, name, null, null, null, null, { channel: "email", portfolioLink });
   if ("error" in renderedBody) return { error: renderedBody.error };
   const subject = renderedSubject.text.trim();
   const body = renderedBody.text.trim();
@@ -708,6 +778,12 @@ export async function sendComposeEmail(input: SendComposeEmailInput): Promise<{ 
     agentId = inserted.id;
   }
 
+  const partPicks = await partPicksForMessageSend({
+    presetId: input.presetId,
+    variantId: input.variantId,
+    agentId: known?.id ?? null,
+    phone: email,
+  });
   await db.insert(messageSends).values({
     listingId: null,
     agentId,
@@ -718,6 +794,7 @@ export async function sendComposeEmail(input: SendComposeEmailInput): Promise<{ 
     sentAt: now,
     body,
     recipientName: name,
+    partPicks,
   });
 
   revalidatePath("/messaging");

@@ -158,6 +158,8 @@ export function renderColdTexts(
   /** When both rendered: the preset + variant each text came from. */
   text1Ref?: ColdPresetRef;
   text2Ref?: ColdPresetRef;
+  /** Merged {{> part}} picks across both texts (null when neither used parts). */
+  partPicks?: Record<string, string> | null;
 } {
   const pitch = pickPitch(c, seg);
   const values = {
@@ -181,6 +183,8 @@ export function renderColdTexts(
       error: text2.error,
     };
   }
+  const mergedPicks: Record<string, string> = { ...(text1.partPicks ?? {}) };
+  for (const [name, versionId] of Object.entries(text2.partPicks ?? {})) mergedPicks[name] = versionId;
   return {
     text1: text1.messages.join("\n\n"),
     text2: text2.messages.join("\n\n"),
@@ -189,5 +193,6 @@ export function renderColdTexts(
     pitch,
     text1Ref: presetRef(text1),
     text2Ref: presetRef(text2),
+    partPicks: Object.keys(mergedPicks).length > 0 ? mergedPicks : null,
   };
 }
