@@ -1173,10 +1173,10 @@ or test-send to an agent without his explicit ask).
   50 hard max; reply-rate floor ~15%; ≥1 inbound per 2–3 outbound; no links
   or repeated openers in first texts) are in
   `exports/warmup-research/REPORT.md`; Portland's `daily_cap` went 50 → 40 for it.
-- **Line chat v2 — the lines text two friends and each other** (since
+- **Line chat v2 — the lines text three friends and each other** (since
   2026-12-26; replaces the 2026-12-16/17 personas, tools, shell/SQL,
   `send_text` and cross-thread digests, which Lukas found odd). Friends:
-  Lukas's 541 and (541) 375-0022 only (`LINECHAT_CONTACTS` in
+  Lukas's 541, (541) 375-0022 and (541) 733-7873 (`LINECHAT_CONTACTS` in
   `lib/lineChat.ts`; the `linechat_contacts` table is unused). Each line is a
   generic guy (916 Mike, 951 Dave, 971 Chris, 916 (2) Matt — daemon config
   `names`), named only when asked; if asked whether it's a bot it says it's an
@@ -1185,7 +1185,7 @@ or test-send to an agent without his explicit ask).
   people or the business. DeepSeek V4.1 Flash via the OpenCode Go API,
   `reasoning_effort: "low"`, short system prompt, no tools. **Replies:** a
   friend's text is answered 15–60 s after their last one (another line's after
-  1–5 min). **Openers:** 10 per day *total* across all lines and both friends,
+  1–5 min). **Openers:** 10 per day *total* across all lines and all friends,
   at random times 09:30–21:00 PT ≥ 35 min apart; each is a model-written text
   about a topic the daemon picks — Roseburg, OR weather (Open-Meteo), a
   friendly local news story, or a fun fact (last 15 passed as "already

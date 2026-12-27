@@ -1,6 +1,6 @@
 /**
  * Line chat v2 (since 2026-12-26; replaces the 2026-12-16/17 personas). The
- * lines text two friends (Lukas's 541 and (541) 375-0022) and each other so
+ * lines text three friends (Lukas's 541, (541) 375-0022 and (541) 733-7873) and each other so
  * the numbers look like ordinary people. The daemon (bridge/linechat/, on
  * imac-server) does the talking — one generic guy's name per line, only that
  * thread's last 12 texts plus its recent opener context, no tools — and reaches the app only
@@ -15,8 +15,8 @@ import { db } from "@/db";
 import { imessageLines, imessageOutbox } from "@/db/schema";
 import { LUKAS_PHONE_541 } from "@/lib/lukasPhones";
 
-/** The friends the lines chat with (Lukas, 2026-12-26: only these two for now). */
-export const LINECHAT_CONTACTS: readonly string[] = [LUKAS_PHONE_541, "+15413750022"];
+/** The friends the lines chat with (Lukas, 2026-12-26: only these; +15417337873 added 2026-12-27). */
+export const LINECHAT_CONTACTS: readonly string[] = [LUKAS_PHONE_541, "+15413750022", "+15417337873"];
 /** Most texts one line may queue to one number through `send` per rolling hour. */
 export const LINECHAT_HOURLY_CAP = 60;
 

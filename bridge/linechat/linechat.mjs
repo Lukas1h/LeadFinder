@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Line chat v2 (2026-12-26). The texting lines chat with two friends and with
+// Line chat v2 (2026-12-26). The texting lines chat with three friends and with
 // each other so the numbers look like ordinary people. Every model call sees
 // only one thread (this line <-> this number, last 12 texts); no tools.
 //
