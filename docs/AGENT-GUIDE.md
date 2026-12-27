@@ -2224,6 +2224,19 @@ next listing comes up (usually 1–4 weeks after first contact).
   depth) and actions (`save_contact`, `book_shoot`, `reviews` = opened Google
   reviews, `reviews_scroll` = swiped the review cards on a phone, detail
   "2 of 3", …). Only a first `save_contact` and `book_shoot` send him a push.
+  **Link-preview fetches are not visits** (2026-12-27): the page skips the
+  view count / first-last viewed / push / tracker, and the track route drops
+  the report, for a bot user agent (`parseUserAgent().isPreview`) or **Meta's
+  Instagram/Facebook DM crawler**, which uses a real Chrome UA and runs the
+  JS. That needs all three of: `fbclid` in the URL (the page's query; the
+  tracker's referer), no Meta in-app browser token in the UA (`Instagram`,
+  `FBAN`/`FBAV`…, so a real tap inside Instagram always counts), and a
+  datacenter (Meta AS32934 IP, a Meta/AWS datacenter town like Prineville,
+  Forest City, Altoona, Clonee, Boardman, or the headless 2000x2000 screen).
+  `isMetaLinkPreview`, `src/lib/metaPreview.ts`; tests
+  `scripts/meta-preview.test.mts`. The 7 crawler sessions recorded before
+  (jvu, jwu, nbp, dxv, oya) were deleted and their links' counts/engagement
+  recomputed.
 - `portfolio_images`: stored page images (link previews and town photos). `portfolio_town_images`:
   per-town hero images.
 - `portfolio_templates`: area defaults for the builder (`name`, `towns` text[]

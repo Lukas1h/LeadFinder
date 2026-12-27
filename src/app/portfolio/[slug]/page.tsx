@@ -9,6 +9,7 @@ import { notifyPortfolioView } from "@/lib/push";
 import { PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
 import { newestPortfolioLinkForAgent } from "@/lib/portfolioLink";
 import { parseUserAgent } from "@/lib/galleryViews";
+import { isMetaLinkPreviewRequest } from "@/lib/metaPreview";
 import { AGENT_PAGE_PHOTOS } from "@/lib/agentPage";
 import { PageTracker } from "./tracker";
 import { getFeaturedShoot } from "@/lib/portfolioFeatured";
@@ -78,12 +79,19 @@ export default async function PortfolioPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ preview?: string }>;
+  searchParams: Promise<{ preview?: string; fbclid?: string | string[] }>;
 }) {
   const { slug } = await params;
+  const sp = await searchParams;
+  const h = await headers();
   // ?preview=1 is Lukas checking a link himself (the builder's and list's Open buttons): no view, no push, no tracking.
-  // A link-preview fetcher (iMessage drawing the card when the link is texted) isn't the agent opening it either.
-  const preview = (await searchParams).preview === "1" || parseUserAgent((await headers()).get("user-agent")).isPreview;
+  // A link-preview fetcher (iMessage drawing the card when the link is texted) isn't the agent opening it either,
+  // nor is Meta's crawler fetching a link sent in an Instagram/Facebook DM, which looks like real Chrome
+  // (fbclid + no in-app browser token + a datacenter — the rule is in lib/metaPreview.ts).
+  const preview =
+    sp.preview === "1" ||
+    parseUserAgent(h.get("user-agent")).isPreview ||
+    isMetaLinkPreviewRequest(h, sp.fbclid !== undefined);
   const [link] = await db.select().from(portfolioLinks).where(eq(portfolioLinks.slug, slug));
   if (!link) notFound();
   // One page per agent: an older duplicate sends its visitor to the newest

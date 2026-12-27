@@ -5,6 +5,8 @@ import { agents, PORTFOLIO_EVENTS, portfolioEvents, portfolioLinks, portfolioSes
 import { notifyPortfolioAction } from "@/lib/push";
 import { refreshAgentPortfolioEngagement } from "@/lib/portfolioEngagement";
 import { newestPortfolioLinkForAgent } from "@/lib/portfolioLink";
+import { parseUserAgent } from "@/lib/galleryViews";
+import { hasFbclid, isMetaLinkPreviewRequest } from "@/lib/metaPreview";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SECTION_RE = /^[a-z_]{1,32}$/;
@@ -39,6 +41,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
   const sessionId = typeof body.session === "string" && UUID_RE.test(body.session) ? body.session : null;
   if (!sessionId) return NextResponse.json({ error: "Bad session" }, { status: 400 });
 
+  // A link-preview crawler isn't a visit: no session, no taps, no engagement,
+  // no push. The page already leaves the tracker out for one; this catches
+  // any that still report (e.g. the page fetch and the beacon judged apart).
+  // Meta's crawler runs the page's JS like a browser — the rule is in
+  // lib/metaPreview.ts; here fbclid shows up in the referer, which is the page URL.
+  const screenRaw = typeof body.screen === "string" ? body.screen.slice(0, 20) : null;
+  if (
+    parseUserAgent(req.headers.get("user-agent")).isPreview ||
+    isMetaLinkPreviewRequest(req.headers, hasFbclid(req.headers.get("referer")), screenRaw)
+  ) {
+    return new NextResponse(null, { status: 204 });
+  }
+
   const [link] = await db
     .select({ id: portfolioLinks.id, agentId: portfolioLinks.agentId, agentName: agents.name })
     .from(portfolioLinks)
@@ -58,7 +73,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
   }
   const activeSeconds = clampInt(body.activeSeconds, 6 * 60 * 60);
   const maxScroll = clampInt(body.maxScroll, 100);
-  const screen = typeof body.screen === "string" ? body.screen.slice(0, 20) : null;
+  const screen = screenRaw;
 
   const h = req.headers;
   const decode = (v: string | null) => {
