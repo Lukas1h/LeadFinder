@@ -62,8 +62,8 @@ export function summarizeWeather(data) {
   const daily = data.daily && typeof data.daily === "object" ? data.daily : {};
   const arr = (v) => (Array.isArray(v) ? v : []);
   const dailyCode = arr(daily.weather_code)[0];
-  const code = current.weather_code ?? dailyCode;
-  const desc = weatherCodeToText(code);
+  const nowDesc = weatherCodeToText(current.weather_code ?? dailyCode);
+  const dayDesc = weatherCodeToText(dailyCode ?? current.weather_code);
   const temp = numOrNull(current.temperature_2m);
   const high = numOrNull(arr(daily.temperature_2m_max)[0]);
   const low = numOrNull(arr(daily.temperature_2m_min)[0]);
@@ -72,12 +72,13 @@ export function summarizeWeather(data) {
   if (temp == null && high == null && low == null && precip == null && wind == null) {
     throw new Error("weather data has no readings");
   }
-  const bits = [desc];
-  if (temp != null) bits.push(`${Math.round(temp)}°F`);
-  if (high != null && low != null) bits.push(`high ${Math.round(high)}°F, low ${Math.round(low)}°F`);
-  if (precip != null) bits.push(`${Math.round(precip)}% chance of rain`);
-  if (wind != null) bits.push(`wind ${Math.round(wind)} mph`);
-  return `Roseburg today: ${bits.join(", ")}`;
+  const now = [nowDesc];
+  if (temp != null) now.push(`${Math.round(temp)}°F`);
+  if (wind != null) now.push(`wind ${Math.round(wind)} mph`);
+  const today = [dayDesc];
+  if (high != null && low != null) today.push(`high ${Math.round(high)}°F, low ${Math.round(low)}°F`);
+  if (precip != null) today.push(`${Math.round(precip)}% chance of rain`);
+  return `Roseburg right now: ${now.join(", ")}. Forecast for the day: ${today.join(", ")}`;
 }
 
 export function decodeXmlEntities(s) {
