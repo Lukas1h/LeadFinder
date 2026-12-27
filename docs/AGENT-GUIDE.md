@@ -1173,44 +1173,39 @@ or test-send to an agent without his explicit ask).
   50 hard max; reply-rate floor ~15%; ≥1 inbound per 2–3 outbound; no links
   or repeated openers in first texts) are in
   `exports/warmup-research/REPORT.md`; Portland's `daily_cap` went 50 → 40 for it.
-- **Line chat — the lines answer the warm-up contacts** (since 2026-12-16,
-  reworked 2026-12-17: no names or personas). When Lukas's 541 or one of
-  the two warm-up friends ((541) 375-0022, (541) 733-7873;
-  `LINECHAT_CONTACTS` in `lib/lineChat.ts`) texts a line, an LLM answers in
-  one casual, dry/sarcastic style that keeps the chat going with random
-  questions, jokes, fun facts (`bridge/linechat/personas/style.md`). Two
-  conversations get tools: **916 ↔ Lukas's 541** (`assistant`: +
-  `assistant-tools.md`) and, since 2026-12-17, the **541-733-7873 friend on
-  all three lines** (`friend`: + `friend-tools.md` — same bash/SQL/file tools
-  under a friend-appropriate prompt; `cfg.toolRoutes` entries pick the persona,
-  defaulting to `assistant` for Lukas's handle and `friend` otherwise);
-  everyone else gets `chat`, no tools at all. Every reply also carries a
-  background digest of the other recent conversations (`buildCrossThreadContext`
-  from the daemon's thread cache), so a persona can reference what Lukas or a
-  friend said on another line when asked. Friend threads also get proactive
-  openers (`maybeProactive`, daytime PT only): a dormant thread (25 min+ quiet,
-  3 h per-thread cooldown, 12 topics/day) is started from Hacker News titles
-  and/or `GET /api/linechat/v1/activity` (recent bridge events, newest agent
-  replies, upcoming bookings). Lines don't answer each other
-  (their scripted warm-up conversations stay). `bridge/linechat/linechat.mjs`
-  runs on imac-server (LaunchAgent `com.leadfinder.linechat`, config
-  `~/.leadfinder-linechat/config.json`: `lines`, `toolRoutes`; log
-  `~/Library/Logs/leadfinder-linechat.log`), polls `GET
-  /api/linechat/v1/inbox` every 3 s (threads keyed `lineId|handle`), waits
-  4 s for the sender to finish, runs `harness.mjs` (OpenCode Go API,
-  DeepSeek V4.1 Flash, `x-opencode-session` header required) and queues the
-  answer with `POST /api/linechat/v1/send {lineId, to, texts}` — `to` must
-  be chat-enabled, ≤ 250 texts/line/contact/hour, rows are kind `warmup` due
-  now. Chat-enabled people live in `linechat_contacts` (seeded with Lukas +
-  the two friends; `getChatContacts` unions the seeds as a safety net). The
-  personas also have a `send_text` tool (`POST /api/linechat/v1/send-text`,
-  pinned to the thread's own line): texting someone new first returns
-  `needsConfirmation` — the persona asks its human, and only a repeat call
-  with `enableChatMode: true` after a yes enables the number (persisted) and
-  sends. Agent numbers and the lines' own numbers are refused outright.
-  OpenCode itself can't run on the iMac (no AVX). The read-only DB role
-  is `linechat_ro` (SELECT only, no `imessage_files`/`portfolio_images`/
-  `receipts`, 20 s timeout; URL in `~/.leadfinder-linechat/ro-url`).
+- **Line chat v2 — the lines text two friends and each other** (since
+  2026-12-26; replaces the 2026-12-16/17 personas, tools, shell/SQL,
+  `send_text` and cross-thread digests, which Lukas found odd). Friends:
+  Lukas's 541 and (541) 375-0022 only (`LINECHAT_CONTACTS` in
+  `lib/lineChat.ts`; the `linechat_contacts` table is unused). Each line is a
+  generic guy (916 Mike, 951 Dave, 971 Chris, 916 (2) Matt — daemon config
+  `names`), named only when asked; if asked whether it's a bot it says it's an
+  AI Lukas set up. Every model call sees only that one thread (this line ↔
+  this number, last 12 texts, check codes stripped) — never other threads,
+  people or the business. DeepSeek V4.1 Flash via the OpenCode Go API,
+  `reasoning_effort: "low"`, short system prompt, no tools. **Replies:** a
+  friend's text is answered 15–60 s after their last one (another line's after
+  1–5 min). **Openers:** 10 per day *total* across all lines and both friends,
+  at random times 09:30–21:00 PT ≥ 35 min apart; each is a model-written text
+  about a topic the daemon picks — Roseburg, OR weather (Open-Meteo), a
+  Roseburg news headline (Google News RSS, never reused) or a fun fact
+  (last 15 passed as "already used") — kinds rotate, weather once per friend
+  per day. A line's first text to a friend other than Lukas is verbatim "This
+  is one of Lukas' phone numbers. It's an dumb AI. Please respond to it, and
+  occasionally say hi and text it. Don't be mean." **Quiet friends:** after 2
+  texts from any line with no reply, the daemon stops texting that friend first
+  and posts `/api/linechat/v1/flag` → bridge event `linechat_quiet` (warn) in
+  the activity feed, once per streak; their next text resets it. **Line ↔
+  line:** 3 conversations a day (random pair, same opener topics), ≤ 6 texts
+  each. `bridge/linechat/linechat.mjs` (+ `lib/`) runs on imac-server
+  (LaunchAgent `com.leadfinder.linechat`, config
+  `~/.leadfinder-linechat/config.json`, state `state-v2.json`, log
+  `~/Library/Logs/leadfinder-linechat.log`; `--dry-run`, `--once-opener`). API
+  (bearer, `LINECHAT_TOKEN_HASH`): `GET inbox?since=` (inbound from friends or
+  lines), `GET thread?lineId=&handle=`, `POST send {lineId, to, texts}` (`to`
+  must be a friend or a line; ≤ 60/line/number/hour; outbox kind `warmup` due
+  now), `POST flag`. `scripts/warmup-lines.mts`'s scripted line-to-line chats
+  are retired in favour of this.
 - **Deliverability check** (since 2026-12-17, `lib/deliverability/`, table
   `deliverability_checks`). A run texts a 6-digit code ("check 482193 👍")
   from every line to every other line and, once env

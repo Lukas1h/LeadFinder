@@ -2634,12 +2634,8 @@ export const screenshotRequests = pgTable("screenshot_requests", {
 
 export type ScreenshotRequest = typeof screenshotRequests.$inferSelect;
 
-// People the line-chat feature may text (bridge/linechat/): Lukas and the
-// friends who agreed, plus anyone Lukas enables chat mode with from inside a
-// line-chat conversation (the send_text tool asks first). Seeded with
-// LINECHAT_CONTACTS in lib/lineChat.ts; this table is the runtime source of
-// truth so enabling persists without a deploy. Agents are never eligible
-// here — /api/linechat/v1/send-text refuses agent numbers outright.
+// Unused since line chat v2 (2026-12-26): the friends are LINECHAT_CONTACTS in
+// lib/lineChat.ts. Kept (empty) so db:push doesn't drop it.
 export const linechatContacts = pgTable("linechat_contacts", {
   // E.164, e.g. "+15417337873".
   phone: text("phone").primaryKey(),

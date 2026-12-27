@@ -1,0 +1,37 @@
+# Line chat v2
+
+The texting lines chat with two friends and with each other so the numbers look
+like ordinary people. Runs on imac-server (LaunchAgent `com.leadfinder.linechat`).
+Full rules: docs/AGENT-GUIDE.md, "Line chat v2".
+
+- Each line is a generic guy (`names`), named only when asked.
+- Every model call sees only that thread's last 12 texts. No tools.
+- Friend openers: `openersPerDay` total (all lines, both friends), random times
+  `openerStart`–`openerEnd` PT, ≥ 35 min apart; topic = Roseburg weather, a
+  Roseburg headline or a fun fact, rotating, never repeated. A line's first text to
+  a friend other than `lukas` is the fixed intro.
+- 2 texts without a reply → the friend gets no more openers until they text, and
+  `/api/linechat/v1/flag` puts it in the activity feed.
+- Line ↔ line: `lineChatsPerDay` conversations, ≤ `lineChatMaxTexts` texts each.
+
+```json
+{
+  "url": "https://gallery.lukashahn.art",
+  "tokenFile": "~/.leadfinder-linechat/token",
+  "goKeyFile": "~/.leadfinder-linechat/go-key",
+  "model": "deepseek-v4.1-flash",
+  "lines": ["+19168204640", "+19519059425", "+19718712900", "+19164077055"],
+  "names": { "+19168204640": "Mike", "+19519059425": "Dave", "+19718712900": "Chris", "+19164077055": "Matt" },
+  "contacts": ["+15414303372", "+15413750022"],
+  "lukas": "+15414303372",
+  "openersPerDay": 10,
+  "lineChatsPerDay": 3,
+  "lineChatMaxTexts": 6
+}
+```
+
+```
+node linechat.mjs --dry-run       # everything but sending
+node linechat.mjs --once-opener   # one friend opener now, then exit
+node --test "test/*.test.mjs"
+```

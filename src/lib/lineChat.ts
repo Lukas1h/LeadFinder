@@ -1,81 +1,37 @@
 /**
- * Line chat (since 2026-12-16; reworked 2026-12-17). The warm-up contacts
- * (Lukas's 541 and two friends who agreed) text the automated lines and an
- * LLM answers in one casual, slightly sarcastic texting style
- * (bridge/linechat/, on imac-server). Lukas's 916 thread and the 541-733
- * friend's threads get tools (shell, web, read-only DB, send_text). The daemon
- * talks to the app only through /api/linechat/v1/*: `inbox` lists texts from
- * chat-enabled contacts to the lines, `send`/`send-text` queue answers —
- * both refuse any recipient who is not chat-enabled, and `send-text` refuses
- * agent numbers outright, so chat can never reach an agent.
+ * Line chat v2 (since 2026-12-26; replaces the 2026-12-16/17 personas). The
+ * lines text two friends (Lukas's 541 and (541) 375-0022) and each other so
+ * the numbers look like ordinary people. The daemon (bridge/linechat/, on
+ * imac-server) does the talking — one generic guy's name per line, only that
+ * thread's last 12 texts as context, no tools — and reaches the app only
+ * through /api/linechat/v1/*: `inbox`, `thread`, `send` (refuses anyone who
+ * is not a friend or one of the lines) and `flag` (a friend who stopped
+ * replying → a bridge event in the activity feed). Chat can never reach an agent.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { agents, imessageLines, imessageOutbox, linechatContacts } from "@/db/schema";
+import { imessageLines, imessageOutbox } from "@/db/schema";
 import { LUKAS_PHONE_541 } from "@/lib/lukasPhones";
 
-/** Who the lines may chat with: Lukas's 541 and the two warm-up friends. */
-export const LINECHAT_CONTACTS: readonly string[] = [LUKAS_PHONE_541, "+15413750022", "+15417337873"];
-/** Most texts one line may queue to one contact through `send` per rolling hour. */
-export const LINECHAT_HOURLY_CAP = 250;
+/** The friends the lines chat with (Lukas, 2026-12-26: only these two for now). */
+export const LINECHAT_CONTACTS: readonly string[] = [LUKAS_PHONE_541, "+15413750022"];
+/** Most texts one line may queue to one number through `send` per rolling hour. */
+export const LINECHAT_HOURLY_CAP = 60;
 
-/**
- * Every phone chat mode is enabled for: the seeded defaults plus the runtime
- * `linechat_contacts` rows (people Lukas enabled from inside a conversation).
- * The table is the source of truth once seeded; the seeds stay as a safety net
- * so an empty/lost table can never lock Lukas himself out.
- */
+/** The friends' numbers. */
 export async function getChatContacts(): Promise<string[]> {
-  const rows = await db.select({ phone: linechatContacts.phone }).from(linechatContacts);
-  return [...new Set([...LINECHAT_CONTACTS, ...rows.map((r) => r.phone)])];
+  return [...LINECHAT_CONTACTS];
 }
 
-/** Enable chat mode for one E.164 number (idempotent). */
-export async function enableChatContact(phone: string, label?: string | null): Promise<void> {
-  await db
-    .insert(linechatContacts)
-    .values({ phone, label: label?.trim() ? label.trim().slice(0, 80) : null })
-    .onConflictDoNothing();
-}
-
-/** Normalise a user-supplied number to E.164 (+1…), or null when unusable. */
-export function normalizeChatPhone(value: unknown): string | null {
-  const digits = String(value ?? "").replace(/\D/g, "");
-  if (digits.length === 10) return `+1${digits}`;
-  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
-  return null;
-}
-
-export type ChatRecipientKind = "contact" | "agent" | "line" | "unknown";
-
-/**
- * What a chat send to `to` (E.164) would hit: an enabled chat contact, a
- * real-estate agent in the database (never textable through chat), one of
- * the lines' own numbers, or somebody entirely new (needs chat mode enabled
- * first). Contacts win over agents (Lukas's own number has an agent row).
- */
-export async function chatRecipientKind(to: string): Promise<ChatRecipientKind> {
-  const contacts = await getChatContacts();
-  if (contacts.includes(to)) return "contact";
-
-  const digits10 = to.replace(/\D/g, "").slice(-10);
-  const [agent] = await db
-    .select({ id: agents.id })
-    .from(agents)
-    .where(sql`right(regexp_replace(coalesce(${agents.phone}, ''), '\\D', '', 'g'), 10) = ${digits10}`)
-    .limit(1);
-  if (agent) return "agent";
-
-  const [line] = await db
-    .select({ id: imessageLines.id })
+/** The bridge lines' own numbers (they chat with each other too). */
+export async function getLinePhones(): Promise<string[]> {
+  const rows = await db
+    .select({ phone: imessageLines.phone })
     .from(imessageLines)
-    .where(eq(imessageLines.phone, to))
-    .limit(1);
-  if (line) return "line";
-
-  return "unknown";
+    .where(eq(imessageLines.kind, "imessage_bridge"));
+  return rows.map((row) => row.phone);
 }
 
 /** An error carrying the HTTP status the send routes should answer with. */
@@ -90,7 +46,7 @@ export class LineChatSendError extends Error {
 /**
  * Queue line-chat texts (one warmup outbox row per text, due after the given
  * per-text delays) with the hourly per-contact cap enforced. Shared by
- * /api/linechat/v1/send and /send-text. Throws LineChatSendError.
+ * /api/linechat/v1/send. Throws LineChatSendError.
  */
 export async function queueLineChatTexts(
   lineId: string,
@@ -99,10 +55,11 @@ export async function queueLineChatTexts(
   delaysMs?: number[]
 ): Promise<string[]> {
   const [line] = await db
-    .select({ id: imessageLines.id })
+    .select({ id: imessageLines.id, phone: imessageLines.phone })
     .from(imessageLines)
     .where(eq(imessageLines.id, lineId));
   if (!line) throw new LineChatSendError("unknown line", 404);
+  if (line.phone === to) throw new LineChatSendError("a line can't text itself", 400);
 
   const [recent] = (
     await db.execute<{ n: number }>(sql`
