@@ -14,8 +14,10 @@ Full rules: docs/AGENT-GUIDE.md, "Line chat v2".
   filtered to local events, sports, weather-adjacent news, openings, etc.) or
   a fun fact, rotating, never repeated. A line's first text to a friend other
   than `lukas` is the fixed intro.
-- 2 texts without a reply → the friend gets no more openers until they text, and
-  `/api/linechat/v1/flag` puts it in the activity feed.
+- 2 texts from the same line to a friend without a reply to that line → that
+  line stops texting that friend first (other lines keep going; a reply to that
+  line clears it), and `/api/linechat/v1/flag` puts which line + friend in the
+  activity feed, once per pause.
 - Line ↔ line: `lineChatsPerDay` conversations, ≤ `lineChatMaxTexts` texts each.
 
 ```json

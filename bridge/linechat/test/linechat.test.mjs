@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildMessages, cleanOutput, INTRO_TEXT, markIntroduced, planOpener } from "../lib/prompt.mjs";
-import { friendsNeedingFlag, isQuiet, markFlagged, recordInbound, recordOpener } from "../lib/quiet.mjs";
+import { flagPayload, friendsNeedingFlag, isQuiet, markFlagged, recordInbound, recordOpener } from "../lib/quiet.mjs";
 import { advancePlan, buildSlots, getOrCreateDayPlan } from "../lib/schedule.mjs";
 import {
   chooseTopicKind,
@@ -22,6 +22,8 @@ import {
 const LUKAS = "+15414303372";
 const NOW = Date.parse("2026-12-27T00:00:00Z");
 const FRIEND = "+15413750022";
+const LINE_A = "11111111-1111-4111-8111-111111111111";
+const LINE_B = "22222222-2222-4222-8222-222222222222";
 
 test("slots: count, window, 35 min apart", () => {
   const slots = buildSlots({ day: "2026-12-27", count: 10, start: "09:30", end: "21:00" }).map(Date.parse);
@@ -41,17 +43,74 @@ test("plan is reused for the same day; missed slots are dropped, not bunched", (
   assert.equal(dropped.friendSlots.length, 10);
 });
 
-test("quiet after 2 unanswered texts, one flag, inbound resets", () => {
+test("quiet is per friend+line: one text each from two lines does not pause either", () => {
   const state = {};
-  recordOpener(state, FRIEND);
-  assert.equal(isQuiet(state, FRIEND), false);
-  recordOpener(state, FRIEND);
-  assert.equal(isQuiet(state, FRIEND), true);
-  assert.deepEqual(friendsNeedingFlag(state), [FRIEND]);
-  markFlagged(state, FRIEND);
+  recordOpener(state, FRIEND, "2026-12-27T00:00:00Z", LINE_A);
+  recordOpener(state, FRIEND, "2026-12-27T00:01:00Z", LINE_B);
+  assert.equal(isQuiet(state, FRIEND, LINE_A), false);
+  assert.equal(isQuiet(state, FRIEND, LINE_B), false);
   assert.deepEqual(friendsNeedingFlag(state), []);
-  recordInbound(state, FRIEND);
-  assert.equal(isQuiet(state, FRIEND), false);
+});
+
+test("two unanswered texts from one line pause only that line; flag once per pause", () => {
+  const state = {};
+  recordOpener(state, FRIEND, "2026-12-27T00:00:00Z", LINE_A);
+  recordOpener(state, FRIEND, "2026-12-27T00:01:00Z", LINE_A);
+  assert.equal(isQuiet(state, FRIEND, LINE_A), true);
+  assert.equal(isQuiet(state, FRIEND, LINE_B), false);
+
+  // Another line can still text the same friend without being paused.
+  recordOpener(state, FRIEND, "2026-12-27T00:02:00Z", LINE_B);
+  assert.equal(isQuiet(state, FRIEND, LINE_B), false);
+
+  assert.deepEqual(friendsNeedingFlag(state), [{ friend: FRIEND, lineId: LINE_A }]);
+  markFlagged(state, FRIEND, LINE_A);
+  assert.deepEqual(friendsNeedingFlag(state), []);
+  const payload = flagPayload(state, FRIEND, LINE_A);
+  assert.equal(payload.handle, FRIEND);
+  assert.equal(payload.lineId, LINE_A);
+  assert.equal(payload.sentSinceReply, 2);
+
+  // More texts while already paused for this pair don't re-flag every tick.
+  recordOpener(state, FRIEND, "2026-12-27T00:03:00Z", LINE_A);
+  assert.equal(isQuiet(state, FRIEND, LINE_A), true);
+  assert.deepEqual(friendsNeedingFlag(state), []);
+});
+
+test("reply to the paused line clears that line's count and pause", () => {
+  const state = {};
+  recordOpener(state, FRIEND, "2026-12-27T00:00:00Z", LINE_A);
+  recordOpener(state, FRIEND, "2026-12-27T00:01:00Z", LINE_A);
+  markFlagged(state, FRIEND, LINE_A);
+  recordInbound(state, FRIEND, "2026-12-27T00:02:00Z", LINE_A);
+  assert.equal(isQuiet(state, FRIEND, LINE_A), false);
+  assert.equal(flagPayload(state, FRIEND, LINE_A).lastInboundAt, "2026-12-27T00:02:00Z");
+
+  // After the reply, 2 new unanswered texts can pause and flag that line again.
+  recordOpener(state, FRIEND, "2026-12-27T00:03:00Z", LINE_A);
+  recordOpener(state, FRIEND, "2026-12-27T00:04:00Z", LINE_A);
+  assert.deepEqual(friendsNeedingFlag(state), [{ friend: FRIEND, lineId: LINE_A }]);
+});
+
+test("reply to another line does not clear the paused line's count", () => {
+  const state = {};
+  recordOpener(state, FRIEND, "2026-12-27T00:00:00Z", LINE_A);
+  recordOpener(state, FRIEND, "2026-12-27T00:01:00Z", LINE_A);
+  markFlagged(state, FRIEND, LINE_A);
+  recordInbound(state, FRIEND, "2026-12-27T00:02:00Z", LINE_B);
+  assert.equal(isQuiet(state, FRIEND, LINE_A), true);
+  assert.equal(isQuiet(state, FRIEND, LINE_B), false);
+  // LINE_A stays paused (and already flagged for this pause).
+  assert.deepEqual(friendsNeedingFlag(state), []);
+  recordInbound(state, FRIEND, "2026-12-27T00:03:00Z", LINE_A);
+  assert.equal(isQuiet(state, FRIEND, LINE_A), false);
+});
+
+test("legacy friend-wide quiet state is dropped instead of pausing a line", () => {
+  const state = { quiet: { [FRIEND]: { sentSinceReply: 2, lastInboundAt: null, flagged: false } } };
+  assert.equal(isQuiet(state, FRIEND, LINE_A), false);
+  assert.equal(isQuiet(state, FRIEND, LINE_B), false);
+  assert.deepEqual(friendsNeedingFlag(state), []);
 });
 
 test("intro goes first to a friend, never to Lukas", () => {

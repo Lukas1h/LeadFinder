@@ -6,8 +6,9 @@
  * imac-server) does the talking — one generic guy's name per line, only that
  * thread's last 12 texts plus its recent opener context, no tools — and reaches the app only
  * through /api/linechat/v1/*: `inbox`, `thread`, `send` (refuses anyone who
- * is not a friend or one of the lines) and `flag` (a friend who stopped
- * replying → a bridge event in the activity feed). Chat can never reach an agent.
+ * is not a friend or one of the lines) and `flag` (a line paused for a friend
+ * who stopped replying to that line → a bridge event in the activity feed
+ * naming the line and friend). Chat can never reach an agent.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";

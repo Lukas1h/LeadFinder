@@ -1208,10 +1208,14 @@ or test-send to an agent without his explicit ask).
   days, so "wdym, where at?" can be answered from what the agent actually
   knows. A line's first text to a friend other than Lukas is verbatim "This
   is one of Lukas' phone numbers. It's an dumb AI. Please respond to it, and
-  occasionally say hi and text it. Don't be mean." **Quiet friends:** after 2
-  texts from any line with no reply, the daemon stops texting that friend first
-  and posts `/api/linechat/v1/flag` → bridge event `linechat_quiet` (warn) in
-  the activity feed, once per streak; their next text resets it. **Line ↔
+  occasionally say hi and text it. Don't be mean." **Quiet friends (per
+  line, 2026-12-27):** after 2 texts from the *same* line to a friend with no
+  reply from the friend to that line, only that line stops texting that friend
+  first — other lines keep texting normally. A reply to that line clears that
+  line's count and pause; a reply to a different line doesn't. The daemon posts
+  `/api/linechat/v1/flag` (with `lineId`) → bridge event `linechat_quiet`
+  (warn) in the activity feed naming the line and friend, once per (friend,
+  line) pause; legacy friend-wide quiet state is dropped on load. **Line ↔
   line:** 3 conversations a day (random pair, same opener topics), ≤ 6 texts
   each. `bridge/linechat/linechat.mjs` (+ `lib/`) runs on imac-server
   (LaunchAgent `com.leadfinder.linechat`, config

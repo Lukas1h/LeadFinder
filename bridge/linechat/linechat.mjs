@@ -18,6 +18,7 @@ import { buildMessages, cleanOutput, INTRO_TEXT, markIntroduced, planOpener } fr
 import {
   flagPayload,
   friendsNeedingFlag,
+  getQuietEntry,
   isQuiet,
   markFlagged,
   recordInbound,
@@ -313,7 +314,7 @@ function onInbound(msg) {
   if (!linePhone) return;
 
   if (cfg.contacts.includes(msg.handle)) {
-    recordInbound(state, msg.handle, msg.receivedAt ?? new Date().toISOString());
+    recordInbound(state, msg.handle, msg.receivedAt ?? new Date().toISOString(), msg.lineId);
     scheduleReply(linePhone, msg.handle, rand(15_000, 60_000));
     return;
   }
@@ -429,9 +430,14 @@ async function lastActivityMs(linePhone, handle) {
 async function friendOpener({ force = false, to = null, topicKind = null } = {}) {
   if (to != null && !cfg.contacts.includes(to)) return log(`opener: ${to} is not a friend; skipped`);
   const candidates = to != null ? [to] : cfg.contacts;
-  const friends = force ? candidates.slice() : candidates.filter((f) => !isQuiet(state, f));
+  const knownLines = cfg.lines.filter((p) => lineIdByPhone.has(p));
+  if (knownLines.length === 0) return log("opener: no lines known yet; skipped");
+  const lineCanText = (linePhone, friend) => force || !isQuiet(state, friend, lineIdByPhone.get(linePhone));
+  const friends = force
+    ? candidates.slice()
+    : candidates.filter((f) => knownLines.some((p) => lineCanText(p, f)));
   if (friends.length === 0) {
-    log(to != null ? `opener: ${to} is quiet; skipped` : "opener: every friend is quiet; skipped");
+    log(to != null ? `opener: ${to} is quiet on every line; skipped` : "opener: every friend is quiet on every line; skipped");
     return;
   }
   // Alternate between friends.
@@ -439,11 +445,11 @@ async function friendOpener({ force = false, to = null, topicKind = null } = {})
   const friend = to != null ? to : ordered.find((f) => friends.includes(f));
   state.friendTurn = (cfg.contacts.indexOf(friend) + 1) % cfg.contacts.length;
 
-  // The line that texted this friend least recently.
-  const linePhone = [...cfg.lines]
-    .filter((p) => lineIdByPhone.has(p))
+  // The eligible line that texted this friend least recently.
+  const linePhone = knownLines
+    .filter((p) => lineCanText(p, friend))
     .sort((a, b) => (Date.parse(state.lastTexted[`${a}|${friend}`] ?? 0) || 0) - (Date.parse(state.lastTexted[`${b}|${friend}`] ?? 0) || 0))[0];
-  if (!linePhone) return log("opener: no lines known yet; skipped");
+  if (!linePhone) return log(`opener: ${friend} is quiet on every line; skipped`);
 
   const { thread, lastMs } = await lastActivityMs(linePhone, friend);
   if (!force && Date.now() - lastMs < ACTIVE_THREAD_MS) return log(`opener: ${linePhone} -> ${friend} is active; skipped`);
@@ -489,18 +495,18 @@ async function lineChatOpener() {
 }
 
 async function postFlags() {
-  for (const friend of friendsNeedingFlag(state)) {
-    const payload = flagPayload(state, friend);
+  for (const { friend, lineId } of friendsNeedingFlag(state)) {
+    const payload = flagPayload(state, friend, lineId);
     try {
-      if (DRY_RUN) log(`dry-run: would flag ${friend} (no reply after ${payload.sentSinceReply})`);
+      if (DRY_RUN) log(`dry-run: would flag ${friend} on line ${payload.lineId} (no reply after ${payload.sentSinceReply})`);
       else {
         await api.postFlag(payload);
-        log(`flagged ${friend}: no reply after ${payload.sentSinceReply} texts`);
+        log(`flagged ${friend} on line ${payload.lineId}: no reply after ${payload.sentSinceReply} texts`);
       }
-      markFlagged(state, friend);
+      markFlagged(state, friend, lineId);
     } catch (err) {
-      log(`flag ${friend} failed: ${err?.message ?? err}`);
-      state.quiet[friend].lastFlagRetryAt = Date.now() + 5 * 60_000;
+      log(`flag ${friend} on line ${lineId} failed: ${err?.message ?? err}`);
+      getQuietEntry(state, friend, lineId).lastFlagRetryAt = Date.now() + 5 * 60_000;
     }
     saveState();
   }
