@@ -1,6 +1,6 @@
 # Line chat v2
 
-The texting lines chat with three friends and with each other so the numbers look
+The texting lines chat with four friends and with each other so the numbers look
 like ordinary people. Runs on imac-server (LaunchAgent `com.leadfinder.linechat`).
 Full rules: docs/AGENT-GUIDE.md, "Line chat v2".
 
@@ -26,7 +26,7 @@ Full rules: docs/AGENT-GUIDE.md, "Line chat v2".
   "model": "deepseek-v4.1-flash",
   "lines": ["+19168204640", "+19519059425", "+19718712900", "+19164077055"],
   "names": { "+19168204640": "Mike", "+19519059425": "Dave", "+19718712900": "Chris", "+19164077055": "Matt" },
-  "contacts": ["+15414303372", "+15413750022", "+15417337873"],
+  "contacts": ["+15414303372", "+15413750022", "+15417337873", "+15419002699"],
   "lukas": "+15414303372",
   "openersPerDay": 10,
   "lineChatsPerDay": 3,
