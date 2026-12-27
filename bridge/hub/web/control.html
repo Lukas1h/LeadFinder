@@ -1,0 +1,86 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phone control</title>
+<style>
+ body{margin:0;font:14px -apple-system,system-ui,sans-serif;background:#111;color:#eee;display:flex;gap:16px;padding:16px;flex-wrap:wrap}
+ #wrap{position:relative;user-select:none}
+ #screen{height:calc(100vh - 32px);max-height:900px;border-radius:18px;cursor:crosshair;display:block;background:#000}
+ .side{display:flex;flex-direction:column;gap:8px;min-width:220px}
+ button{background:#2a2a2a;color:#eee;border:1px solid #444;border-radius:8px;padding:8px 10px;cursor:pointer;font:inherit}
+ button:hover{background:#383838}
+ input{background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:8px;padding:8px;font:inherit}
+ #log{font:12px ui-monospace,monospace;color:#9a9;white-space:pre-wrap;max-width:260px}
+</style></head><body>
+<div id="wrap"><img id="screen" src="stream" draggable="false" alt="phone screen"></div>
+<div class="side">
+ <b id="name">Phone</b>
+ <a href="../../#" style="color:#9a9">All phones</a>
+ <button id="home">Home</button>
+ <button id="lock">Lock</button>
+ <button id="unlock">Unlock (wake)</button>
+ <input id="text" placeholder="Type text, Enter to send">
+ <button id="enter">Send Return key</button>
+ <button id="reload">Reload stream</button>
+ <div id="log"></div>
+</div>
+<script>
+const img = document.getElementById('screen'), log = m => document.getElementById('log').textContent = m;
+let sid = null, size = null;
+async function wda(method, path, body) {
+  const r = await fetch('wda' + path, {method, headers: {'Content-Type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined});
+  return r.json();
+}
+async function session() {
+  if (sid) return sid;
+  const s = await wda('POST', '/session', {capabilities: {}});
+  sid = s.sessionId || (s.value && s.value.sessionId);
+  await wda('POST', `/session/${sid}/appium/settings`, {settings: {mjpegServerFramerate: 15,
+    mjpegScalingFactor: 60, mjpegServerScreenshotQuality: 50}});
+  const w = await wda('GET', `/session/${sid}/window/size`);
+  size = w.value;
+  return sid;
+}
+async function call(method, path, body) {
+  await session();
+  let r = await wda(method, `/session/${sid}${path}`, body);
+  if (r.value && r.value.error === 'invalid session id') { sid = null; await session();
+    r = await wda(method, `/session/${sid}${path}`, body); }
+  return r;
+}
+function toPoint(e) {
+  const b = img.getBoundingClientRect();
+  return {x: Math.round((e.clientX - b.left) / b.width * size.width),
+          y: Math.round((e.clientY - b.top) / b.height * size.height)};
+}
+let down = null;
+img.addEventListener('mousedown', async e => { await session(); down = {p: toPoint(e), t: Date.now()}; });
+img.addEventListener('mouseup', async e => {
+  if (!down) return; const p = toPoint(e), d = down; down = null;
+  const dist = Math.hypot(p.x - d.p.x, p.y - d.p.y), held = (Date.now() - d.t) / 1000;
+  if (dist < 8 && held < 0.5) { log(`tap ${p.x},${p.y}`); await call('POST', '/wda/tap', {x: p.x, y: p.y}); }
+  else if (dist < 8) { log(`long press ${p.x},${p.y}`);
+    await call('POST', '/wda/touchAndHold', {x: p.x, y: p.y, duration: held}); }
+  else { log(`swipe ${d.p.x},${d.p.y} → ${p.x},${p.y}`);
+    await call('POST', '/wda/dragfromtoforduration', {fromX: d.p.x, fromY: d.p.y, toX: p.x, toY: p.y,
+      duration: Math.min(Math.max(held, 0.05), 1)}); }
+});
+document.getElementById('home').onclick = () => wda('POST', '/wda/homescreen').then(() => log('home'));
+document.getElementById('lock').onclick = () => wda('POST', '/wda/lock').then(() => log('locked'));
+document.getElementById('unlock').onclick = () => wda('POST', '/wda/unlock').then(() => log('woke'));
+document.getElementById('text').addEventListener('keydown', async e => {
+  if (e.key !== 'Enter') return; const v = e.target.value; e.target.value = '';
+  await call('POST', '/wda/keys', {value: [...v]}); log(`typed ${v.length} chars`);
+});
+document.getElementById('enter').onclick = () => call('POST', '/wda/keys', {value: ['\n']}).then(() => log('return'));
+document.getElementById('reload').onclick = () => { img.src = 'stream?' + Date.now(); };
+// The page lives at /p/<id>/ on the hub; name it after the phone.
+const phoneId = decodeURIComponent(location.pathname.split('/')[2] || '');
+fetch('../../api/state').then(r => r.json()).then(st => {
+  const p = (st.phones || []).find(x => x.id === phoneId);
+  const name = (p && p.label) || phoneId;
+  document.getElementById('name').textContent = name;
+  document.title = name + ' control';
+}).catch(() => {});
+session().then(() => log(`ready — screen ${size.width}×${size.height} pt`)).catch(e => log('error: ' + e));
+</script></body></html>

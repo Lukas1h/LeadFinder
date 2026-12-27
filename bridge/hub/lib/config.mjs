@@ -6,11 +6,19 @@
 // assigns the next free pair of WDA/MJPEG ports.
 
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { isIPv4 } from "node:net";
 import os from "node:os";
 import path from "node:path";
 
 /** Signing strategies understood by wda.mjs / resign.mjs. */
 export const SIGNING_KINDS = ["free-apple-id", "trollstore", "none"];
+
+/** How wda.mjs reaches WebDriverAgent: USB (default) or Wi-Fi. */
+export const WDA_TRANSPORTS = ["usb", "wifi"];
+
+/** Remote ports on a Wi-Fi phone (WDA and its MJPEG stream). */
+export const DEFAULT_WDA_REMOTE_PORT = 8100;
+export const DEFAULT_MJPEG_REMOTE_PORT = 9100;
 
 /**
  * Defaults for a missing key. Paths are `~`-relative because the hub runs as
@@ -99,6 +107,19 @@ function normalizeLine(value) {
   return line;
 }
 
+function isValidWifiHost(host) {
+  if (isIPv4(host)) return true;
+  // Dotted-numeric strings that aren't a valid IPv4 (e.g. 999.1.1.1) are not hostnames.
+  if (/^[\d.]+$/.test(host)) return false;
+  if (host.length > 253) return false;
+  return host.split(".").every(
+    (label) =>
+      label.length > 0 &&
+      label.length <= 63 &&
+      /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label),
+  );
+}
+
 function normalizePhone(raw, index) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error(`config.phones[${index}] must be an object`);
@@ -129,6 +150,44 @@ function normalizePhone(raw, index) {
     throw new Error(`config.phones[${index}].mjpegPort must be a TCP port`);
   }
 
+  const wdaTransport =
+    raw.wdaTransport === undefined || raw.wdaTransport === null
+      ? "usb"
+      : str(raw.wdaTransport);
+  if (!WDA_TRANSPORTS.includes(wdaTransport)) {
+    throw new Error(
+      `config.phones[${index}].wdaTransport must be one of ${WDA_TRANSPORTS.join(", ")}`,
+    );
+  }
+
+  let wdaHost = null;
+  if (wdaTransport === "wifi") {
+    wdaHost = str(raw.wdaHost);
+    if (!wdaHost) {
+      throw new Error(`config.phones[${index}].wdaHost is required when wdaTransport is "wifi"`);
+    }
+    if (!isValidWifiHost(wdaHost)) {
+      throw new Error(
+        `config.phones[${index}].wdaHost must be an IPv4 address or hostname`,
+      );
+    }
+  }
+
+  const wdaRemotePort =
+    raw.wdaRemotePort === undefined || raw.wdaRemotePort === null
+      ? DEFAULT_WDA_REMOTE_PORT
+      : Number(raw.wdaRemotePort);
+  if (!Number.isInteger(wdaRemotePort) || wdaRemotePort < 1 || wdaRemotePort > 65535) {
+    throw new Error(`config.phones[${index}].wdaRemotePort must be a TCP port`);
+  }
+  const mjpegRemotePort =
+    raw.mjpegRemotePort === undefined || raw.mjpegRemotePort === null
+      ? DEFAULT_MJPEG_REMOTE_PORT
+      : Number(raw.mjpegRemotePort);
+  if (!Number.isInteger(mjpegRemotePort) || mjpegRemotePort < 1 || mjpegRemotePort > 65535) {
+    throw new Error(`config.phones[${index}].mjpegRemotePort must be a TCP port`);
+  }
+
   const btAddress = str(raw.btAddress);
   const bundleId = str(raw.bundleId);
 
@@ -143,6 +202,10 @@ function normalizePhone(raw, index) {
     // Ports are filled below (a missing pair gets the next free one).
     wdaPort,
     mjpegPort,
+    wdaTransport,
+    wdaHost,
+    wdaRemotePort,
+    mjpegRemotePort,
     paused: raw.paused === true,
   };
 }
@@ -349,6 +412,10 @@ export function adoptPhone(config, { udid, id, label, signing, bundleId } = {}) 
     bundleId: str(bundleId) || null,
     wdaPort,
     mjpegPort: wdaPort + MJPEG_PORT_OFFSET,
+    wdaTransport: "usb",
+    wdaHost: null,
+    wdaRemotePort: DEFAULT_WDA_REMOTE_PORT,
+    mjpegRemotePort: DEFAULT_MJPEG_REMOTE_PORT,
     paused: false,
   };
   config.phones.push(phone);

@@ -62,6 +62,7 @@ export function createState(config, options = {}) {
 
 function phoneStateFromConfig(phone, at) {
   const signing = phone.signing ?? "none";
+  const wdaTransport = phone.wdaTransport === "wifi" ? "wifi" : "usb";
   let wdaState = "unplugged";
   if (phone.paused) wdaState = "paused";
   else if (signing === "none") wdaState = "disabled";
@@ -73,6 +74,7 @@ function phoneStateFromConfig(phone, at) {
     btAddress: phone.btAddress ?? null,
     line: phone.line ?? null,
     signing,
+    wdaTransport,
     paused: Boolean(phone.paused),
     usb: {
       connected: false,
@@ -83,6 +85,7 @@ function phoneStateFromConfig(phone, at) {
     },
     battery: null,
     wifiIp: null,
+    wdaHostResolved: null,
     wda: {
       state: wdaState,
       since: at,
@@ -91,6 +94,8 @@ function phoneStateFromConfig(phone, at) {
       lastReadyAt: null,
       wdaPort: phone.wdaPort ?? null,
       mjpegPort: phone.mjpegPort ?? null,
+      transport: wdaTransport,
+      ...(wdaTransport === "wifi" ? { host: phone.wdaHost ?? null } : {}),
     },
     resign: null,
     smsSync: {

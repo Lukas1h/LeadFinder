@@ -40,6 +40,26 @@
       "bundleId": "com.facebook.WebDriverAgentRunner.xctrunner",
       "wdaPort": 8100,
       "mjpegPort": 9100,
+      "wdaTransport": "usb",
+      "wdaHost": null,
+      "wdaRemotePort": 8100,
+      "mjpegRemotePort": 9100,
+      "paused": false
+    },
+    {
+      "id": "iphone-6s-plus",
+      "label": "iPhone 6s Plus",
+      "udid": "00008020-001A2B3C4D5E6F70",
+      "btAddress": null,
+      "line": null,
+      "signing": "trollstore",
+      "bundleId": "com.facebook.WebDriverAgentRunner.xctrunner",
+      "wdaPort": 8102,
+      "mjpegPort": 9102,
+      "wdaTransport": "wifi",
+      "wdaHost": "192.168.1.39",
+      "wdaRemotePort": 8100,
+      "mjpegRemotePort": 9100,
       "paused": false
     }
   ]

@@ -326,6 +326,17 @@ export function createServer(ctx, { actions = {} } = {}) {
         return sendJson(res, 200, ctx.state ?? {});
       }
 
+      // GET /p/:id/ → that phone's own WebDriverAgent control page (web/control.html;
+      // LeadFinder's "Control phone" button). Its relative URLs hit the proxies above.
+      const controlMatch = pathname.match(/^\/p\/([^/]+)(\/?)$/);
+      if (controlMatch) {
+        if (!controlMatch[2]) {
+          res.writeHead(301, { Location: `${pathname}/${url.search}` });
+          return res.end();
+        }
+        return serveStatic(res, "control.html", method);
+      }
+
       if (pathname === "/") return serveStatic(res, "index.html", method);
       if (pathname === "/index.html" || pathname === "/app.js" || pathname === "/style.css") {
         return serveStatic(res, pathname.slice(1), method);

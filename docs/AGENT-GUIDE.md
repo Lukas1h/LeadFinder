@@ -1220,11 +1220,15 @@ or test-send to an agent without his explicit ask).
   and 13:00 PT from `cron/imessage-lines` (2-hour dedupe per reason; per line
   for `health_hold`), after every early-stop hold (`checkLineHealth` →
   `health_hold`, held line only), and on demand (`POST
-  /api/deliverability/v1/run`, bearer CRON_SECRET). The same cron settles
+  /api/deliverability/v1/run`, bearer CRON_SECRET; or the line card's
+  "Check delivery" button on /server, which runs from that line only, at any
+  hour, skipping the 2-hour dedupe — the one-click check for a new line).
+  Check texts ignore send windows, pause and pacing on both the server and
+  the bridges. A run holds at most 30 texts. The same cron settles
   rows: received when the code shows up inbound on the receiving line
   (`imessage_messages`) or at Twilio (`POST /api/deliverability/v1/twilio?k=`
   `TWILIO_HOOK_SECRET`), missing 15 min after sent, not_sent if the bridge
-  never took it in 20 min (row cancelled). Verdict per sender line
+  never took it within 20 min of its `send_after` (row cancelled). Verdict per sender line
   (`verdict.ts`): none of its texts arrived, or its Twilio text missing →
   send fail; none of the texts to it arrived → receive fail; either holds the
   line until the next day's window + push "{market} texts not arriving";
@@ -1359,7 +1363,9 @@ or test-send to an agent without his explicit ask).
   supervisor.** Spec: `bridge/hub/SPEC.md`. A Node LaunchAgent
   `com.leadfinder.phonehub` on `imac-server` (user `lukashahn`, config
   `~/.leadfinder-hub/config.json`) that, per USB iPhone: keeps WebDriverAgent
-  plus its usbmux forwards up (USB only, no Wi-Fi mode; restart with backoff),
+  plus its usbmux forwards up (restart with backoff; a phone with
+  `wdaTransport: "wifi"` + `wdaHost` instead gets in-process TCP forwards to
+  its own WDA over Wi-Fi — see "Wi-Fi phones" in SPEC.md, since 2026-12-26),
   re-signs and reinstalls free-Apple-ID WebDriverAgent builds nightly at 01:00
   (plumesign + rcodesign), reads battery over USB, checks the Bluetooth link
   (`btctl`) and each line's MAP link (map-bridge ≥ map-1.3.0 writes
@@ -1377,8 +1383,13 @@ or test-send to an agent without his explicit ask).
   `phone-hub`, once per occurrence (6 h per key). **Phones ↔ markets:**
   `phones.line_id` is the number the phone carries and the line's
   `market_key` its market; both are set from the phone cards on /server
-  (`app/server/actions.ts`). The card's Control phone button opens the hub
-  dashboard at `#<phone id>`. Since 2026-12-14 the dashboard is also the
+  (`app/server/actions.ts`). A hub phone is matched to its `phones` row by
+  id, else by udid (a phone adopted on /server has a random id while the hub
+  config names it, e.g. `iphone-6s-plus`). The card's Control phone button
+  opens that phone's own WebDriverAgent page on the hub, `/p/<hub phone
+  id>/` (`bridge/hub/web/control.html`: live screen, tap/swipe/type, Home,
+  Lock), not the all-phones dashboard. Line cards on /server are titled
+  "Hahn Media <line label> · <iPhone model>". Since 2026-12-14 the dashboard is also the
   office wall display (monochrome, iOS 6-style flip tiles and dot-matrix
   clock/ticker; the iMac runs it full screen in `HubDisplay.app`,
   `bridge/hub/kiosk/`): one panel per line with the live screen and only

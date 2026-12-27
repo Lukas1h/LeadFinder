@@ -171,6 +171,9 @@ async function runResign(ctx, phoneId, options) {
   const cfgPhone = configPhone(ctx, phoneId);
   const phone = phoneState(ctx.state, phoneId);
   if (!cfgPhone || !phone) return { ok: false, error: "unknown phone" };
+  if (isWifiPhone(ctx, phoneId)) {
+    return { ok: false, error: "Wi-Fi phone: needs USB" };
+  }
   if ((cfgPhone.signing ?? phone.signing) !== "free-apple-id") {
     return { ok: false, error: "phone is not signed with a free Apple ID" };
   }
@@ -600,6 +603,7 @@ export function createResignScheduler(ctx) {
       // phones that are paused or unplugged.
       for (const phone of ctx.state?.phones ?? []) {
         if (phone.signing !== "free-apple-id") continue;
+        if (isWifiPhone(ctx, phone.id)) continue;
         await maybeAlertProfileExpiring(
           ctx,
           phone.id,
@@ -610,6 +614,7 @@ export function createResignScheduler(ctx) {
 
       for (const phone of ctx.state?.phones ?? []) {
         if (phone.signing !== "free-apple-id" || phone.paused) continue;
+        if (isWifiPhone(ctx, phone.id)) continue;
         if (isQueued(ctx, phone.id)) continue;
 
         const lastAt = phone.resign?.lastAt ? Date.parse(phone.resign.lastAt) : NaN;
@@ -670,6 +675,13 @@ function resignHour(ctx) {
 function configPhone(ctx, phoneId) {
   const phones = Array.isArray(ctx?.config?.phones) ? ctx.config.phones : [];
   return phones.find((phone) => phone.id === phoneId);
+}
+
+function isWifiPhone(ctx, phoneId) {
+  const cfgPhone = configPhone(ctx, phoneId);
+  if (cfgPhone?.wdaTransport === "wifi") return true;
+  const phone = phoneState(ctx.state, phoneId);
+  return phone?.wdaTransport === "wifi";
 }
 
 function requireConfig(ctx, key) {

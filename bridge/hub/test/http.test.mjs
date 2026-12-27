@@ -60,6 +60,7 @@ before(async () => {
   webDir = path.join(root, "web");
   await mkdir(path.join(webDir, "sub"), { recursive: true });
   await writeFile(path.join(webDir, "index.html"), "<!doctype html><h1>dashboard</h1>");
+  await writeFile(path.join(webDir, "control.html"), "<!doctype html><b>control</b>");
   await writeFile(path.join(webDir, "app.js"), "export const dashboard = true;\n");
   await writeFile(path.join(webDir, "sub", "x.css"), "body{color:red}\n");
   await writeFile(path.join(root, "hub-http-secret.txt"), "top secret\n");
@@ -166,6 +167,15 @@ test("static files come from web/ and index.html is served at /", async () => {
   const css = await request(port, { path: "/web/sub/x.css" });
   assert.equal(css.status, 200);
   assert.match(css.headers["content-type"], /text\/css/);
+});
+
+test("/p/:id/ serves the single-phone control page; /p/:id redirects to it", async () => {
+  const page = await request(port, { path: "/p/phone-1/" });
+  assert.equal(page.status, 200);
+  assert.match(String(page.body), /control/);
+  const bare = await request(port, { path: "/p/phone-1" });
+  assert.equal(bare.status, 301);
+  assert.equal(bare.headers.location, "/p/phone-1/");
 });
 
 test("directory traversal never leaves web/", async () => {

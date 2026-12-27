@@ -337,6 +337,7 @@ async function performSmsSync(ctx, phoneId, options = {}) {
   let collected = null;
   let checkError = null;
   try {
+    if (isWifiPhone(ctx, phoneId)) throw new SmsSyncError("Wi-Fi phone: needs USB");
     if (!phone.usb?.connected) throw new SmsSyncError("phone is not plugged in");
     collected = await collectMessages(ctx, cfgPhone, since);
   } catch (err) {
@@ -640,6 +641,7 @@ export function createSmsSyncScheduler(ctx) {
           pending.delete(phone.id);
           continue;
         }
+        if (isWifiPhone(ctx, phone.id)) continue;
         if (!phone.usb?.connected) continue;
         pending.delete(phone.id);
         if (smsSyncBusy(ctx, phone.id)) continue;
@@ -654,6 +656,7 @@ export function createSmsSyncScheduler(ctx) {
     const cfgPhone = configPhone(ctx, phoneId);
     const phone = phoneState(ctx.state, phoneId);
     if (!cfgPhone || !phone) return { ok: false, error: "unknown phone" };
+    if (isWifiPhone(ctx, phoneId)) return { ok: false, error: "Wi-Fi phone: needs USB" };
     if (!phone.usb?.connected) return { ok: false, error: "phone is not plugged in" };
     if (smsSyncBusy(ctx, phoneId)) return { ok: true, started: true };
     runSmsSync(ctx, phoneId, { reason: "manual" }).catch((err) => {
@@ -680,6 +683,13 @@ function smsSyncHour(ctx) {
 function configPhone(ctx, phoneId) {
   const phones = Array.isArray(ctx?.config?.phones) ? ctx.config.phones : [];
   return phones.find((phone) => phone.id === phoneId);
+}
+
+function isWifiPhone(ctx, phoneId) {
+  const cfgPhone = configPhone(ctx, phoneId);
+  if (cfgPhone?.wdaTransport === "wifi") return true;
+  const phone = phoneState(ctx.state, phoneId);
+  return phone?.wdaTransport === "wifi";
 }
 
 function nowDate(ctx) {

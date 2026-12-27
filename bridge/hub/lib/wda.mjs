@@ -6,14 +6,25 @@
 // resign.mjs for an immediate re-sign when the runner log shows an expired or
 // untrusted signing profile.
 //
+// Wi-Fi phones (`wdaTransport: "wifi"`, TrollStore WDA started on the phone)
+// skip all pymobiledevice3 children: instead two in-process TCP forwards map
+// 127.0.0.1:<wdaPort>/<mjpegPort> to <wdaHost>:<wdaRemotePort>/<mjpegRemotePort>.
+// Their health check is the same local /status poll; without backoff, the
+// state is "starting" for 90 s after the forwards came up, then "down". When
+// the configured wdaHost is an IPv4 address and health has failed 3 checks in
+// a row, the supervisor tries a one-shot /24 rediscovery at most every 10 min.
+//
 // Every dependency is injected through ctx (run, fetch, Supervised, resign,
-// now) so the state machine is testable on a Mac with no phones.
+// createTcpForward, saveConfig, now) so the state machine is testable on a
+// Mac with no phones.
 
 import { open } from "node:fs/promises";
+import { isIPv4 } from "node:net";
 import path from "node:path";
 
 import { Supervised as DefaultSupervised } from "./proc.mjs";
 import { hubPaths, phoneState, setWda } from "./state.mjs";
+import { createTcpForward as defaultCreateTcpForward } from "./tcpforward.mjs";
 
 const HEALTH_TIMEOUT_MS = 5_000;
 const HEALTH_FAILS_TO_RESTART = 3;
@@ -24,6 +35,12 @@ const RESTART_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
 const RESIGN_REQUEST_COOLDOWN_MS = 6 * 60 * 60_000;
 const LOG_TAIL_BYTES = 64 * 1024;
 const MOUNT_TIMEOUT_MS = 2 * 60_000;
+const WIFI_REDISCOVERY_FAILS = 3;
+const WIFI_REDISCOVERY_INTERVAL_MS = 10 * 60_000;
+const WIFI_PROBE_TIMEOUT_MS = 1_500;
+const WIFI_PROBE_CONCURRENCY = 32;
+const DEFAULT_WDA_REMOTE_PORT = 8100;
+const DEFAULT_MJPEG_REMOTE_PORT = 9100;
 /** Texts that mean the installed WDA profile is unusable. */
 export const SIGNING_ERROR_PATTERNS = [
   "profile has not been explicitly trusted",
@@ -54,6 +71,38 @@ export function parseIosMajor(version) {
   return match ? Number(match[1]) : null;
 }
 
+function validPort(value) {
+  const port = Number(value);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+}
+
+function portOrDefault(value, fallback) {
+  return validPort(value) ?? fallback;
+}
+
+async function probeWifiReady(fetchImpl, url, timeoutMs) {
+  let timer = null;
+  try {
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ready: false }), timeoutMs);
+    });
+    const signal =
+      typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined;
+    const attempt = (async () => {
+      const response = await fetchImpl(url, { signal });
+      if (response?.ok === false) return { ready: false };
+      const body = await response?.json?.();
+      return { ready: body?.value?.ready === true };
+    })();
+    const result = await Promise.race([attempt, timeout]);
+    return result?.ready === true;
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function readTail(file, maxBytes) {
   let handle;
   try {
@@ -76,6 +125,7 @@ class WdaSupervisor {
     this.ctx = ctx;
     this.phoneId = phoneId;
     this.children = null;
+    this.forwards = null;
     this.ticking = false;
     this.failures = 0;
     this.startedAt = null;
@@ -88,6 +138,8 @@ class WdaSupervisor {
     this.mounted = false;
     this.lastError = null;
     this.downAlertRaised = false;
+    this.lastRediscoveryAt = null;
+    this.wifiTargetHost = null;
   }
 
   get isBusy() {
@@ -115,6 +167,7 @@ class WdaSupervisor {
     this.nextStartAt = 0;
     this.phaseStartAt = null;
     await this.#stopChildren(`restart: ${reason}`);
+    await this.#stopForwards(`restart: ${reason}`);
     this.#info(`restart requested (${reason})`);
     await this.tick();
     return { ok: true };
@@ -122,12 +175,14 @@ class WdaSupervisor {
 
   async stop() {
     await this.#stopChildren("stop");
+    await this.#stopForwards("stop");
   }
 
   async #tickOnce() {
     const phone = phoneState(this.ctx.state, this.phoneId);
     if (!phone) {
       await this.#stopChildren("phone removed from config");
+      await this.#stopForwards("phone removed from config");
       return;
     }
     const now = this.#now();
@@ -139,6 +194,7 @@ class WdaSupervisor {
   async #route(phone, now) {
     if (phone.paused) {
       await this.#stopChildren("paused");
+      await this.#stopForwards("paused");
       this.notReadySince = null;
       this.#setState("paused");
       await this.#clearDown();
@@ -147,10 +203,15 @@ class WdaSupervisor {
 
     if (phone.signing === "none") {
       await this.#stopChildren("signing is none");
+      await this.#stopForwards("signing is none");
       this.notReadySince = null;
       this.#setState("disabled");
       await this.#clearDown();
       return false;
+    }
+
+    if (this.#isWifi()) {
+      return this.#routeWifi(phone, now);
     }
 
     if (!phone.usb?.connected) {
@@ -187,6 +248,233 @@ class WdaSupervisor {
 
     await this.#checkSigningLog(phone, now);
     return true;
+  }
+
+  /** Wi-Fi phone: no pymobiledevice3 children, just two in-process forwards. */
+  async #routeWifi(phone, now) {
+    const cfg = this.#configPhone();
+    const configError = this.#wifiConfigError(cfg);
+    if (configError) {
+      await this.#stopForwards("invalid config");
+      this.lastError = configError;
+      this.#setState("down", { lastError: configError });
+      return true;
+    }
+
+    // Re-signing never applies to Wi-Fi phones (TrollStore WDA is started on
+    // the phone), so ctx.resign.isResigning is intentionally ignored here.
+    await this.#ensureForwards(cfg, phone, now);
+
+    const status = await this.#probeLocalStatus(Number(cfg.wdaPort));
+    if (status.ready) {
+      this.failures = 0;
+      this.lastError = null;
+      this.#setState("ready", { lastError: null, lastReadyAt: new Date(now).toISOString() });
+      if (status.wifiIp) phone.wifiIp = status.wifiIp;
+      await this.#clearDown();
+      return true;
+    }
+
+    this.failures++;
+    this.lastError = status.error;
+
+    const host = String(cfg.wdaHost ?? "").trim();
+    if (
+      this.failures >= WIFI_REDISCOVERY_FAILS &&
+      isIPv4(host) &&
+      (this.lastRediscoveryAt === null ||
+        now - this.lastRediscoveryAt >= WIFI_REDISCOVERY_INTERVAL_MS)
+    ) {
+      this.lastRediscoveryAt = now;
+      await this.#rediscoverWifiHost(cfg, phone);
+    }
+
+    this.#updatePhase(now, status.error);
+    return true;
+  }
+
+  async #ensureForwards(cfg, phone, now) {
+    const targetHost = this.#currentWifiHost(cfg, phone);
+    if (!this.forwards) {
+      this.forwards = { wda: null, mjpeg: null };
+      this.phaseStartAt = now;
+      this.failures = 0;
+    }
+
+    for (const kind of ["wda", "mjpeg"]) {
+      const existing = this.forwards[kind];
+      if (existing && existing.running !== false) continue;
+      if (existing) {
+        this.#warn(`wifi ${kind} forward stopped; recreating`);
+        try {
+          await existing.stop?.();
+        } catch {
+          // already stopped
+        }
+      }
+
+      const listenPort = kind === "wda" ? Number(cfg.wdaPort) : Number(cfg.mjpegPort);
+      const targetPort =
+        kind === "wda"
+          ? portOrDefault(cfg.wdaRemotePort, DEFAULT_WDA_REMOTE_PORT)
+          : portOrDefault(cfg.mjpegRemotePort, DEFAULT_MJPEG_REMOTE_PORT);
+      const factory = this.ctx.createTcpForward ?? defaultCreateTcpForward;
+      let forward;
+      try {
+        forward = factory({
+          listenHost: "127.0.0.1",
+          listenPort,
+          targetHost,
+          targetPort,
+          log: this.ctx.log,
+          name: `${this.phoneId}-${kind}-forward`,
+        });
+      } catch (err) {
+        this.#warn(`cannot create wifi ${kind} forward: ${err?.message ?? err}`);
+        this.forwards[kind] = null;
+        continue;
+      }
+      if (!forward) continue;
+      this.forwards[kind] = forward;
+      try {
+        await forward.start();
+        this.#info(
+          `wifi ${kind} forward up: 127.0.0.1:${listenPort} -> ${targetHost}:${targetPort}`,
+        );
+      } catch (err) {
+        const message = err?.message ?? String(err);
+        this.lastError = `cannot start wifi ${kind} forward: ${message}`;
+        this.#warn(this.lastError);
+      }
+    }
+  }
+
+  async #rediscoverWifiHost(cfg, phone) {
+    const host = String(cfg?.wdaHost ?? "").trim();
+    if (!isIPv4(host)) return null;
+    const prefix = host.split(".").slice(0, 3).join(".");
+    const remotePort = portOrDefault(cfg.wdaRemotePort, DEFAULT_WDA_REMOTE_PORT);
+    const otherIps = new Set();
+    for (const other of this.ctx.state?.phones ?? []) {
+      if (!other || other.id === this.phoneId) continue;
+      if (typeof other.wifiIp === "string" && other.wifiIp.trim()) {
+        otherIps.add(other.wifiIp.trim());
+      }
+    }
+
+    const fetchImpl = this.ctx.fetch ?? globalThis.fetch;
+    const found = [];
+    let next = 1;
+    const worker = async () => {
+      for (;;) {
+        const n = next;
+        next += 1;
+        if (n > 254) return;
+        const ip = `${prefix}.${n}`;
+        if (
+          await probeWifiReady(
+            fetchImpl,
+            `http://${ip}:${remotePort}/status`,
+            WIFI_PROBE_TIMEOUT_MS,
+          )
+        ) {
+          found.push(ip);
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(WIFI_PROBE_CONCURRENCY, 254) }, () => worker()),
+    );
+
+    const candidates = [...new Set(found)].filter((ip) => !otherIps.has(ip));
+    if (candidates.length === 1) {
+      const candidate = candidates[0];
+      this.#info(`wifi host rediscovered: ${host} -> ${candidate}`);
+      this.#useWifiTarget(candidate, cfg, phone);
+      if (typeof this.ctx.saveConfig === "function") {
+        try {
+          await this.ctx.saveConfig(this.ctx.config);
+        } catch (err) {
+          this.#warn(`cannot save config after wifi rediscovery: ${err?.message ?? err}`);
+        }
+      }
+      return candidate;
+    }
+    if (candidates.length === 0) {
+      this.#warn(
+        `wifi host rediscovery found no ready phone on ${prefix}.1-254:${remotePort}; keeping ${host}`,
+      );
+    } else {
+      this.#warn(
+        `wifi host rediscovery found ${candidates.length} ready hosts (${candidates.join(", ")}); keeping ${host}`,
+      );
+    }
+    return null;
+  }
+
+  #useWifiTarget(host, cfg, phone) {
+    this.wifiTargetHost = host;
+    if (phone) phone.wdaHostResolved = host;
+    if (cfg) cfg.wdaHost = host;
+    for (const forward of [this.forwards?.wda, this.forwards?.mjpeg]) {
+      try {
+        forward?.setTarget?.(host);
+      } catch (err) {
+        this.#warn(`setTarget failed: ${err?.message ?? err}`);
+      }
+    }
+  }
+
+  #currentWifiHost(cfg, phone) {
+    const resolved =
+      typeof phone?.wdaHostResolved === "string" && phone.wdaHostResolved.trim()
+        ? phone.wdaHostResolved.trim()
+        : "";
+    const host = resolved || (typeof cfg?.wdaHost === "string" ? cfg.wdaHost.trim() : "");
+    if (host) this.wifiTargetHost = host;
+    return host;
+  }
+
+  #wifiConfigError(cfg) {
+    if (!cfg) return "phone removed from config";
+    const host = typeof cfg.wdaHost === "string" ? cfg.wdaHost.trim() : "";
+    if (!host) return "phone is missing wdaHost in config";
+    if (!validPort(cfg.wdaPort) || !validPort(cfg.mjpegPort)) {
+      return "phone is missing wdaPort/mjpegPort in config";
+    }
+    return null;
+  }
+
+  async #probeLocalStatus(port) {
+    let error = "no wdaPort";
+    let wifiIp = null;
+    let ready = false;
+
+    if (Number.isFinite(port)) {
+      try {
+        const fetchImpl = this.ctx.fetch ?? globalThis.fetch;
+        const signal =
+          typeof AbortSignal?.timeout === "function"
+            ? AbortSignal.timeout(HEALTH_TIMEOUT_MS)
+            : undefined;
+        const response = await fetchImpl(`http://127.0.0.1:${port}/status`, { signal });
+        if (response?.ok) {
+          const body = await response.json();
+          const value = body?.value;
+          if (value?.ready === true) {
+            ready = true;
+            wifiIp = typeof value?.ios?.ip === "string" ? value.ios.ip : null;
+          } else {
+            error = "status not ready";
+          }
+        } else {
+          error = `HTTP ${response?.status ?? "error"}`;
+        }
+      } catch (err) {
+        error = err?.message ?? String(err);
+      }
+    }
+    return { ready, wifiIp, error };
   }
 
   async #start(now) {
@@ -283,34 +571,7 @@ class WdaSupervisor {
   async #healthCheck(phone, now) {
     const cfg = this.#configPhone();
     const port = Number(cfg?.wdaPort);
-    let error = "no wdaPort";
-    let wifiIp = null;
-    let ready = false;
-
-    if (Number.isFinite(port)) {
-      try {
-        const fetchImpl = this.ctx.fetch ?? globalThis.fetch;
-        const signal =
-          typeof AbortSignal?.timeout === "function"
-            ? AbortSignal.timeout(HEALTH_TIMEOUT_MS)
-            : undefined;
-        const response = await fetchImpl(`http://127.0.0.1:${port}/status`, { signal });
-        if (response?.ok) {
-          const body = await response.json();
-          const value = body?.value;
-          if (value?.ready === true) {
-            ready = true;
-            wifiIp = typeof value?.ios?.ip === "string" ? value.ios.ip : null;
-          } else {
-            error = "status not ready";
-          }
-        } else {
-          error = `HTTP ${response?.status ?? "error"}`;
-        }
-      } catch (err) {
-        error = err?.message ?? String(err);
-      }
-    }
+    const { ready, wifiIp, error } = await this.#probeLocalStatus(port);
 
     if (ready) {
       this.failures = 0;
@@ -359,6 +620,7 @@ class WdaSupervisor {
 
   /** One full-file read per tick would grow with the log, so only the tail. */
   async #checkSigningLog(phone, now) {
+    if (this.#isWifi()) return;
     if (phone.signing !== "free-apple-id") return;
     if (phone.wda?.state === "ready") return;
     if (typeof this.ctx.resign?.requestResign !== "function") return;
@@ -391,7 +653,10 @@ class WdaSupervisor {
 
     this.downAlertRaised = true;
     const detail = phone.wda?.lastError ? `: ${phone.wda.lastError}` : "";
-    const body = `not ready for 10 min (${phone.wda?.state ?? "unknown"}${detail})`;
+    const status = `${phone.wda?.state ?? "unknown"}${detail}`;
+    const body = this.#isWifi()
+      ? `Wi-Fi phone: not ready for 10 min (${status}); reopen WDA on the phone (TrollStore app)`
+      : `not ready for 10 min (${status})`;
     this.#warn(`raising wda-down alert: ${body}`);
     try {
       await this.ctx.alert?.(`wda-down:${this.phoneId}`, {
@@ -441,6 +706,19 @@ class WdaSupervisor {
     await Promise.allSettled(stops);
   }
 
+  async #stopForwards(reason) {
+    const forwards = this.forwards;
+    this.forwards = null;
+    if (!forwards) return;
+    this.phaseStartAt = null;
+    this.failures = 0;
+    this.#info(`stopping wifi forwards (${reason})`);
+    const stops = [forwards.wda, forwards.mjpeg]
+      .filter(Boolean)
+      .map((forward) => Promise.resolve().then(() => forward.stop?.()));
+    await Promise.allSettled(stops);
+  }
+
   #allRunning() {
     const children = this.children;
     return Boolean(children?.runner?.running && children?.wda?.running && children?.mjpeg?.running);
@@ -455,14 +733,28 @@ class WdaSupervisor {
 
   #setState(state, extra = {}) {
     const cfg = this.#configPhone();
-    setWda(this.ctx.state, this.phoneId, {
+    const phone = phoneState(this.ctx.state, this.phoneId);
+    const transport = this.#isWifi() ? "wifi" : "usb";
+    const patch = {
       state,
       since: new Date(this.#now()).toISOString(),
       wdaPort: cfg?.wdaPort ?? null,
       mjpegPort: cfg?.mjpegPort ?? null,
       restarts24h: this.#restarts24h(),
       ...extra,
-    });
+      transport,
+    };
+    if (transport === "wifi") patch.host = this.#currentWifiHost(cfg, phone);
+    setWda(this.ctx.state, this.phoneId, patch);
+  }
+
+  #isWifi() {
+    const cfg = this.#configPhone();
+    if (cfg && (cfg.wdaTransport === "wifi" || cfg.wdaTransport === "usb")) {
+      return cfg.wdaTransport === "wifi";
+    }
+    const phone = phoneState(this.ctx.state, this.phoneId);
+    return phone?.wdaTransport === "wifi";
   }
 
   #restarts24h() {

@@ -11,9 +11,11 @@ separate processes so a hub bug can never stop or double a send. The hub only
 watches them and can restart them (`launchctl kickstart -k`).
 
 Design rules:
-- **USB only.** Every phone is on a USB cable. No Wi-Fi / RemotePairing mode,
-  no `tcpfwd.py`, no remembered Wi-Fi IPs for control. (The phone's Wi-Fi IP is
-  still shown, read from WDA `/status`, for information only.)
+- **USB by default; Wi-Fi only when configured.** Phones are on a USB cable
+  unless their config sets `wdaTransport: "wifi"` (a jailbroken/TrollStore WDA
+  started on the phone itself — see "Wi-Fi phones" below). No RemotePairing
+  mode, no `tcpfwd.py`, no remembered Wi-Fi IPs for USB phones. (Every phone's
+  Wi-Fi IP is still shown, read from WDA `/status`.)
 - Node ≥ 18, **no npm dependencies** (same as `bridge/imessage`), ESM `.mjs`.
   Runs with the bundled node at `~/leadfinder-bridge/node/bin/node`.
 - Every external command goes through `lib/proc.mjs` (timeouts, no shell).
@@ -107,6 +109,56 @@ bridge/hub/
   the dashboard's "Adopt" posts `{id,label,signing,bundleId}` and the hub
   appends it with the next free ports (wdaPort from 8100 up, mjpegPort =
   wdaPort + 1000).
+
+## Wi-Fi phones
+
+A phone can opt out of USB WDA management with per-phone config fields:
+
+```json
+{
+  "id": "iphone-6s-plus", "signing": "trollstore",
+  "wdaPort": 8102, "mjpegPort": 9102,
+  "wdaTransport": "wifi",
+  "wdaHost": "192.168.1.39",
+  "wdaRemotePort": 8100, "mjpegRemotePort": 9100
+}
+```
+
+- `wdaTransport` is `"usb"` (default) or `"wifi"`. `wdaHost` (IPv4 or
+  hostname) is required for `"wifi"` and `null` for USB. `wdaRemotePort`
+  (default 8100) and `mjpegRemotePort` (default 9100) are the ports on the
+  phone. `wdaPort`/`mjpegPort` stay the local ports and are required too.
+  `saveConfig()` writes all of these back (adopt/pause do).
+- `wda.mjs` does not require USB and never starts the pymobiledevice3 runner,
+  mounter or usbmux forwards for a Wi-Fi phone (TrollStore starts WDA on the
+  phone; the hub cannot relaunch it). Instead it keeps two in-process TCP
+  forwards up via `lib/tcpforward.mjs`: `127.0.0.1:<wdaPort> ->
+  <wdaHost>:<wdaRemotePort>` and `127.0.0.1:<mjpegPort> ->
+  <wdaHost>:<mjpegRemotePort>`. The HTTP proxy, MJPEG stream and screenshot
+  module therefore keep talking to `127.0.0.1` unchanged. `ctx.createTcpForward`
+  injects the factory for tests.
+- Health is the usual `GET http://127.0.0.1:<wdaPort>/status` (`value.ready ===
+  true`). Ready → `"ready"` (plus `wifiIp` from `value.ios.ip`); not ready →
+  `"starting"` for the first 90 s after the forwards came up, then `"down"`
+  with `lastError`. There is no restart/backoff of WDA itself: a stopped
+  forward is simply re-created. `paused` and `signing: "none"` behave as for
+  USB; re-signing never applies. The state passed to `setWda` carries
+  `transport: "usb" | "wifi"` and, for Wi-Fi, `host` (the current target host).
+- The 10-minute `wda-down` alert is kept; for Wi-Fi its body says it is a
+  Wi-Fi phone and WDA must be reopened on the phone (TrollStore app).
+- **IP drift:** when `wdaHost` is an IPv4 address and the phone has been
+  not-ready for 3 consecutive checks, at most every 10 minutes the supervisor
+  probes `http://<a.b.c>.1-254:<wdaRemotePort>/status` on the same /24
+  (concurrency ≤ 32, 1.5 s timeout, `ctx.fetch`). Hosts answering
+  `value.ready === true` are kept, minus any IP equal to another configured
+  phone's current `state.phones[*].wifiIp`. Exactly one candidate → the
+  forwards' target is switched (`setTarget`), `phone.wdaHostResolved` is set in
+  state, the config's `wdaHost` is updated and saved via `ctx.saveConfig`, and
+  the change is logged at info. Zero or multiple → warn and do nothing.
+- `smssync.mjs` and `resign.mjs` need USB: a Wi-Fi phone is skipped/refused with
+  `Wi-Fi phone: needs USB` (never re-signed). `screenshot.mjs` only gates on
+  `wda.state === "ready"`, so it works through the forward. `hub.mjs`
+  `pollUsbOnce` is unchanged; `state.mjs` seeds `wdaTransport` per phone.
 
 ## Shared state (`lib/state.mjs`) — also the dashboard's `/api/state` body
 
