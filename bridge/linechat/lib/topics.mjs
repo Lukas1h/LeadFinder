@@ -1,15 +1,14 @@
-// Opener topics: weather descriptions/summaries, Google News RSS parsing,
-// no-repeat rotation and opener history helpers.
+// Opener topics: weather descriptions/summaries, no-repeat rotation and
+// opener history helpers. Only topics the model can actually discuss are used
+// (weather and fun facts) — no news headlines, which are headline-only and
+// can't be followed up on.
 
-export const TOPIC_KINDS = ["weather", "news", "fact"];
+export const TOPIC_KINDS = ["weather", "fact"];
 export const OPENERS_HISTORY_LIMIT = 60;
 export const FACTS_HISTORY_LIMIT = 15;
 
 export const OPEN_METEO_URL =
   "https://api.open-meteo.com/v1/forecast?latitude=43.2165&longitude=-123.3417&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FLos_Angeles&forecast_days=1";
-
-export const GOOGLE_NEWS_RSS_URL =
-  "https://news.google.com/rss/search?q=Roseburg+Oregon+when:14d&hl=en-US&gl=US&ceid=US:en";
 
 export const WEATHER_CODES = {
   0: "clear",
@@ -81,97 +80,9 @@ export function summarizeWeather(data) {
   return `Roseburg right now: ${now.join(", ")}. Forecast for the day: ${today.join(", ")}`;
 }
 
-export function decodeXmlEntities(s) {
-  return String(s ?? "")
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
-      const cp = parseInt(hex, 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
-    })
-    .replace(/&#(\d+);/g, (_, dec) => {
-      const cp = parseInt(dec, 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
-    })
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-}
-
-function cleanHeadline(raw) {
-  let title = decodeXmlEntities(String(raw ?? "").trim());
-  title = title.replace(/\s+/g, " ").trim();
-  // Drop Google News' trailing " - Source".
-  const idx = title.lastIndexOf(" - ");
-  if (idx > 0) title = title.slice(0, idx).trim();
-  return title;
-}
-
-/** Parse RSS <item><title>...</title><pubDate>...</pubDate></item> entries. */
-export function parseRssItems(xml) {
-  const text = String(xml ?? "");
-  const itemRe = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
-  const items = [];
-  let m;
-  while ((m = itemRe.exec(text)) !== null) {
-    const block = m[1];
-    const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(block);
-    if (!titleMatch) continue;
-    const title = cleanHeadline(titleMatch[1]);
-    if (!title) continue;
-    const dateMatch = /<pubDate\b[^>]*>([\s\S]*?)<\/pubDate>/i.exec(block);
-    const pubDate = dateMatch ? decodeXmlEntities(dateMatch[1]).trim() : null;
-    const ts = pubDate ? Date.parse(pubDate) : NaN;
-    items.push({ title, pubDate, ts: Number.isNaN(ts) ? null : ts });
-  }
-  return items;
-}
-
-export function parseRssHeadlines(xml) {
-  return parseRssItems(xml).map((i) => i.title);
-}
-
-/**
- * Headlines a friendly text should never be about (deaths, crime, accidents),
- * or that aren't really news (game schedules "X @ Roseburg", job boards,
- * listings, video pages).
- */
-const UNFIT_HEADLINE =
-  /obituar|\bdie[ds]?\b|\bdeath|\bdead\b|killed|murder|homicide|shoot|stabb|arrest|charged|sentenc|prison|jail|suspect|police|sheriff|crash|fatal|overdose|abuse|assault|missing|\bfire\b|varsity|\s@\s|\bvs\.?\b|jobs?\b|hiring|careers?|for sale|real estate|listing|videos?\b|photos?\b|weather|forecast|drown|injur|hospital|election|candidate|mayor|council|ballot|homeless|camping|judge|court|lawsuit|sues?\b|flock cameras|closes|layoff|cancer|tribe|accus|beat(en|ing)?\b|schedule|\(OR\)|basketball|baseball|football|softball|volleyball|wrestl/i;
-/** Only fresh news: older headlines read oddly as "saw this today". */
-export const NEWS_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
-
-/** A headline worth texting a friend about: not grim, not a listing, a real sentence. */
-export function isFitHeadline(title) {
-  const t = String(title ?? "").trim();
-  return t.split(/\s+/).length >= 5 && !UNFIT_HEADLINE.test(t);
-}
-
-/** Newest fit headline that is not in `used`; returns null if none. */
-export function pickNewsHeadline(xml, used = [], nowMs = Date.now()) {
-  const usedSet = used instanceof Set ? used : new Set(Array.isArray(used) ? used : []);
-  const items = parseRssItems(xml).filter(
-    (it) => !usedSet.has(it.title) && isFitHeadline(it.title) && it.ts != null && nowMs - it.ts <= NEWS_MAX_AGE_MS,
-  );
-  if (items.length === 0) return null;
-  const withDates = items.filter((it) => it.ts != null);
-  if (withDates.length === items.length) {
-    // Stable newest-first sort; ties keep document order.
-    items
-      .map((it, index) => ({ it, index }))
-      .sort((a, b) => (b.it.ts - a.it.ts) || (a.index - b.index))
-      .forEach((x, i) => {
-        items[i] = x.it;
-      });
-  }
-  return items[0].title;
-}
-
 /**
  * Rotate topic kinds so the same kind is never used twice in a row.
- * Cycles weather -> news -> fact -> weather, skipping unavailable kinds.
+ * Alternates weather and fact, skipping unavailable kinds.
  */
 export function pickTopicKind({ lastKind = null, allowedKinds = TOPIC_KINDS } = {}) {
   const allowed = new Set(
@@ -188,19 +99,12 @@ export function pickTopicKind({ lastKind = null, allowedKinds = TOPIC_KINDS } = 
   return null;
 }
 
-/** Choose a topic kind respecting rotation, weather once/day, and news availability. */
-export function chooseTopicKind({
-  lastKind = null,
-  targetKey = null,
-  day = null,
-  weatherUsed = {},
-  newsAvailable = true,
-} = {}) {
+/** Choose a topic kind respecting rotation and weather once/day per target. */
+export function chooseTopicKind({ lastKind = null, targetKey = null, day = null, weatherUsed = {} } = {}) {
   const allowed = TOPIC_KINDS.filter((kind) => {
     if (kind === "weather") {
       return !(targetKey != null && day != null && weatherUsed && weatherUsed[targetKey] === day);
     }
-    if (kind === "news") return newsAvailable !== false;
     return true;
   });
   return pickTopicKind({ lastKind, allowedKinds: allowed });

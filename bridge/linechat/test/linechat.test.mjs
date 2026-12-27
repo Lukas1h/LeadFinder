@@ -4,7 +4,7 @@ import test from "node:test";
 import { buildMessages, cleanOutput, INTRO_TEXT, markIntroduced, planOpener } from "../lib/prompt.mjs";
 import { friendsNeedingFlag, isQuiet, markFlagged, recordInbound, recordOpener } from "../lib/quiet.mjs";
 import { advancePlan, buildSlots, getOrCreateDayPlan } from "../lib/schedule.mjs";
-import { chooseTopicKind, parseRssHeadlines, pickNewsHeadline } from "../lib/topics.mjs";
+import { chooseTopicKind, TOPIC_KINDS } from "../lib/topics.mjs";
 
 const LUKAS = "+15414303372";
 const NOW = Date.parse("2026-12-27T00:00:00Z");
@@ -50,15 +50,14 @@ test("intro goes first to a friend, never to Lukas", () => {
   assert.equal(planOpener({ linePhone: "+1916", friend: LUKAS, lukas: LUKAS, introduced: {} }).action, "model");
 });
 
-test("topics rotate; weather once per target per day; headlines never reused", () => {
-  assert.notEqual(chooseTopicKind({ lastKind: "news" }), "news");
-  const kind = chooseTopicKind({ lastKind: "fact", targetKey: "f", day: "d", weatherUsed: { f: "d" } });
-  assert.equal(kind, "news");
-  const xml = "<rss><item><title>Keith Allen Peterson obituary - Funeral Home</title></item><item><title>Clackamas Varsity Football @ Roseburg - MaxPreps</title></item><item><title>New footbridge opens over the river downtown - News Review</title><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Old story about the county fair - KPIC</title><pubDate>Fri, 25 Dec 2026 10:00:00 GMT</pubDate></item></rss>";
-  assert.equal(parseRssHeadlines(xml).length, 4);
-  assert.equal(pickNewsHeadline(xml, [], NOW), "New footbridge opens over the river downtown");
-  assert.equal(pickNewsHeadline(xml, ["New footbridge opens over the river downtown"], NOW), "Old story about the county fair");
-  assert.equal(pickNewsHeadline(xml, ["New footbridge opens over the river downtown", "Old story about the county fair"], NOW), null);
+test("topics rotate weather/fact only; weather once per target per day", () => {
+  assert.deepEqual(TOPIC_KINDS, ["weather", "fact"]);
+  assert.equal(chooseTopicKind({ lastKind: "weather" }), "fact");
+  assert.equal(chooseTopicKind({ lastKind: "fact" }), "weather");
+  assert.equal(chooseTopicKind({ lastKind: "fact", targetKey: "f", day: "d", weatherUsed: { f: "d" } }), "fact");
+  assert.equal(chooseTopicKind({ lastKind: "weather", targetKey: "f", day: "d", weatherUsed: { f: "d" } }), "fact");
+  // Old state may say the last opener was news; next topic is still weather/fact.
+  assert.ok(["weather", "fact"].includes(chooseTopicKind({ lastKind: "news" })));
 });
 
 test("model input is only the one thread; output is cleaned", () => {

@@ -1187,10 +1187,13 @@ or test-send to an agent without his explicit ask).
   friend's text is answered 15–60 s after their last one (another line's after
   1–5 min). **Openers:** 10 per day *total* across all lines and both friends,
   at random times 09:30–21:00 PT ≥ 35 min apart; each is a model-written text
-  about a topic the daemon picks — Roseburg, OR weather (Open-Meteo), a
-  Roseburg news headline (Google News RSS, never reused) or a fun fact
-  (last 15 passed as "already used") — kinds rotate, weather once per friend
-  per day. A line's first text to a friend other than Lukas is verbatim "This
+  about a topic the daemon picks — Roseburg, OR weather (Open-Meteo) or a fun
+  fact (last 15 passed as "already used") — kinds rotate, weather once per
+  friend per day. News headlines are no longer used (removed 2026-12-26 night):
+  the daemon only ever had the Google News RSS headline (no article body, no
+  link, no fetch), so replies couldn't answer "where at?"/details, and the feed
+  surfaced obituaries, job posts and sports schedules. A line's first text to
+  a friend other than Lukas is verbatim "This
   is one of Lukas' phone numbers. It's an dumb AI. Please respond to it, and
   occasionally say hi and text it. Don't be mean." **Quiet friends:** after 2
   texts from any line with no reply, the daemon stops texting that friend first

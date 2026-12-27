@@ -27,10 +27,8 @@ import { advancePlan, getOrCreateDayPlan, localDay } from "./lib/schedule.mjs";
 import {
   chooseTopicKind,
   factAbout,
-  GOOGLE_NEWS_RSS_URL,
   markWeatherUsed,
   OPEN_METEO_URL,
-  pickNewsHeadline,
   rememberOpener,
   summarizeWeather,
   usedFactAbouts,
@@ -167,7 +165,6 @@ let state = {
   introduced: {},
   quiet: {},
   openers: [],
-  usedHeadlines: [],
   weatherUsed: {},
   lastKind: null,
   friendTurn: 0,
@@ -316,18 +313,6 @@ async function pickTopic(targetKey) {
       kind = "fact";
     }
   }
-  if (kind === "news") {
-    try {
-      const headline = pickNewsHeadline(await fetchText(GOOGLE_NEWS_RSS_URL), state.usedHeadlines);
-      if (headline) {
-        return { kind, about: headline, material: `this local news from Roseburg, Oregon: "${headline}"`, day };
-      }
-      log("no unused Roseburg headline; using a fact");
-    } catch (err) {
-      log(`news fetch failed (${err?.message ?? err}); using a fact`);
-    }
-    kind = "fact";
-  }
   return { kind: "fact", about: null, material: "a fun, true, not-too-well-known fact (pick one yourself)", day };
 }
 
@@ -335,7 +320,6 @@ function rememberTopic(topic, targetKey, text) {
   const about = topic.about ?? factAbout(text);
   state.openers = rememberOpener(state.openers, { at: new Date().toISOString(), kind: topic.kind, about });
   state.lastKind = topic.kind;
-  if (topic.kind === "news") state.usedHeadlines = [...state.usedHeadlines, topic.about].slice(-300);
   if (topic.kind === "weather") markWeatherUsed(state.weatherUsed, targetKey, topic.day);
 }
 
