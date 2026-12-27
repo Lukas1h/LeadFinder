@@ -274,6 +274,11 @@ export const agents = pgTable("agents", {
   // sendComposeEmail), not by a DB constraint.
   phone: text("phone").unique(),
   email: text("email").unique(),
+  // Normalized Instagram handle (lowercase, no @) for the Instagram DM
+  // outreach track. Set by src/lib/instagramDm.ts (POST
+  // /api/app/v1/agents/instagram-dm) and used first when dedupe-matching a
+  // handle from the follow scrape. Unique when present.
+  instagramHandle: text("instagram_handle").unique(),
   name: text("name"),
   lastContactedAt: timestamp("last_contacted_at", { withTimezone: true }),
   lastContactedListingId: uuid("last_contacted_listing_id").references((): AnyPgColumn => listings.id),
@@ -1440,7 +1445,7 @@ export type NewPushSubscription = typeof pushSubscriptions.$inferInsert;
 // mean nullable attribution columns (weakening the stats) or inventing preset
 // rows. The two are merged at read time into one timeline instead — see
 // getAgentTimeline.
-export const INTERACTION_CHANNELS = ["call", "text", "email", "in_person", "other"] as const;
+export const INTERACTION_CHANNELS = ["call", "text", "email", "in_person", "other", "instagram_dm"] as const;
 export type InteractionChannel = (typeof INTERACTION_CHANNELS)[number];
 export const interactionChannelEnum = pgEnum("interaction_channel", INTERACTION_CHANNELS);
 
@@ -1503,10 +1508,17 @@ export const agentInteractions = pgTable("agent_interactions", {
 
   // "app" = recorded automatically from an action in the app, "manual" = typed
   // in afterwards, "backfill" = reconstructed in bulk from older evidence
-  // (inbox replies, an agent's notes) by scripts/backfill-interactions.mjs.
+  // (inbox replies, an agent's notes) by scripts/backfill-interactions.mjs,
+  // "instagram" = synced from the Instagram DM outreach job
+  // (POST /api/app/v1/agents/instagram-dm).
   // Worth distinguishing: one is observed, the others are remembered or
   // inferred, and a backfilled row is the weakest of the three.
   source: text("source").notNull().default("manual"),
+
+  // Stable idempotency key for externally synced interactions (Instagram DM
+  // job) so retrying the same send doesn't duplicate history. Unique when
+  // present; null for app/manual rows.
+  sourceKey: text("source_key").unique(),
 
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

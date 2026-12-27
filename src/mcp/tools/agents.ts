@@ -24,9 +24,9 @@ export function registerAgentTools(server: McpServer): void {
     {
       title: "Search agents",
       description:
-        "Search LeadFinder's agent/realtor contacts by name/phone/email substring, relationship status, and contact-info presence. Returns up to `limit` matches, newest first by default. Each result includes avgListingsPerYear/avgListingPrice (manually researched, null if not entered) and avgDaysBetweenListings (computed from our own tracked listings, null below 3 of them).",
+        "Search LeadFinder's agent/realtor contacts by name/phone/email/Instagram handle substring, relationship status, and contact-info presence. Returns up to `limit` matches, newest first by default. Each result includes avgListingsPerYear/avgListingPrice (manually researched, null if not entered) and avgDaysBetweenListings (computed from our own tracked listings, null below 3 of them).",
       inputSchema: {
-        query: z.string().optional().describe("Substring to match against name, phone, or email"),
+        query: z.string().optional().describe("Substring to match against name, phone, email, or Instagram handle"),
         relationshipStatus: z.enum(AGENT_RELATIONSHIP_STATUSES).optional(),
         hasEmail: z.boolean().optional().describe("true = only agents with an email on file, false = only those without"),
         hasPhone: z.boolean().optional().describe("true = only agents with a phone on file, false = only those without"),
@@ -39,7 +39,7 @@ export function registerAgentTools(server: McpServer): void {
       const conditions = [];
       if (query) {
         const like = `%${query}%`;
-        conditions.push(or(ilike(agents.name, like), ilike(agents.phone, like), ilike(agents.email, like)));
+        conditions.push(or(ilike(agents.name, like), ilike(agents.phone, like), ilike(agents.email, like), ilike(agents.instagramHandle, like)));
       }
       if (relationshipStatus) conditions.push(eq(agents.relationshipStatus, relationshipStatus));
       if (hasEmail === true) conditions.push(isNotNull(agents.email));

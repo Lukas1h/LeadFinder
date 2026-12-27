@@ -215,6 +215,12 @@ function smsSyncDetail(data: unknown, fallback: string | null): string | null {
   return parts.length > 0 ? parts.join("; ") : fallback;
 }
 
+function interactionChannelLabel(channel: string): string {
+  if (channel === "instagram_dm") return "Instagram DM";
+  if (channel === "in_person") return "in-person";
+  return channel;
+}
+
 export async function GET(req: Request) {
   const denied = requireAppAuth(req);
   if (denied) return denied;
@@ -789,7 +795,7 @@ export async function GET(req: Request) {
         r.agentName,
         null,
         r.listingId,
-        `${r.direction === "inbound" ? "Inbound" : "Outbound"} ${r.channel}${r.outcome ? ` · ${r.outcome}` : ""} · ${r.agentName ?? "unknown agent"}`,
+        `${r.direction === "inbound" ? "Inbound" : "Outbound"} ${interactionChannelLabel(r.channel)}${r.outcome ? ` · ${r.outcome}` : ""} · ${r.agentName ?? "unknown agent"}`,
         r.address ?? r.note,
       ),
     ),

@@ -32,6 +32,7 @@ export async function GET(req: Request) {
       name: a.name,
       phone: a.phone,
       email: a.email,
+      instagramHandle: a.instagramHandle,
       relationshipStatus: a.relationshipStatus,
       lastContactedAt: a.lastContactedAt,
       brokerage: a.id ? (brokerage.get(a.id) ?? null) : null,

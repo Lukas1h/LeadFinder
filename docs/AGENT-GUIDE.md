@@ -104,7 +104,7 @@ before calling it. The main ones:
 | Area | Routes |
 |---|---|
 | Leads & listings | `GET leads`, `GET listings/[id]`, `listings/status`, `listings/[id]/texts`, `listings/[id]/message-options`, `listings/[id]/ai-draft` |
-| Agents | `GET agents`, `GET agents/[id]`, `agents/[id]/interactions`, `agents/[id]/texts`, `agents/[id]/snooze`, `agents/by-phone?phone=` (the agent and market for a number, `lib/agentMarket.ts`; unknown number → market by area code, else null), `caller-id`; PATCH `agents/[id]` also takes `avgListingsPerYear`/`avgListingPrice`/`avgDaysBetweenListings` (non-negative ints, null clears; zod) |
+| Agents | `GET agents`, `GET agents/[id]`, `agents/[id]/interactions`, `agents/[id]/texts`, `agents/[id]/snooze`, `agents/by-phone?phone=` (the agent and market for a number, `lib/agentMarket.ts`; unknown number → market by area code, else null), `POST agents/instagram-dm` (find-or-create the agent from the Instagram follow scrape + idempotently log `instagram_dm` messages; see **Instagram DM outreach**), `caller-id`; PATCH `agents/[id]` also takes `avgListingsPerYear`/`avgListingPrice`/`avgDaysBetweenListings` (non-negative ints, null clears; zod) |
 | Messages | `GET messages`, `messages/search?q=` (history by name or phone digits, all time), `messages/[id]`, `messages/[id]/reply`, `messages/[id]/samples`, `messages/[id]/quick-actions/[presetId]`, `presets`, `presets/[id]/variants` |
 | Bookings | `GET bookings` (buckets), `bookings/[id]`, `bookings/[id]/shot`, `bookings/[id]/complete`, `bookings/[id]/reopen`, `bookings/[id]/invoice`, `bookings/[id]/invoice-sent`, `bookings/[id]/airspace`, `bookings/gallery-visits`; PATCH `bookings/[id]` takes `dateTentative`, `dropboxFolderLink`, and the booleans `showcase`/`stagingRequestsEnabled`/`hidePayOnline` (a body of only those booleans skips the full rewrite) |
 | Schedule | `GET schedule`, `reminders`, `reminders/[id]`, `reminders/[id]/done`, `schedule/follow-ups/[listingId]/dismiss` and `/restore` |
@@ -566,9 +566,51 @@ markets, never instead of them.
 `agents`: `name`, `phone`, `email`, `brokerage` (source of truth; when blank,
 `lib/agentBrokerage.ts` — the only place allowed to — falls back to the
 agent's latest listing `broker_name`; `scripts/backfill-agent-brokerage.mts`
-fills blanks from listings, dry run unless `--write`), `home_city`,
-`relationship_status`, `notes`, `last_contacted_at`, plus homes.com stats
-(`homes_listings_per_year`, `homes_avg_sale_price`).
+fills blanks from listings, dry run unless `--write`), `instagram_handle`
+(normalized lowercase handle without `@`, unique; used first for Instagram DM
+dedupe), `home_city`, `relationship_status`, `notes`, `last_contacted_at`,
+plus homes.com stats (`homes_listings_per_year`, `homes_avg_sale_price`).
+
+**Instagram DM outreach (2026-12-27).** Pattern A follow-back DMs from
+`@hahn__media` are synced through `POST /api/app/v1/agents/instagram-dm`
+(MOBILE_API_SECRET bearer) or `scripts/log-instagram-dm.mjs`. The helper
+(`src/lib/instagramDm.ts`) matches an existing agent by `instagram_handle`
+(column or a handle already in `notes`), else by phone + name and
+name + brokerage + phone from the bio; it never creates a duplicate over a
+booked/worked client. Missing profiles are created cold (override with
+optional `relationshipStatus` on create only) with the handle, brokerage,
+market (`home_city`) and a notes line `From Instagram follow scrape (Pattern A
+follow-back from @hahn__media).` Existing notes and statuses are never
+overwritten; missing fields and the note are filled in. Messages are
+`agent_interactions` rows with channel `instagram_dm`, direction
+`outbound|inbound`, `occurred_at`, text as `note`, and a unique `source_key`
+for idempotency (repeating a payload creates no duplicate profile or rows);
+`source` is `instagram` for the job and `backfill` for backfilled history.
+Outbound messages update `last_contacted_at` (greatest) and inbound ones mark
+the latest prior send responded, the same contact rules as other logged
+interactions — so Instagram DMs participate in follow-up timing. The timeline
+renders them as "Sent them an Instagram DM" / "They sent an Instagram DM"
+with date+time, in the web/iPhone agent detail and the activity feed.
+
+Script usage (no dependencies; loads `.env.local` from the repo, cwd or
+`~/workspace/LeadFinder`; `MOBILE_API_SECRET` required, `LEADFINDER_URL`
+defaults to `https://realestate.lukashahn.art`):
+```bash
+# one send (or --file sends.json / stdin)
+node scripts/log-instagram-dm.mjs \
+  --handle allyssa.r_real.estate --name "Allyssa Ricardos" \
+  --brokerage "Powerhouse eXp Realty" --phone "916-769-4025" \
+  --market Sacramento \
+  --messages '[{"direction":"outbound","text":"...","at":"2026-12-27T19:52:00Z"}]'
+
+# backfill a JSON/JSONL list (sets source="backfill")
+node scripts/log-instagram-dm.mjs --source backfill --file backfill.json
+```
+`messages` entries are `{ direction, text, at, id? }` (`at` ISO string or Unix
+seconds/ms; `id` is an optional Instagram message id). Passing explicit `at`
+(or `id`) makes retries idempotent; without either the dedupe key is the
+agent+direction+text. The scheduled Muse 4 PM job calls this script per
+DMed agent instead of writing the database directly.
 
 **Phone line type** (since 2026-11-30, `src/lib/phoneLineType.ts`):
 `phone_line_type` is Twilio Lookup's line type for `phone` (`mobile`,
@@ -1004,10 +1046,12 @@ npx tsx --env-file=.env.local scripts/check-templates.mts
   versions; archived parts/versions are hidden from rotation and sends but kept
   for history (see **Parts** below).
 - `agent_interactions`: the full contact timeline. `channel` is `call | text
-  | email | in_person | other`, `direction` is `outbound | inbound`, and
+  | email | in_person | other | instagram_dm`, `direction` is `outbound | inbound`, and
   `outcome` is `answered | no_answer | voicemail | sent | not_sent`.
   `pending_since` set means he opened Messages but hasn't confirmed the send.
-  `follow_up_feed` records which Follow Up tab a text came from.
+  `follow_up_feed` records which Follow Up tab a text came from. `source_key`
+  is a unique idempotency key for externally synced rows (Instagram DM job);
+  `source` is `app`, `manual`, `backfill` or `instagram`.
 - `queued_messages`: legacy drafts (`status`: `queued | sent | skipped`).
   The web /queue page is gone (2026-12-08); only the MCP queue tools still
   read/write it, and auto-outreach eligibility counts its rows as contact.
@@ -2495,6 +2539,7 @@ from portfolio_links l left join agents a on a.id=l.agent_id order by l.created_
 | Sync and photo scoring | `src/lib/sync.ts`, `src/lib/photoScore.ts` |
 | Market status, booking↔listing matching | `src/lib/marketStatus.ts`, `src/lib/bookingListingMatch.ts` |
 | Messaging and stats | `src/app/messaging/`, `src/lib/messageTemplate.ts`, `src/lib/messageStats.ts` |
+| Instagram DM sync | `src/lib/instagramDm.ts`, `src/app/api/app/v1/agents/instagram-dm/route.ts`, `scripts/log-instagram-dm.mjs` |
 | Shooter upload page | `src/app/upload/[token]/`, `src/app/api/upload/[token]/`, `src/lib/mediaUploads.ts`, `src/lib/dropbox.ts` |
 | Bookings, galleries, invoices | `src/app/booked/`, `src/app/gallery/[token]/`, `src/app/api/bookings/[id]/invoice/` |
 | Schedule | `src/lib/scheduleItems.ts`, `src/app/schedule/` |

@@ -4,12 +4,12 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
-import { UserPlus, Phone, PhoneIncoming, MessageCircle, MessagesSquare, Mail, Search, History, CalendarCheck, Pencil, Trash2, Users, Clock, Link2 } from "lucide-react";
+import { UserPlus, Phone, PhoneIncoming, MessageCircle, MessagesSquare, Mail, Search, History, CalendarCheck, Pencil, Trash2, Users, Clock, Link2, Camera } from "lucide-react";
 import { getAgentTimeline, startPendingInteraction, type TimelineItem } from "./interactionActions";
 import { AddInteractionDialog } from "./AddInteractionDialog";
 import type { Agent, AgentRelationshipStatus, Listing } from "@/db/schema";
 import type { WithDriveLines } from "@/lib/driveLines";
-import { formatDate, formatPrice } from "@/lib/format";
+import { formatDate, formatDateTime, formatPrice } from "@/lib/format";
 import { telUrl, smsUrl } from "@/lib/sms";
 import { ListingRow } from "@/app/ListingRow";
 import { ComposeEmailDialog } from "@/app/messaging/ComposeEmailDialog";
@@ -89,6 +89,7 @@ function interactionLabel(item: Extract<TimelineItem, { kind: "interaction" }>):
     return item.outcome ? `${base} · ${OUTCOME_LABELS[item.outcome]}` : base;
   }
   if (item.channel === "email") return outbound ? "Emailed them" : "They emailed";
+  if (item.channel === "instagram_dm") return outbound ? "Sent them an Instagram DM" : "They sent an Instagram DM";
   if (item.channel === "in_person") return "Met in person";
   return "Other";
 }
@@ -100,6 +101,7 @@ function InteractionIcon({ item }: { item: Extract<TimelineItem, { kind: "intera
   }
   if (item.channel === "text") return <MessageCircle className={className} />;
   if (item.channel === "email") return <Mail className={className} />;
+  if (item.channel === "instagram_dm") return <Camera className={className} />;
   return <Users className={className} />;
 }
 
@@ -182,7 +184,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
         <p className="text-sm text-foreground">{interactionLabel(item)}</p>
         {item.note && <p className="text-xs text-muted-foreground mt-0.5">{item.note}</p>}
         <p className="text-xs text-muted-foreground">
-          {formatDate(item.at)}
+          {formatDateTime(item.at)}
           {item.listingAddress ? ` · ${item.listingAddress}` : ""}
         </p>
       </div>
@@ -384,6 +386,7 @@ export function AgentDetailDialog({
           </DialogTitle>
           <DialogDescription className="flex flex-col font-mono">
             {agent.brokerage && <span className="font-sans">{agent.brokerage}</span>}
+            {agent.instagramHandle && <span className="font-sans">@{agent.instagramHandle}</span>}
             {agent.phone && <span>{agent.phone}</span>}
             {agent.email && <span>{agent.email}</span>}
           </DialogDescription>

@@ -53,7 +53,7 @@ export function registerInteractionTools(server: McpServer): void {
     {
       title: "Log an agent interaction",
       description:
-        "Records a call, text, email, or in-person meeting with an agent — in either direction, optionally tied to a listing, with a note and a backdatable time. Use this for anything that happened outside the app (a phone call, a text they sent you); templated sends made through the app log themselves. Calls take an outcome (answered/no_answer/voicemail); texts and emails don't, since a reply is logged as its own inbound interaction.",
+        "Records a call, text, email, Instagram DM, or in-person meeting with an agent — in either direction, optionally tied to a listing, with a note and a backdatable time. Use this for anything that happened outside the app (a phone call, a text they sent you); templated sends made through the app log themselves. Calls take an outcome (answered/no_answer/voicemail); texts and emails don't, since a reply is logged as its own inbound interaction.",
       inputSchema: {
         agentId: z.string().uuid(),
         channel: z.enum(INTERACTION_CHANNELS),

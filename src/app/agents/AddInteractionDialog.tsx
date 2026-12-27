@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Phone, MessageCircle, Mail, Plus } from "lucide-react";
+import { Phone, MessageCircle, Mail, Plus, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,6 +40,7 @@ const CHANNELS: { value: InteractionChannel; label: string; icon: typeof Phone }
   { value: "call", label: "Call", icon: Phone },
   { value: "text", label: "Text", icon: MessageCircle },
   { value: "email", label: "Email", icon: Mail },
+  { value: "instagram_dm", label: "Instagram", icon: Camera },
 ];
 
 // Phrased from whichever side placed the call, since "no answer" and "declined"

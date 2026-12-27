@@ -106,6 +106,7 @@ export function AgentCard({
         </div>
         <div className="flex flex-wrap items-baseline gap-x-2">
           {agent.brokerage && <p className="text-xs text-muted-foreground mt-0.5 truncate">{agent.brokerage}</p>}
+          {agent.instagramHandle && <p className="text-xs text-muted-foreground font-mono mt-0.5">@{agent.instagramHandle}</p>}
           {agent.phone && <p className="text-xs text-muted-foreground font-mono mt-0.5">{agent.phone}</p>}
           {agent.email && <p className="text-xs text-muted-foreground font-mono mt-0.5">{agent.email}</p>}
         </div>

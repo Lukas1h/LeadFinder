@@ -679,6 +679,7 @@ private var header: some View {
             case "call": base = outbound ? "Called them" : "They called"
             case "text": base = outbound ? "Texted them" : "They texted"
             case "email": return outbound ? "Emailed them" : "They emailed"
+            case "instagram_dm": return outbound ? "Sent them an Instagram DM" : "They sent an Instagram DM"
             case "in_person": return "Met in person"
             default: return "Other"
             }
@@ -706,6 +707,7 @@ private var header: some View {
         case "call": return entry.direction == "inbound" ? "phone.arrow.down.left" : "phone"
         case "text", "sms": return "message"
         case "email": return "envelope"
+        case "instagram_dm": return "camera"
         default: return "person.2"
         }
     }

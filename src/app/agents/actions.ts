@@ -505,7 +505,7 @@ export async function searchAllAgents(query: string): Promise<Agent[]> {
 
   const digits = trimmed.replace(/\D/g, "");
   const like = `%${trimmed}%`;
-  const conditions = [ilike(agents.name, like), ilike(agents.email, like), ilike(agents.phone, like)];
+  const conditions = [ilike(agents.name, like), ilike(agents.email, like), ilike(agents.phone, like), ilike(agents.instagramHandle, like)];
   if (digits.length >= 3) conditions.push(ilike(agents.phone, `%${digits}%`));
 
   return db
