@@ -5,12 +5,15 @@ like ordinary people. Runs on imac-server (LaunchAgent `com.leadfinder.linechat`
 Full rules: docs/AGENT-GUIDE.md, "Line chat v2".
 
 - Each line is a generic guy (`names`), named only when asked.
-- Every model call sees only that thread's last 12 texts. No tools.
+- Every model call sees only that thread's last 12 texts, plus recent opener
+  context saved per thread (so "wdym, where at?" can be answered from the
+  article summary/weather/fact; line ↔ line uses the pair). No tools.
 - Friend openers: `openersPerDay` total (all lines, both friends), random times
-  `openerStart`–`openerEnd` PT, ≥ 35 min apart; topic = Roseburg weather or a
-  fun fact, rotating, never repeated (no news headlines — headline-only topics
-  can't be discussed when asked for details). A line's first text to
-  a friend other than `lukas` is the fixed intro.
+  `openerStart`–`openerEnd` PT, ≥ 35 min apart; topic = Roseburg weather, a
+  friendly local news story (Google News RSS + article summary/description,
+  filtered to local events, sports, weather-adjacent news, openings, etc.) or
+  a fun fact, rotating, never repeated. A line's first text to a friend other
+  than `lukas` is the fixed intro.
 - 2 texts without a reply → the friend gets no more openers until they text, and
   `/api/linechat/v1/flag` puts it in the activity feed.
 - Line ↔ line: `lineChatsPerDay` conversations, ≤ `lineChatMaxTexts` texts each.

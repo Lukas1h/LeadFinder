@@ -27,9 +27,15 @@ import { advancePlan, getOrCreateDayPlan, localDay } from "./lib/schedule.mjs";
 import {
   chooseTopicKind,
   factAbout,
+  GOOGLE_NEWS_RSS_URL,
   markWeatherUsed,
+  newsMaterial,
+  newsStoryContext,
   OPEN_METEO_URL,
+  pickNewsStory,
+  recentThreadContext,
   rememberOpener,
+  rememberThreadContext,
   summarizeWeather,
   usedFactAbouts,
 } from "./lib/topics.mjs";
@@ -165,12 +171,14 @@ let state = {
   introduced: {},
   quiet: {},
   openers: [],
+  usedHeadlines: [],
   weatherUsed: {},
   lastKind: null,
   friendTurn: 0,
   pairTurn: 0,
   lastTexted: {},
   lineChats: {},
+  threadContexts: {},
   handled: [],
 };
 try {
@@ -223,8 +231,15 @@ async function threadOf(linePhone, handle) {
   return Array.isArray(data?.messages) ? data.messages : [];
 }
 
-async function model(linePhone, thread, mode, material = "", factsUsed = []) {
-  const messages = buildMessages({ name: nameOf(linePhone), thread, mode, material, factsUsed });
+async function model(linePhone, thread, mode, material = "", factsUsed = [], openerContext = []) {
+  const messages = buildMessages({
+    name: nameOf(linePhone),
+    thread,
+    mode,
+    material,
+    factsUsed,
+    openerContext,
+  });
   const raw = await callModel({ apiKey: cfg.goKey, model: cfg.model, messages, log });
   return cleanOutput(raw);
 }
@@ -254,7 +269,9 @@ async function reply(linePhone, handle) {
     if (!conv || conv.texts >= cfg.lineChatMaxTexts) return;
   }
   const thread = await threadOf(linePhone, handle);
-  const text = await model(linePhone, thread, "reply");
+  const contextKey = isLine ? `pair:${pairKey(linePhone, handle)}` : `${linePhone}|${handle}`;
+  const openerContext = recentThreadContext(state.threadContexts, contextKey);
+  const text = await model(linePhone, thread, "reply", "", [], openerContext);
   if (!text || text === "[skip]") {
     log(`reply ${linePhone} -> ${handle}: skipped (conversation ended)`);
     if (conv) conv.texts = cfg.lineChatMaxTexts;
@@ -307,20 +324,70 @@ async function pickTopic(targetKey) {
   if (kind === "weather") {
     try {
       const summary = summarizeWeather(JSON.parse(await fetchText(OPEN_METEO_URL)));
-      return { kind, about: summary, material: `the weather in Roseburg, Oregon right now (${summary})`, day };
+      return {
+        kind,
+        about: summary,
+        context: summary,
+        material: `the weather in Roseburg, Oregon right now (${summary})`,
+        day,
+      };
     } catch (err) {
       log(`weather fetch failed (${err?.message ?? err}); using a fact`);
       kind = "fact";
     }
   }
-  return { kind: "fact", about: null, material: "a fun, true, not-too-well-known fact (pick one yourself)", day };
+  if (kind === "news") {
+    try {
+      const story = await pickNewsStory(
+        await fetchText(GOOGLE_NEWS_RSS_URL),
+        state.usedHeadlines,
+        { fetchImpl: fetch, log }
+      );
+      if (story) {
+        return {
+          kind,
+          about: story.title,
+          context: newsStoryContext(story),
+          material: newsMaterial(story),
+          day,
+        };
+      }
+      log("no unused friendly Roseburg news story with details; using a fact");
+    } catch (err) {
+      log(`news fetch failed (${err?.message ?? err}); using a fact`);
+    }
+    kind = "fact";
+  }
+  return {
+    kind: "fact",
+    about: null,
+    context: "",
+    material: "a fun, true, not-too-well-known fact (pick one yourself)",
+    day,
+  };
 }
 
-function rememberTopic(topic, targetKey, text) {
+function rememberTopic(topic, targetKey, text, threadKey) {
   const about = topic.about ?? factAbout(text);
   state.openers = rememberOpener(state.openers, { at: new Date().toISOString(), kind: topic.kind, about });
   state.lastKind = topic.kind;
+  if (topic.kind === "news") {
+    state.usedHeadlines = [
+      ...(Array.isArray(state.usedHeadlines) ? state.usedHeadlines : []),
+      topic.about,
+    ]
+      .filter(Boolean)
+      .slice(-300);
+  }
   if (topic.kind === "weather") markWeatherUsed(state.weatherUsed, targetKey, topic.day);
+  if (threadKey) {
+    state.threadContexts = rememberThreadContext(state.threadContexts, threadKey, {
+      at: new Date().toISOString(),
+      kind: topic.kind,
+      text,
+      context: topic.context ?? "",
+    });
+  }
 }
 
 async function lastActivityMs(linePhone, handle) {
@@ -358,7 +425,7 @@ async function friendOpener() {
     const topic = await pickTopic(targetKey);
     text = await model(linePhone, thread, "opener", topic.material, topic.kind === "fact" ? usedFactAbouts(state.openers) : []);
     if (!text || text === "[skip]") return log("opener: model returned nothing; skipped");
-    rememberTopic(topic, targetKey, text);
+    rememberTopic(topic, targetKey, text, `${linePhone}|${friend}`);
   }
   await send(linePhone, friend, text, plan.action === "intro" ? "intro" : "opener");
   if (plan.action === "intro") markIntroduced(state.introduced, linePhone, friend);
@@ -382,7 +449,7 @@ async function lineChatOpener() {
   const topic = await pickTopic(targetKey);
   const text = await model(from, thread, "opener", topic.material, topic.kind === "fact" ? usedFactAbouts(state.openers) : []);
   if (!text || text === "[skip]") return log("line chat: model returned nothing; skipped");
-  rememberTopic(topic, targetKey, text);
+  rememberTopic(topic, targetKey, text, `pair:${pairKey(from, to)}`);
   state.lineChats[pairKey(from, to)] = { startedAt: new Date().toISOString(), texts: 1 };
   await send(from, to, text, "line-opener");
 }

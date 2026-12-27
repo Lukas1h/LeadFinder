@@ -3,7 +3,7 @@
  * lines text two friends (Lukas's 541 and (541) 375-0022) and each other so
  * the numbers look like ordinary people. The daemon (bridge/linechat/, on
  * imac-server) does the talking — one generic guy's name per line, only that
- * thread's last 12 texts as context, no tools — and reaches the app only
+ * thread's last 12 texts plus its recent opener context, no tools — and reaches the app only
  * through /api/linechat/v1/*: `inbox`, `thread`, `send` (refuses anyone who
  * is not a friend or one of the lines) and `flag` (a friend who stopped
  * replying → a bridge event in the activity feed). Chat can never reach an agent.

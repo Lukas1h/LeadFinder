@@ -4,7 +4,20 @@ import test from "node:test";
 import { buildMessages, cleanOutput, INTRO_TEXT, markIntroduced, planOpener } from "../lib/prompt.mjs";
 import { friendsNeedingFlag, isQuiet, markFlagged, recordInbound, recordOpener } from "../lib/quiet.mjs";
 import { advancePlan, buildSlots, getOrCreateDayPlan } from "../lib/schedule.mjs";
-import { chooseTopicKind, TOPIC_KINDS } from "../lib/topics.mjs";
+import {
+  chooseTopicKind,
+  extractArticleSummary,
+  isFitHeadline,
+  isFriendlyNews,
+  parseRssHeadlines,
+  parseRssItems,
+  pickNewsHeadline,
+  pickNewsStory,
+  recentThreadContext,
+  rememberThreadContext,
+  resolveGoogleNewsUrl,
+  TOPIC_KINDS,
+} from "../lib/topics.mjs";
 
 const LUKAS = "+15414303372";
 const NOW = Date.parse("2026-12-27T00:00:00Z");
@@ -50,14 +63,126 @@ test("intro goes first to a friend, never to Lukas", () => {
   assert.equal(planOpener({ linePhone: "+1916", friend: LUKAS, lukas: LUKAS, introduced: {} }).action, "model");
 });
 
-test("topics rotate weather/fact only; weather once per target per day", () => {
-  assert.deepEqual(TOPIC_KINDS, ["weather", "fact"]);
-  assert.equal(chooseTopicKind({ lastKind: "weather" }), "fact");
+test("topics rotate weather/news/fact; weather once per target per day", () => {
+  assert.deepEqual(TOPIC_KINDS, ["weather", "news", "fact"]);
+  assert.notEqual(chooseTopicKind({ lastKind: "news" }), "news");
+  assert.equal(chooseTopicKind({ lastKind: "weather" }), "news");
   assert.equal(chooseTopicKind({ lastKind: "fact" }), "weather");
-  assert.equal(chooseTopicKind({ lastKind: "fact", targetKey: "f", day: "d", weatherUsed: { f: "d" } }), "fact");
-  assert.equal(chooseTopicKind({ lastKind: "weather", targetKey: "f", day: "d", weatherUsed: { f: "d" } }), "fact");
-  // Old state may say the last opener was news; next topic is still weather/fact.
-  assert.ok(["weather", "fact"].includes(chooseTopicKind({ lastKind: "news" })));
+  const kind = chooseTopicKind({ lastKind: "fact", targetKey: "f", day: "d", weatherUsed: { f: "d" } });
+  assert.equal(kind, "news");
+  assert.equal(
+    chooseTopicKind({ lastKind: "fact", targetKey: "f", day: "d", weatherUsed: { f: "d" }, newsAvailable: false }),
+    "fact"
+  );
+  // Old state may say the last opener was a kind no longer in the rotation.
+  assert.ok(TOPIC_KINDS.includes(chooseTopicKind({ lastKind: "something" })));
+});
+
+test("RSS parsing keeps description, source and link; friendly filter rejects junk", () => {
+  const xml = "<rss><item><title>Keith Allen Peterson obituary - Funeral Home</title><description>Remembering Keith</description><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Police Logs for June 10-11 | Crime - nrtoday.com</title><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>DINT arrests two after Roseburg drug probe - KMTR</title><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Now hiring: line cooks wanted downtown - News Review</title><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Clackamas Varsity Football @ Roseburg - MaxPreps</title><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Roseburg High School (OR) Basketball - MaxPreps</title><source>MaxPreps</source><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>New footbridge opens over the river downtown - News Review</title><link>https://example.com/bridge</link><description><![CDATA[<p>The new footbridge opens Saturday at 10 a.m. with a ribbon cutting.</p>]]></description><source url=\"https://example.com\">News Review</source><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item></rss>";
+  const items = parseRssItems(xml);
+  assert.equal(parseRssHeadlines(xml).length, 7);
+  assert.equal(items[0].description, "Remembering Keith");
+  assert.equal(items[6].title, "New footbridge opens over the river downtown");
+  assert.equal(items[6].link, "https://example.com/bridge");
+  assert.match(items[6].description, /opens Saturday at 10 a\.m\./);
+  assert.equal(items[6].source, "News Review");
+
+  assert.equal(isFitHeadline("Keith Allen Peterson obituary - Funeral Home"), false);
+  assert.equal(isFitHeadline("Police Logs for June 10-11 | Crime"), false);
+  assert.equal(isFitHeadline("DINT arrests two after Roseburg drug probe"), false);
+  assert.equal(isFitHeadline("Now hiring: line cooks wanted downtown"), false);
+  assert.equal(isFitHeadline("Schedule - Umpqua Valley Christian Monarchs (Roseburg, OR) Basketball 26-27 - MaxPreps"), false);
+  assert.equal(isFitHeadline("Downtown Roseburg Dec 26.jpg - nrtoday.com"), false);
+  assert.equal(isFriendlyNews({ title: "Roseburg High School (OR) Basketball", source: "MaxPreps" }), false);
+  assert.equal(isFitHeadline("New footbridge opens over the river downtown"), true);
+  assert.equal(isFitHeadline("Roseburg football beats Grants Pass in league opener"), true);
+  assert.equal(isFitHeadline("Up to 25-Foot Waves Coming to Oregon Coast"), true);
+  assert.equal(isFitHeadline("Newport's Seafood and Wine Fest celebrates 50 years"), true);
+});
+
+test("news picks fresh friendly unused headlines and never reuses them", () => {
+  const xml = "<rss><item><title>Keith Allen Peterson obituary - Funeral Home</title></item><item><title>Clackamas Varsity Football @ Roseburg - MaxPreps</title></item><item><title>New footbridge opens over the river downtown - News Review</title><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Old story about the county fair - KPIC</title><pubDate>Fri, 25 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Old story about the county fair - KPIC</title><pubDate>Fri, 25 Dec 2026 10:00:00 GMT</pubDate></item></rss>";
+  assert.equal(pickNewsHeadline(xml, [], NOW), "New footbridge opens over the river downtown");
+  assert.equal(pickNewsHeadline(xml, ["New footbridge opens over the river downtown"], NOW), "Old story about the county fair");
+  assert.equal(pickNewsHeadline(xml, ["New footbridge opens over the river downtown", "Old story about the county fair"], NOW), null);
+});
+
+test("article summary comes from meta tags / JSON-LD / paragraphs", () => {
+  const metaHtml = '<html><head><meta content="The new footbridge opens Saturday at 10 a.m. in downtown Roseburg with a ribbon cutting." property="og:description"><title>Story</title></head><body><p>Body text here that is long enough to be a paragraph fallback for the article.</p></body></html>';
+  assert.match(extractArticleSummary(metaHtml), /footbridge opens Saturday/);
+
+  const ldHtml = '<script type="application/ld+json">{"@type":"NewsArticle","description":"A whale watch week runs Dec 27 through 31 along the Oregon coast."}</script>';
+  assert.match(extractArticleSummary(ldHtml), /whale watch week/);
+
+  const pHtml = "<html><body><p>Roseburg hosts its annual tree lighting on Friday evening downtown with music and hot cocoa for families.</p></body></html>";
+  assert.match(extractArticleSummary(pHtml), /annual tree lighting/);
+});
+
+test("Google News links resolve to publisher URLs", async () => {
+  const fetchImpl = async (url, opts = {}) => {
+    if (String(url).includes("news.google.com/rss/articles/")) {
+      return new Response('<div data-n-a-sg="sig123" data-n-a-ts="1700000000"></div>', { status: 200 });
+    }
+    if (String(url).includes("DotsSplashUi")) {
+      assert.match(String(opts.body), /Fbv4je/);
+      return new Response(')]}\'\n\n[["wrb.fr","Fbv4je","[\\"garturlres\\",\\"https://news.example.com/bridge\\",1]",null]]', { status: 200 });
+    }
+    throw new Error("unexpected url");
+  };
+  const url = await resolveGoogleNewsUrl("https://news.google.com/rss/articles/ABC123?oc=5", { fetchImpl });
+  assert.equal(url, "https://news.example.com/bridge");
+});
+
+test("news picker fetches article summary and falls back to RSS description", async () => {
+  const xml = '<rss><item><title>New footbridge opens over the river downtown - News Review</title><link>https://news.example.com/bridge</link><description><![CDATA[Short RSS blurb about the footbridge.]]></description><source>News Review</source><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item></rss>';
+  let called = 0;
+  const fetchImpl = async (url) => {
+    called += 1;
+    assert.equal(String(url), "https://news.example.com/bridge");
+    return new Response('<html><head><meta name="description" content="The footbridge opens Saturday at 10 a.m. at Fir Grove Park with a ribbon cutting."></head></html>', { status: 200 });
+  };
+  const story = await pickNewsStory(xml, [], { nowMs: NOW, fetchImpl });
+  assert.equal(called, 1);
+  assert.equal(story.title, "New footbridge opens over the river downtown");
+  assert.equal(story.url, "https://news.example.com/bridge");
+  assert.match(story.summary, /Fir Grove Park/);
+
+  const failedFetch = async () => new Response("blocked", { status: 403 });
+  const fallback = await pickNewsStory(xml, [], { nowMs: NOW, fetchImpl: failedFetch });
+  assert.match(fallback.summary, /Short RSS blurb/);
+
+  const headlineOnlyXml = '<rss><item><title>New footbridge opens over the river downtown - News Review</title><link>https://news.example.com/bridge</link><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item></rss>';
+  assert.equal(await pickNewsStory(headlineOnlyXml, [], { nowMs: NOW, fetchImpl: failedFetch }), null);
+});
+
+test("opener context is remembered per thread and passed into follow-up replies", () => {
+  let contexts = {};
+  contexts = rememberThreadContext(contexts, "+1916|" + FRIEND, {
+    at: new Date(NOW).toISOString(),
+    kind: "news",
+    text: "did you see theyre opening a footbridge downtown?",
+    context: 'Headline: "New footbridge opens over the river downtown"\nSummary: opens Saturday at 10 a.m. at Fir Grove Park.',
+  });
+  const recent = recentThreadContext(contexts, "+1916|" + FRIEND, { nowMs: NOW + 1000 });
+  assert.equal(recent.length, 1);
+  assert.match(recent[0].context, /Fir Grove Park/);
+  assert.equal(recentThreadContext(contexts, "+1916|" + LUKAS, { nowMs: NOW + 1000 }).length, 0);
+  assert.equal(recentThreadContext(contexts, "+1916|" + FRIEND, { nowMs: NOW + 20 * 24 * 60 * 60_000 }).length, 0);
+
+  const messages = buildMessages({
+    name: "Mike",
+    thread: [
+      { direction: "out", body: "did you see theyre opening a footbridge downtown?" },
+      { direction: "in", body: "wdym, where at?" },
+    ],
+    mode: "reply",
+    openerContext: recent,
+  });
+  assert.equal(messages.length, 3);
+  assert.match(messages[0].content, /Fir Grove Park/);
+  assert.match(messages[0].content, /don't invent details/);
+  assert.equal(messages[2].content, "wdym, where at?");
 });
 
 test("model input is only the one thread; output is cleaned", () => {

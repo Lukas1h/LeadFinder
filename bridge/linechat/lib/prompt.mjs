@@ -12,10 +12,40 @@ export const INTRO_TEXT =
 export const MAX_OUTPUT_CHARS = 300;
 export const THREAD_CONTEXT_LIMIT = 12;
 
-export function buildSystemPrompt(name, { reply = false } = {}) {
+function clipContext(s, max) {
+  const flat = String(s ?? "").replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+function formatOpenerContext(openerContext) {
+  const entries = (Array.isArray(openerContext) ? openerContext : openerContext ? [openerContext] : [])
+    .filter((e) => e && (typeof e === "string" || typeof e === "object"))
+    .slice(-3);
+  const lines = [];
+  for (const entry of entries) {
+    if (typeof entry === "string") {
+      lines.push(`- ${clipContext(entry, 1400)}`);
+      continue;
+    }
+    const kind = String(entry.kind ?? "").trim();
+    const text = clipContext(entry.text, 300);
+    const context = clipContext(entry.context, 1400);
+    if (!text && !context) continue;
+    lines.push(`- ${kind ? `${kind} opener` : "opener"}:${text ? ` you texted "${text}"` : ""}`);
+    if (context) lines.push(`  details: ${context}`);
+  }
+  return lines.join("\n");
+}
+
+export function buildSystemPrompt(name, { reply = false, openerContext = [] } = {}) {
   const who = String(name ?? "").trim() || "a friend";
   const base = SYSTEM_PROMPT.replace(/\{name\}/g, who);
-  return reply ? `${base} ${REPLY_SKIP_LINE}` : base;
+  if (!reply) return base;
+  const contextBlock = formatOpenerContext(openerContext);
+  const withContext = contextBlock
+    ? `${base}\n\nContext for opener(s) you sent earlier in this same conversation. Use it to answer follow-up questions about them naturally (where, when, details); don't invent details that aren't here:\n${contextBlock}`
+    : base;
+  return `${withContext} ${REPLY_SKIP_LINE}`;
 }
 
 export function introKey(linePhone, friend) {
@@ -103,9 +133,13 @@ export function buildMessages({
   mode = "reply",
   material = "",
   factsUsed = [],
+  openerContext = [],
 } = {}) {
   const messages = [
-    { role: "system", content: buildSystemPrompt(name, { reply: mode === "reply" }) },
+    {
+      role: "system",
+      content: buildSystemPrompt(name, { reply: mode === "reply", openerContext }),
+    },
   ];
   messages.push(...threadToTurns(thread));
   if (mode === "opener") {

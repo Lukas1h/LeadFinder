@@ -1187,13 +1187,25 @@ or test-send to an agent without his explicit ask).
   friend's text is answered 15–60 s after their last one (another line's after
   1–5 min). **Openers:** 10 per day *total* across all lines and both friends,
   at random times 09:30–21:00 PT ≥ 35 min apart; each is a model-written text
-  about a topic the daemon picks — Roseburg, OR weather (Open-Meteo) or a fun
-  fact (last 15 passed as "already used") — kinds rotate, weather once per
-  friend per day. News headlines are no longer used (removed 2026-12-26 night):
-  the daemon only ever had the Google News RSS headline (no article body, no
-  link, no fetch), so replies couldn't answer "where at?"/details, and the feed
-  surfaced obituaries, job posts and sports schedules. A line's first text to
-  a friend other than Lukas is verbatim "This
+  about a topic the daemon picks — Roseburg, OR weather (Open-Meteo), a
+  friendly local news story, or a fun fact (last 15 passed as "already
+  used") — kinds rotate (`weather → news → fact`), weather once per friend per
+  day. **News** (restored 2026-12-27, with context): Google News RSS items
+  (`when:14d`) are filtered to things a friend would text about — local
+  events, sports (real stories; not MaxPreps/SI schedules, previews or stats
+  pages), weather-adjacent news, openings/local businesses, outdoors and
+  human interest — and reject obituaries, crime/police blotter, job postings,
+  real-estate ads, legal notices and national politics; headline must be fresh
+  (14 days) and unused. The daemon parses the RSS description, follows/decodes
+  the Google News link to the publisher article and extracts its summary
+  (meta description / JSON-LD / first paragraphs), so the opener has real
+  details; if the article is unreachable it uses a non-empty RSS description,
+  otherwise tries the next story (never a headline-only opener). The model
+  instruction includes the summary; the full story context (headline, source,
+  published date, summary, link) is saved per thread in
+  `state-v2.json` (`threadContexts`) and passed into follow-up replies for 14
+  days, so "wdym, where at?" can be answered from what the agent actually
+  knows. A line's first text to a friend other than Lukas is verbatim "This
   is one of Lukas' phone numbers. It's an dumb AI. Please respond to it, and
   occasionally say hi and text it. Don't be mean." **Quiet friends:** after 2
   texts from any line with no reply, the daemon stops texting that friend first
