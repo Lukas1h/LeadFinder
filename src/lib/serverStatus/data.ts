@@ -151,6 +151,10 @@ export interface HubPhoneWda {
   lastReadyAt: string | null;
   wdaPort: number | null;
   mjpegPort: number | null;
+  /** "usb" | "wifi" (hub Wi-Fi mode, since 2026-12-26); null = older hub (USB). */
+  transport: string | null;
+  /** The phone's Wi-Fi address WDA is reached at, for a "wifi" phone. */
+  host: string | null;
 }
 
 /** Nightly free-Apple-ID re-sign state; null = the phone needs no re-signing. */
@@ -257,7 +261,7 @@ export interface PhoneDevice {
   usbConnected: boolean | null;
   usbName: string | null;
   usbSerial: string | null;
-  /** The phone's hub dashboard, deep-linked to its card (tailnet only); null = no hub assigned. */
+  /** The phone's own WebDriverAgent control page on its hub (tailnet only); null = no hub assigned. */
   controlUrl: string | null;
   /** The market the phone's line serves; null = no line. */
   marketKey: string | null;
@@ -535,6 +539,8 @@ function parseHubWda(value: unknown): HubPhoneWda | null {
     lastReadyAt: asString(raw.lastReadyAt),
     wdaPort: asNumber(raw.wdaPort),
     mjpegPort: asNumber(raw.mjpegPort),
+    transport: asString(raw.transport),
+    host: asString(raw.host),
   };
 }
 
@@ -774,7 +780,13 @@ export async function getServerStatus(): Promise<ServerStatus> {
 
   const phoneDevices: PhoneDevice[] = phoneRows.map((row) => {
     const line = row.lineId ? lineById.get(row.lineId) ?? null : null;
-    const hub = row.hostId ? hubPhonesByHost.get(row.hostId)?.get(row.id) ?? null : null;
+    // By id, else by udid: a phone adopted on /server has a random id while
+    // the hub config names it (e.g. "iphone-6s-plus").
+    const hostPhones = row.hostId ? hubPhonesByHost.get(row.hostId) : undefined;
+    const hub =
+      hostPhones?.get(row.id) ??
+      (row.udid ? [...(hostPhones?.values() ?? [])].find((p) => p.udid === row.udid) : undefined) ??
+      null;
     const phoneHost = row.hostId ? hubsById.get(row.hostId) ?? null : null;
     // The phone's USB serial as the bridge Mac lists it (dashes optional);
     // only phones plugged into that Mac appear.
@@ -810,7 +822,10 @@ export async function getServerStatus(): Promise<ServerStatus> {
       usbConnected: hub?.usb?.connected ?? (host ? usb != null : null),
       usbName: usb?.name ?? hub?.usb?.name ?? null,
       usbSerial: usb?.serial ?? udid,
-      controlUrl: phoneHost?.dashboardUrl ? `${phoneHost.dashboardUrl.replace(/\/+$/, "")}/#${row.id}` : null,
+      // The hub's single-phone WebDriverAgent page (live screen, tap/swipe/type), keyed by the hub's id.
+      controlUrl: phoneHost?.dashboardUrl
+        ? `${phoneHost.dashboardUrl.replace(/\/+$/, "")}/p/${encodeURIComponent(hub?.id ?? row.id)}/`
+        : null,
       marketKey: line?.marketKey ?? null,
       marketLabel: line?.marketLabel ?? null,
       lineId: row.lineId,

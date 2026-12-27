@@ -64,3 +64,25 @@ export async function setLineMarket(lineId: string, marketKey: string | null): P
   revalidatePath("/markets");
   return {};
 }
+
+/**
+ * The Server page's "Check delivery" button: a manual deliverability run
+ * (lib/deliverability/check.ts) at any hour, skipping the 2-hour dedupe.
+ * `lineId` limits the senders to that line (it still texts every other line
+ * and the Twilio receiver, and they text nothing back). Check texts are
+ * claimed regardless of send windows, pause or pacing.
+ */
+export async function runDeliverabilityCheck(lineId: string | null): Promise<{ error?: string; texts?: number }> {
+  try {
+    const { startDeliverabilityRun } = await import("@/lib/deliverability/check");
+    const result = await startDeliverabilityRun("manual", {
+      force: true,
+      ...(lineId ? { onlyLineIds: [lineId] } : {}),
+    });
+    revalidatePath("/server");
+    return { texts: result?.rows.length ?? 0 };
+  } catch (err) {
+    console.error("manual deliverability run failed", err);
+    return { error: "Couldn't start the check" };
+  }
+}

@@ -95,10 +95,21 @@ interface HubLine {
   nextSendAt: Date | null;
 }
 
+/**
+ * The `phones` row behind a hub phone: same id, or else the same udid. A phone
+ * adopted on /server gets a random id while the hub config names it (e.g.
+ * "iphone-6s-plus"), so the udid is what ties the two together.
+ */
+async function rowIdFor(hubId: string, udid: string | null): Promise<string | null> {
+  const [byId] = await db.select({ id: phones.id }).from(phones).where(eq(phones.id, hubId));
+  if (byId) return byId.id;
+  if (!udid) return null;
+  const [byUdid] = await db.select({ id: phones.id }).from(phones).where(eq(phones.udid, udid));
+  return byUdid?.id ?? null;
+}
+
 /** Copy what the hub saw on USB onto its `phones` row, never creating one. */
 async function syncHardware(id: string, reported: JsonObject, hostId: string, now: Date): Promise<void> {
-  const [row] = await db.select({ id: phones.id }).from(phones).where(eq(phones.id, id));
-  if (!row) return;
 
   const usb = asRecord(reported.usb);
   const udid = asString(reported.udid);
@@ -275,16 +286,18 @@ export async function POST(req: Request) {
     .where(eq(phoneHosts.id, host.id));
 
   // Every phone the hub reported, in its order, ignoring items without an id.
-  const reported: { id: string; label: string | null }[] = [];
+  // `rowId` is the matching `phones` row (by id, else udid); replies keep the hub's id.
+  const reported: { id: string; rowId: string | null; label: string | null }[] = [];
   for (const item of report.phones) {
     const phone = asRecord(item);
     const id = asString(phone?.id);
     if (!phone || !id) continue;
-    reported.push({ id, label: asString(phone.label) });
-    await syncHardware(id, phone, host.id, now);
+    const rowId = await rowIdFor(id, asString(phone.udid));
+    reported.push({ id, rowId, label: asString(phone.label) });
+    if (rowId) await syncHardware(rowId, phone, host.id, now);
   }
 
-  const ids = [...new Set(reported.map((phone) => phone.id))];
+  const ids = [...new Set(reported.map((phone) => phone.rowId).filter((id): id is string => id != null))];
   const rows: PhoneRow[] =
     ids.length === 0
       ? []
@@ -333,7 +346,7 @@ export async function POST(req: Request) {
 
   const phonesReply = [];
   for (const phone of reported) {
-    const row = rowById.get(phone.id);
+    const row = phone.rowId ? rowById.get(phone.rowId) : undefined;
     const line = row?.lineId ? lineById.get(row.lineId) ?? null : null;
     phonesReply.push({
       id: phone.id,
@@ -352,7 +365,7 @@ export async function POST(req: Request) {
     });
 
     if (wantQueues && line) {
-      const result = await queueAndStatsFor(phone.id, line, now, wantStats);
+      const result = await queueAndStatsFor(phone.rowId ?? phone.id, line, now, wantStats);
       queues[phone.id] = result.queue;
       if (result.stats) stats[phone.id] = result.stats;
     }
@@ -361,8 +374,10 @@ export async function POST(req: Request) {
   // Pending thread-screenshot requests for this hub's reported phones' lines
   // (lib/threadScreenshot.ts): the hub captures each on the named phone and
   // posts the PNG to /api/hub/v1/screenshot-result.
+  // Keyed to the hub's phone id: that is the phone the hub captures on.
+  const hubIdByRowId = new Map(reported.filter((p) => p.rowId).map((p) => [p.rowId as string, p.id]));
   const phoneIdByLineId = new Map(
-    rows.filter((row) => row.lineId).map((row) => [row.lineId as string, row.id])
+    rows.filter((row) => row.lineId).map((row) => [row.lineId as string, hubIdByRowId.get(row.id) ?? row.id])
   );
   const pendingScreenshots = await listPendingThreadScreenshots(lineIds);
   const screenshots = pendingScreenshots

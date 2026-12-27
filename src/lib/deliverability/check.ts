@@ -50,11 +50,11 @@ export interface DeliverabilityEvaluationSummary {
 type CheckRow = typeof deliverabilityChecks.$inferSelect;
 type OutboxState = Pick<
   typeof imessageOutbox.$inferSelect,
-  "id" | "status" | "sentAt" | "createdAt"
+  "id" | "status" | "sentAt" | "createdAt" | "sendAfter"
 >;
 
 const RUN_DEDUPE_MS = 2 * 60 * 60 * 1000;
-const MAX_ROWS_PER_RUN = 15;
+const MAX_ROWS_PER_RUN = 30;
 /** One line's test texts are spaced 20 s apart so the bridge isn't flooded. */
 const STAGGER_MS = 20 * 1000;
 /** An outbox row still pending/sending this long after the run never got sent. */
@@ -102,12 +102,13 @@ function twilioReceiver(): string | null {
  */
 export async function startDeliverabilityRun(
   reason: DeliverabilityReason,
-  opts?: { onlyLineIds?: string[] }
+  opts?: { onlyLineIds?: string[]; force?: boolean }
 ): Promise<DeliverabilityRunResult | null> {
   const now = new Date();
   const since = new Date(now.getTime() - RUN_DEDUPE_MS);
 
-  const [recent] = await db
+  // `force` (the Server page's button) skips the 2-hour dedupe.
+  const [recent] = opts?.force ? [] : await db
     .select({ id: deliverabilityChecks.id })
     .from(deliverabilityChecks)
     .where(
@@ -303,6 +304,7 @@ export async function evaluateDeliverability(
             status: imessageOutbox.status,
             sentAt: imessageOutbox.sentAt,
             createdAt: imessageOutbox.createdAt,
+            sendAfter: imessageOutbox.sendAfter,
           })
           .from(imessageOutbox)
           .where(inArray(imessageOutbox.id, outboxIds))
@@ -351,7 +353,9 @@ export async function evaluateDeliverability(
     }
 
     if (outbox.status === "pending" || outbox.status === "sending") {
-      if (now.getTime() - current.createdAt.getTime() >= NOT_CLAIMED_MS) {
+      // Counted from when the row became claimable, not when it was queued.
+      const claimableAt = Math.max(current.createdAt.getTime(), outbox.sendAfter?.getTime() ?? 0);
+      if (now.getTime() - claimableAt >= NOT_CLAIMED_MS) {
         await updateRow(current.id, { status: "not_sent" });
         if (outbox.status === "pending") {
           await db

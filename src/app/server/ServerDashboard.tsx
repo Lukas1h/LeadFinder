@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { fmtAbsolute, fmtPhone, fmtRelative } from "./format";
-import { HubCard, HubPhoneStatus, PhoneAssignment } from "./PhoneHub";
+import { CheckDeliveryButton, HubCard, HubPhoneStatus, PhoneAssignment } from "./PhoneHub";
 
 /**
  * The Server page, organised around the phones: one Mac (macbook-server) runs
@@ -205,10 +205,16 @@ function LineCard({ line, now, status }: { line: LineStatus; now: number; status
         <div className="flex min-w-0 items-start gap-2">
           <Smartphone className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0">
-            <p className="truncate font-medium text-foreground">{device?.label ?? line.deviceLabel ?? "Unknown iPhone"}</p>
+            {/* The line's name first, then the iPhone carrying it. */}
+            <p className="truncate font-medium text-foreground">
+              Hahn Media {line.label ?? line.marketLabel ?? fmtPhone(line.phone)}
+              <span className="font-normal text-muted-foreground">
+                {" · "}
+                {device?.label ?? line.deviceLabel ?? "Unknown iPhone"}
+              </span>
+            </p>
             <p className="truncate text-xs text-muted-foreground">
               <span className="tabular-nums text-foreground">{fmtPhone(line.phone)}</span>
-              {line.label && ` · ${line.label}`}
               {line.marketLabel && ` · ${line.marketLabel}`}
             </p>
           </div>
@@ -251,7 +257,10 @@ function LineCard({ line, now, status }: { line: LineStatus; now: number; status
           <span>USB {device?.usbConnected == null ? "unknown" : device.usbConnected ? "connected" : "no"}</span>
           {device && <TailscaleInline device={device} />}
         </div>
-        {device?.controlUrl && <ControlButton url={device.controlUrl} />}
+        <div className="flex flex-wrap items-center gap-2">
+          <CheckDeliveryButton lineId={line.id} label={line.label ?? fmtPhone(line.phone)} />
+          {device?.controlUrl && <ControlButton url={device.controlUrl} />}
+        </div>
       </div>
     </Card>
   );

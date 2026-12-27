@@ -2,12 +2,12 @@
 
 import { useTransition, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, BatteryCharging, ExternalLink, Server } from "lucide-react";
+import { AlertTriangle, BatteryCharging, ExternalLink, MailCheck, Server } from "lucide-react";
 import type { HubPhoneReport, HubStatus, LineOption, MarketOption, PhoneDevice } from "@/lib/serverStatus/data";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { assignPhoneLine, setLineMarket } from "./actions";
+import { assignPhoneLine, runDeliverabilityCheck, setLineMarket } from "./actions";
 import { fmtAbsolute, fmtPhone, fmtRelative } from "./format";
 
 /**
@@ -115,11 +115,12 @@ export function HubPhoneStatus({ hub, now }: { hub: HubPhoneReport; now: number 
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap gap-1.5">
-        <StatusPill tone={boolTone(hub.usb?.connected)} title={hub.usb?.since ? `Plugged in ${fmtAbsolute(hub.usb.since)}` : undefined}>
+        <StatusPill
+          tone={hub.wda?.transport === "wifi" && hub.usb?.connected !== true ? "muted" : boolTone(hub.usb?.connected)} title={hub.usb?.since ? `Plugged in ${fmtAbsolute(hub.usb.since)}` : undefined}>
           USB {hub.usb?.connected === true ? "on" : hub.usb?.connected === false ? "off" : "?"}
         </StatusPill>
         <StatusPill tone={wdaTone(hub.wda?.state ?? null)} title={hub.wda?.lastError ?? undefined}>
-          WDA {hub.wda?.state ?? "?"}
+          WDA {hub.wda?.transport === "wifi" ? "(Wi-Fi) " : ""}{hub.wda?.state ?? "?"}
         </StatusPill>
         <StatusPill tone={boolTone(hub.bluetooth?.connected)}>
           BT {hub.bluetooth?.connected === true ? "on" : hub.bluetooth?.connected === false ? "off" : "?"}
@@ -241,5 +242,40 @@ export function PhoneAssignment({
       {pending && <p className="text-[11px] text-muted-foreground">Saving…</p>}
       {error && <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}
     </div>
+  );
+}
+
+/* ---------------------------------------------------------- deliverability */
+
+/**
+ * "Check delivery": a manual deliverability run from this line to every other
+ * line and the Twilio receiver, any hour (lib/deliverability/check.ts). Results
+ * land in the activity feed as `deliverability` bridge events within ~20 min.
+ */
+export function CheckDeliveryButton({ lineId, label }: { lineId: string; label: string }) {
+  const [pending, startTransition] = useTransition();
+  const [note, setNote] = useState<string | null>(null);
+
+  function onClick() {
+    if (!confirm(`Text a test code from ${label} to the other lines and the Twilio number now?`)) return;
+    setNote(null);
+    startTransition(async () => {
+      try {
+        const res = await runDeliverabilityCheck(lineId);
+        setNote(res.error ?? `${res.texts ?? 0} test texts queued`);
+      } catch (e) {
+        setNote(e instanceof Error ? e.message : "Something went wrong");
+      }
+    });
+  }
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      {note && <span className="text-[11px] text-muted-foreground">{note}</span>}
+      <Button variant="outline" size="sm" onClick={onClick} disabled={pending}>
+        <MailCheck />
+        {pending ? "Queuing…" : "Check delivery"}
+      </Button>
+    </span>
   );
 }
