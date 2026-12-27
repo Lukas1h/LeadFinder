@@ -92,10 +92,14 @@ test("RSS parsing keeps description, source and link; friendly filter rejects ju
   assert.equal(isFitHeadline("Police Logs for June 10-11 | Crime"), false);
   assert.equal(isFitHeadline("DINT arrests two after Roseburg drug probe"), false);
   assert.equal(isFitHeadline("Now hiring: line cooks wanted downtown"), false);
+  assert.equal(isFitHeadline("Clackamas Varsity Football @ Roseburg - MaxPreps"), false);
   assert.equal(isFitHeadline("Schedule - Umpqua Valley Christian Monarchs (Roseburg, OR) Basketball 26-27 - MaxPreps"), false);
   assert.equal(isFitHeadline("Downtown Roseburg Dec 26.jpg - nrtoday.com"), false);
+  assert.equal(isFitHeadline("Missing Roseburg teen found safe"), false);
+  assert.equal(isFitHeadline("Roseburg house fire displaces family"), false);
   assert.equal(isFriendlyNews({ title: "Roseburg High School (OR) Basketball", source: "MaxPreps" }), false);
   assert.equal(isFitHeadline("New footbridge opens over the river downtown"), true);
+  assert.equal(isFitHeadline("New Roseburg restaurant opens downtown"), true);
   assert.equal(isFitHeadline("Roseburg football beats Grants Pass in league opener"), true);
   assert.equal(isFitHeadline("Up to 25-Foot Waves Coming to Oregon Coast"), true);
   assert.equal(isFitHeadline("Newport's Seafood and Wine Fest celebrates 50 years"), true);

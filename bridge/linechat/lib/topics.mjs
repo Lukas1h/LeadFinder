@@ -230,17 +230,19 @@ const UNFIT_NEWS = new RegExp(
   [
     // obituaries / deaths
     "obituar", "\\bobits?\\b", "funeral home", "celebration of life", "passed away",
-    "\\bdied\\b", "\\bdeaths?\\b", "\\bdead\\b", "killed", "fatal", "murder", "homicide",
+    "\\bdie[ds]?\\b", "\\bdeaths?\\b", "\\bdead\\b", "killed", "fatal", "murder", "homicide",
     "manslaughter", "suicide", "overdose",
     // crime / blotter / courts
     "police", "sheriff", "deput", "trooper", "state patrol", "\\bcrime\\b", "criminal",
-    "blotter", "arrest", "accused", "charged", "indict", "sentenc", "prison", "jail",
-    "inmate", "suspect", "manhunt", "shooting", "\\bshot\\b", "stabb", "assault", "beat(?:ing|en)?\\b",
+    "blotter", "arrest", "accused", "charged", "indict", "sentenc", "convict", "\\bguilty\\b",
+    "prison", "jail", "inmate", "suspect", "manhunt", "standoff", "\\bswat\\b", "shots fired",
+    "shooting", "\\bshot\\b", "stabb", "assault", "beat(?:ing|en)?\\b",
     "robbery", "burglar", "theft", "stolen", "fraud", "scam", "\\bdrugs?\\b", "meth", "fentanyl",
     "\\bduii?\\b", "hit-and-run", "crash", "collision", "wreck", "arson", "investigation",
     "\\bprobe\\b", "\\braid\\b", "seized", "lawsuit", "\\bsues?\\b", "\\bsued\\b", "\\bcourt\\b",
     "\\bjudge\\b", "\\bjury\\b", "\\btrial\\b", "verdict", "\\bplea\\b", "probation", "warrant",
-    "abuse", "neglect", "missing person", "sex offender", "domestic violence", "injured", "injur", "hospital",
+    "abuse", "neglect", "\\bmissing\\b", "sex offender", "domestic violence", "injured", "injur", "hospital",
+    "house fire", "structure fire", "apartment fire", "firefighters?", "fire department", "displac",
     // jobs / employment
     "hiring", "job fair", "job openings?", "job postings?", "\\bjobs?\\b", "careers?", "employment",
     "unemployment", "help wanted", "looking for workers", "recruit", "staffing", "apply now",
@@ -250,8 +252,8 @@ const UNFIT_NEWS = new RegExp(
     "public notice", "legal notice", "\\blegals\\b",
     // auto-generated pages / scoreboards / schedule / media pages
     "maxpreps", "flowrestling", "scorebooklive", "hudl", "sports illustrated", "newsbreak",
-    "schedule\\s*[-–—]", "^schedule\\b", "^preview\\b", "\\bvs\\.?\\b",
-    "\\bvideos?\\b", "\\(\\d{2}-\\d{2}\\)", "\\(or\\)", "\\.(jpe?g|png|gif|mp4)\\b",
+    "\\bschedules?\\b", "^preview\\b", "\\bvs\\.?\\b", "\\s@\\s",
+    "\\bvideos?\\b", "\\bphotos?\\b", "\\(\\d{2}-\\d{2}\\)", "\\(or\\)", "\\.(jpe?g|png|gif|mp4)\\b",
     "\\bscoreboard\\b", "\\bstandings\\b", "\\broster\\b", "how to watch", "live updates?",
     "weather forecast\\s*[-–—]",
     // national politics / generic encyclopedic hits
