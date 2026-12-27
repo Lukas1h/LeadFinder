@@ -52,7 +52,8 @@ if (args.includes("--help") || args.includes("-h")) {
   console.log(`usage: node linechat.mjs [--config <path>] [--dry-run] [--once-opener]
   --config       config JSON (default ~/.leadfinder-linechat/config.json)
   --dry-run      do everything except send texts / post flags (logs them)
-  --once-opener  send one friend opener now (all rules but the time slot) and exit`);
+  --once-opener  send one friend opener now (all rules but the time slot) and exit
+  --once-line-chat N  start N line-to-line chats now (different pairs), then keep running for replies`);
   process.exit(0);
 }
 const argValue = (name) => {
@@ -61,6 +62,7 @@ const argValue = (name) => {
 };
 const DRY_RUN = args.includes("--dry-run");
 const ONCE_OPENER = args.includes("--once-opener");
+const ONCE_LINE_CHATS = Number(argValue("--once-line-chat") ?? 0);
 
 function log(message) {
   console.log(`${new Date().toISOString()} ${message}`);
@@ -455,6 +457,14 @@ if (ONCE_OPENER) {
   await friendOpener();
   await postFlags();
   process.exit(0);
+}
+
+if (ONCE_LINE_CHATS > 0) {
+  const data = await api.getInbox(new Date().toISOString());
+  learnLines(data.lines);
+  for (let i = 0; i < ONCE_LINE_CHATS; i++) {
+    await lineChatOpener().catch((err) => log(`line chat failed: ${err?.message ?? err}`));
+  }
 }
 
 let polling = false;

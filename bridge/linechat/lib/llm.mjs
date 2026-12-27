@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 
 export const GO_API_URL = "https://opencode.ai/zen/go/v1/chat/completions";
 export const DEFAULT_MODEL = "deepseek-v4.1-flash";
-export const MAX_TOKENS = 400;
+export const MAX_TOKENS = 1000;
 export const RETRY_DELAY_MS = 20_000;
 export const REQUEST_TIMEOUT_MS = 90_000;
 

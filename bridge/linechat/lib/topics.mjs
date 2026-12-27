@@ -9,7 +9,7 @@ export const OPEN_METEO_URL =
   "https://api.open-meteo.com/v1/forecast?latitude=43.2165&longitude=-123.3417&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FLos_Angeles&forecast_days=1";
 
 export const GOOGLE_NEWS_RSS_URL =
-  "https://news.google.com/rss/search?q=Roseburg+Oregon&hl=en-US&gl=US&ceid=US:en";
+  "https://news.google.com/rss/search?q=Roseburg+Oregon+when:14d&hl=en-US&gl=US&ceid=US:en";
 
 export const WEATHER_CODES = {
   0: "clear",
@@ -133,10 +133,28 @@ export function parseRssHeadlines(xml) {
   return parseRssItems(xml).map((i) => i.title);
 }
 
-/** Newest headline that is not in `used`; returns null if none. */
-export function pickNewsHeadline(xml, used = []) {
+/**
+ * Headlines a friendly text should never be about (deaths, crime, accidents),
+ * or that aren't really news (game schedules "X @ Roseburg", job boards,
+ * listings, video pages).
+ */
+const UNFIT_HEADLINE =
+  /obituar|\bdie[ds]?\b|\bdeath|\bdead\b|killed|murder|homicide|shoot|stabb|arrest|charged|sentenc|prison|jail|suspect|police|sheriff|crash|fatal|overdose|abuse|assault|missing|\bfire\b|varsity|\s@\s|\bvs\.?\b|jobs?\b|hiring|careers?|for sale|real estate|listing|videos?\b|photos?\b|weather|forecast|drown|injur|hospital|election|candidate|mayor|council|ballot|homeless|camping|judge|court|lawsuit|sues?\b|flock cameras|closes|layoff|cancer|tribe|accus|beat(en|ing)?\b|schedule|\(OR\)|basketball|baseball|football|softball|volleyball|wrestl/i;
+/** Only fresh news: older headlines read oddly as "saw this today". */
+export const NEWS_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+
+/** A headline worth texting a friend about: not grim, not a listing, a real sentence. */
+export function isFitHeadline(title) {
+  const t = String(title ?? "").trim();
+  return t.split(/\s+/).length >= 5 && !UNFIT_HEADLINE.test(t);
+}
+
+/** Newest fit headline that is not in `used`; returns null if none. */
+export function pickNewsHeadline(xml, used = [], nowMs = Date.now()) {
   const usedSet = used instanceof Set ? used : new Set(Array.isArray(used) ? used : []);
-  const items = parseRssItems(xml).filter((it) => !usedSet.has(it.title));
+  const items = parseRssItems(xml).filter(
+    (it) => !usedSet.has(it.title) && isFitHeadline(it.title) && it.ts != null && nowMs - it.ts <= NEWS_MAX_AGE_MS,
+  );
   if (items.length === 0) return null;
   const withDates = items.filter((it) => it.ts != null);
   if (withDates.length === items.length) {

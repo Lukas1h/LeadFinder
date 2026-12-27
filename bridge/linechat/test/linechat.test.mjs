@@ -7,6 +7,7 @@ import { advancePlan, buildSlots, getOrCreateDayPlan } from "../lib/schedule.mjs
 import { chooseTopicKind, parseRssHeadlines, pickNewsHeadline } from "../lib/topics.mjs";
 
 const LUKAS = "+15414303372";
+const NOW = Date.parse("2026-12-27T00:00:00Z");
 const FRIEND = "+15413750022";
 
 test("slots: count, window, 35 min apart", () => {
@@ -53,10 +54,11 @@ test("topics rotate; weather once per target per day; headlines never reused", (
   assert.notEqual(chooseTopicKind({ lastKind: "news" }), "news");
   const kind = chooseTopicKind({ lastKind: "fact", targetKey: "f", day: "d", weatherUsed: { f: "d" } });
   assert.equal(kind, "news");
-  const xml = "<rss><item><title>Bridge opens - News Review</title><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Old story - KPIC</title><pubDate>Fri, 25 Dec 2026 10:00:00 GMT</pubDate></item></rss>";
-  assert.deepEqual(parseRssHeadlines(xml), ["Bridge opens", "Old story"]);
-  assert.equal(pickNewsHeadline(xml, ["Bridge opens"]), "Old story");
-  assert.equal(pickNewsHeadline(xml, ["Bridge opens", "Old story"]), null);
+  const xml = "<rss><item><title>Keith Allen Peterson obituary - Funeral Home</title></item><item><title>Clackamas Varsity Football @ Roseburg - MaxPreps</title></item><item><title>New footbridge opens over the river downtown - News Review</title><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate><pubDate>Sat, 26 Dec 2026 10:00:00 GMT</pubDate></item><item><title>Old story about the county fair - KPIC</title><pubDate>Fri, 25 Dec 2026 10:00:00 GMT</pubDate></item></rss>";
+  assert.equal(parseRssHeadlines(xml).length, 4);
+  assert.equal(pickNewsHeadline(xml, [], NOW), "New footbridge opens over the river downtown");
+  assert.equal(pickNewsHeadline(xml, ["New footbridge opens over the river downtown"], NOW), "Old story about the county fair");
+  assert.equal(pickNewsHeadline(xml, ["New footbridge opens over the river downtown", "Old story about the county fair"], NOW), null);
 });
 
 test("model input is only the one thread; output is cleaned", () => {
