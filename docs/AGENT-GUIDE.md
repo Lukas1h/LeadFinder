@@ -1215,7 +1215,10 @@ or test-send to an agent without his explicit ask).
   each. `bridge/linechat/linechat.mjs` (+ `lib/`) runs on imac-server
   (LaunchAgent `com.leadfinder.linechat`, config
   `~/.leadfinder-linechat/config.json`, state `state-v2.json`, log
-  `~/Library/Logs/leadfinder-linechat.log`; `--dry-run`, `--once-opener`). API
+  `~/Library/Logs/leadfinder-linechat.log`; `--dry-run`, `--once-opener`;
+  `--once-opener --force --to <phone> --topic weather|news|fact` is the
+  one-off test send: bypasses active-thread/quiet guards, targets one
+  configured friend, forces topic kind, and doesn't add to the quiet streak). API
   (bearer, `LINECHAT_TOKEN_HASH`): `GET inbox?since=` (inbound from friends or
   lines), `GET thread?lineId=&handle=`, `POST send {lineId, to, texts}` (`to`
   must be a friend or a line; ≤ 60/line/number/hour; outbox kind `warmup` due

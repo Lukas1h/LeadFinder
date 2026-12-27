@@ -703,14 +703,19 @@ export function pickTopicKind({ lastKind = null, allowedKinds = TOPIC_KINDS } = 
   return null;
 }
 
-/** Choose a topic kind respecting rotation, weather once/day, and news availability. */
+/**
+ * Choose a topic kind respecting rotation, weather once/day, and news availability.
+ * `forcedKind` bypasses all of that (test sends with --force --topic <kind>).
+ */
 export function chooseTopicKind({
   lastKind = null,
   targetKey = null,
   day = null,
   weatherUsed = {},
   newsAvailable = true,
+  forcedKind = null,
 } = {}) {
+  if (forcedKind != null) return TOPIC_KINDS.includes(forcedKind) ? forcedKind : null;
   const allowed = TOPIC_KINDS.filter((kind) => {
     if (kind === "weather") {
       return !(targetKey != null && day != null && weatherUsed && weatherUsed[targetKey] === day);

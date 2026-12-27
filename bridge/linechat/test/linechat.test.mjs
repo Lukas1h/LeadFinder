@@ -74,6 +74,14 @@ test("topics rotate weather/news/fact; weather once per target per day", () => {
     chooseTopicKind({ lastKind: "fact", targetKey: "f", day: "d", weatherUsed: { f: "d" }, newsAvailable: false }),
     "fact"
   );
+  // Forced topic (test sends) ignores rotation, weather/day use and news availability.
+  assert.equal(chooseTopicKind({ lastKind: "news", forcedKind: "news" }), "news");
+  assert.equal(
+    chooseTopicKind({ lastKind: "weather", targetKey: "f", day: "d", weatherUsed: { f: "d" }, forcedKind: "weather" }),
+    "weather"
+  );
+  assert.equal(chooseTopicKind({ lastKind: "fact", newsAvailable: false, forcedKind: "news" }), "news");
+  assert.equal(chooseTopicKind({ forcedKind: "bogus" }), null);
   // Old state may say the last opener was a kind no longer in the rotation.
   assert.ok(TOPIC_KINDS.includes(chooseTopicKind({ lastKind: "something" })));
 });

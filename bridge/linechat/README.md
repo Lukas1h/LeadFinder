@@ -37,5 +37,7 @@ Full rules: docs/AGENT-GUIDE.md, "Line chat v2".
 ```
 node linechat.mjs --dry-run       # everything but sending
 node linechat.mjs --once-opener   # one friend opener now, then exit
+node linechat.mjs --once-opener --force --to +15414303372 --topic news
+                                  # test send: bypass active/quiet checks, pick contact/topic
 node --test "test/*.test.mjs"
 ```

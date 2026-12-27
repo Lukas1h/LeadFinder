@@ -37,6 +37,7 @@ import {
   rememberOpener,
   rememberThreadContext,
   summarizeWeather,
+  TOPIC_KINDS,
   usedFactAbouts,
 } from "./lib/topics.mjs";
 
@@ -57,6 +58,9 @@ if (args.includes("--help") || args.includes("-h")) {
   --config       config JSON (default ~/.leadfinder-linechat/config.json)
   --dry-run      do everything except send texts / post flags (logs them)
   --once-opener  send one friend opener now (all rules but the time slot) and exit
+  --force        with --once-opener: bypass active-thread/quiet checks for this send
+  --to <phone>   with --force: send to this configured friend instead of rotating
+  --topic <kind> with --force: force opener topic (weather, news or fact)
   --once-line-chat N  start N line-to-line chats now (different pairs), then keep running for replies`);
   process.exit(0);
 }
@@ -66,6 +70,9 @@ const argValue = (name) => {
 };
 const DRY_RUN = args.includes("--dry-run");
 const ONCE_OPENER = args.includes("--once-opener");
+const FORCE = args.includes("--force");
+const TO = argValue("--to");
+const TOPIC = argValue("--topic");
 const ONCE_LINE_CHATS = Number(argValue("--once-line-chat") ?? 0);
 
 function log(message) {
@@ -103,6 +110,23 @@ function loadConfig(configPath) {
 }
 
 const cfg = loadConfig(expand(argValue("--config") || path.join(BASE_DIR, "config.json")));
+const fail = (message) => {
+  console.error(message);
+  process.exit(1);
+};
+if ((FORCE || args.includes("--to") || args.includes("--topic")) && !ONCE_OPENER) {
+  fail("--force, --to and --topic are only valid with --once-opener");
+}
+if (args.includes("--to") && (!TO || TO.startsWith("--"))) fail("--to requires a phone number");
+if (args.includes("--topic") && (!TOPIC || TOPIC.startsWith("--"))) {
+  fail(`--topic requires one of: ${TOPIC_KINDS.join(", ")}`);
+}
+if (TOPIC != null && !TOPIC_KINDS.includes(TOPIC)) {
+  fail(`--topic must be one of: ${TOPIC_KINDS.join(", ")}`);
+}
+if (TO != null && !cfg.contacts.includes(TO)) {
+  fail(`--to ${TO} is not a configured friend (${cfg.contacts.join(", ")})`);
+}
 const api = createApi({ url: cfg.url, token: cfg.token });
 
 // ---------- pid lock ----------
@@ -318,9 +342,15 @@ async function fetchText(url) {
 }
 
 /** Pick today's topic for a target ("friend:+1…" or "pair:…") and the model instruction for it. */
-async function pickTopic(targetKey) {
+async function pickTopic(targetKey, { forcedKind = null } = {}) {
   const day = localDay();
-  let kind = chooseTopicKind({ lastKind: state.lastKind, targetKey, day, weatherUsed: state.weatherUsed });
+  let kind = chooseTopicKind({
+    lastKind: state.lastKind,
+    targetKey,
+    day,
+    weatherUsed: state.weatherUsed,
+    forcedKind,
+  });
   if (kind === "weather") {
     try {
       const summary = summarizeWeather(JSON.parse(await fetchText(OPEN_METEO_URL)));
@@ -396,15 +426,17 @@ async function lastActivityMs(linePhone, handle) {
   return { thread, lastMs: last ? Date.parse(last.sentAt) : 0 };
 }
 
-async function friendOpener() {
-  const friends = cfg.contacts.filter((f) => !isQuiet(state, f));
+async function friendOpener({ force = false, to = null, topicKind = null } = {}) {
+  if (to != null && !cfg.contacts.includes(to)) return log(`opener: ${to} is not a friend; skipped`);
+  const candidates = to != null ? [to] : cfg.contacts;
+  const friends = force ? candidates.slice() : candidates.filter((f) => !isQuiet(state, f));
   if (friends.length === 0) {
-    log("opener: every friend is quiet; skipped");
+    log(to != null ? `opener: ${to} is quiet; skipped` : "opener: every friend is quiet; skipped");
     return;
   }
   // Alternate between friends.
   const ordered = cfg.contacts.map((_, i) => cfg.contacts[(state.friendTurn + i) % cfg.contacts.length]);
-  const friend = ordered.find((f) => friends.includes(f));
+  const friend = to != null ? to : ordered.find((f) => friends.includes(f));
   state.friendTurn = (cfg.contacts.indexOf(friend) + 1) % cfg.contacts.length;
 
   // The line that texted this friend least recently.
@@ -414,22 +446,24 @@ async function friendOpener() {
   if (!linePhone) return log("opener: no lines known yet; skipped");
 
   const { thread, lastMs } = await lastActivityMs(linePhone, friend);
-  if (Date.now() - lastMs < ACTIVE_THREAD_MS) return log(`opener: ${linePhone} -> ${friend} is active; skipped`);
+  if (!force && Date.now() - lastMs < ACTIVE_THREAD_MS) return log(`opener: ${linePhone} -> ${friend} is active; skipped`);
 
-  const plan = planOpener({ linePhone, friend, lukas: cfg.lukas, introduced: state.introduced });
+  const normalPlan = planOpener({ linePhone, friend, lukas: cfg.lukas, introduced: state.introduced });
+  const plan = force && topicKind ? { action: "model" } : normalPlan;
+  const forcedIntroSkip = force && topicKind && normalPlan.action === "intro";
   let text;
   if (plan.action === "intro") {
     text = INTRO_TEXT;
   } else {
     const targetKey = `friend:${friend}`;
-    const topic = await pickTopic(targetKey);
+    const topic = await pickTopic(targetKey, { forcedKind: topicKind });
     text = await model(linePhone, thread, "opener", topic.material, topic.kind === "fact" ? usedFactAbouts(state.openers) : []);
     if (!text || text === "[skip]") return log("opener: model returned nothing; skipped");
     rememberTopic(topic, targetKey, text, `${linePhone}|${friend}`);
   }
   await send(linePhone, friend, text, plan.action === "intro" ? "intro" : "opener");
-  if (plan.action === "intro") markIntroduced(state.introduced, linePhone, friend);
-  recordOpener(state, friend, new Date().toISOString(), lineIdByPhone.get(linePhone));
+  if (plan.action === "intro" || forcedIntroSkip) markIntroduced(state.introduced, linePhone, friend);
+  if (!force) recordOpener(state, friend, new Date().toISOString(), lineIdByPhone.get(linePhone));
   saveState();
 }
 
@@ -505,7 +539,7 @@ log(`linechat v2 starting (${cfg.lines.length} lines, ${cfg.contacts.length} fri
 if (ONCE_OPENER) {
   const data = await api.getInbox(new Date().toISOString());
   learnLines(data.lines);
-  await friendOpener();
+  await friendOpener({ force: FORCE, to: TO ?? null, topicKind: TOPIC ?? null });
   await postFlags();
   process.exit(0);
 }
