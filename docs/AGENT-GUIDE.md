@@ -2332,11 +2332,18 @@ next listing comes up (usually 1–4 weeks after first contact).
   `feed_reel_play`, `feed_reel_watch`, `kit_posts_scroll`,
   `kit_stories_scroll` and `gallery_scroll` (details in the
   `portfolio_sessions` / `portfolio_events` bullet below); `?preview=1` and
-  link-preview crawlers still record nothing. Links with no `content.ogImage` preview
-  with the static 1200x630 launch-kit card (`public/agent-page/og/launch-kit.jpg`,
-  the phone with our real hahn__media McMillan feed; regenerate with
-  `scripts/make-launch-kit-og.mjs`); `content.ogImage` still overrides it. A
-  featured shoot does not replace the card on launch-kit links.
+  link-preview crawlers still record nothing. Links with no `content.ogImage`
+  preview with a 1200x630 launch-kit card: `/api/portfolio/<slug>/og` (`next/og`
+  `ImageResponse`, `src/lib/launchKitOg*.ts*`) draws that link's own kit listing
+  in the phone (kitPhotos.cover or the listing's first photo, address,
+  city/state/zip, price, agent name + brokerage, headshot as the IG avatar,
+  handle from the agent name) with the same Hahn Media pitch on the left; its
+  `?v=<hash>` URL changes with the rendered data and is cached `immutable`.
+  No kit listing, a listing with no photos, or a render error falls back to the
+  static `public/agent-page/og/launch-kit.jpg` (phone with our real hahn__media
+  McMillan feed; regenerate with `scripts/make-launch-kit-og.mjs`).
+  `content.ogImage` still overrides either. A featured shoot does not replace
+  the card on launch-kit links.
 - Sending one: the **Portfolio link** quick action (first on every outreach
   text template) opens the builder for that agent; an agent who already has a
   link opens its editor instead. After saving, **Text it to

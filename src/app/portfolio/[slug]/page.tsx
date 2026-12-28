@@ -16,6 +16,7 @@ import { getFeaturedShoot } from "@/lib/portfolioFeatured";
 import { inArea } from "@/lib/markets";
 import { AgentPageView } from "./view";
 import { LaunchKitView, type KitAgent } from "./launch-kit";
+import { LAUNCH_KIT_OG_IMAGE, launchKitOgUrl, loadLaunchKitOg } from "@/lib/launchKitOg";
 
 // Same reasoning as the gallery route: a fresh navigation from outside the
 // app, not an in-app tab switch, so there's no "instant" shell to preserve.
@@ -26,27 +27,14 @@ const SITE = PORTFOLIO_ORIGIN;
 /** White browser chrome (Safari's top bar) instead of the admin app's dark theme color. */
 export const viewport: Viewport = { themeColor: "#ffffff" };
 
-/**
- * The link preview (iMessage, Facebook…) for links with no content.ogImage.
- * Launch-kit links show the static launch-kit card (phone with our real
- * hahn__media feed, 1200x630, scripts/make-launch-kit-og.mjs) so the preview
- * says what the offer is; other links keep the lead portfolio photo (never
- * the agent's own listing before the page shows it, Lukas 2026-10-26). An area
- * template or the builder can still set its own (content.ogImage, e.g. a drone
- * shot of the town). Absolute URL: crawlers don't resolve relative paths.
- */
-const LAUNCH_KIT_OG_IMAGE = "/agent-page/og/launch-kit.jpg";
-function previewImage(c: PortfolioContent | undefined): string {
-  const fallback = c?.launchKit
-    ? LAUNCH_KIT_OG_IMAGE
-    : (AGENT_PAGE_PHOTOS.find((p) => p.key === c?.leadPhoto) ?? AGENT_PAGE_PHOTOS[0]).src;
-  const src = c?.ogImage || fallback;
-  return src.startsWith("http") ? src : `${SITE}${src}`;
-}
+const absoluteImage = (src: string) => (src.startsWith("http") ? src : `${SITE}${src}`);
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const [link] = await db.select({ content: portfolioLinks.content }).from(portfolioLinks).where(eq(portfolioLinks.slug, slug));
+  const [link] = await db
+    .select({ content: portfolioLinks.content, agentId: portfolioLinks.agentId })
+    .from(portfolioLinks)
+    .where(eq(portfolioLinks.slug, slug));
   const c = link?.content;
   const area = c?.area?.trim() || "Eugene";
   // A page leading with a shoot near theirs previews as that shoot.
@@ -55,16 +43,23 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     ? [featured.address, featured.city].filter(Boolean).join(", ")
     : `Real estate photo & video ${inArea(area)} | Hahn Media`;
   const description = "Cinematic media that sells listings quicker.";
-  // A page leading with a shoot near theirs previews as that shoot (unless it's
-  // a launch-kit page, whose card is the default while launchKit has no ogImage).
-  const firstFeatured = featured?.photoUrls[0];
-  const images = [
-    !c?.ogImage && !c?.launchKit && firstFeatured
-      ? firstFeatured.startsWith("http")
-        ? firstFeatured
-        : `${SITE}${firstFeatured}`
-      : previewImage(c),
-  ];
+  // The link preview (iMessage, Facebook…). An explicit content.ogImage always
+  // wins. Launch-kit links get their own listing in the phone (dynamic route,
+  // cached by its data version), else the static launch-kit card; other links
+  // keep the featured shoot if they lead with one, else the lead portfolio
+  // photo (never the agent's own listing before the page shows it, Lukas
+  // 2026-10-26). Absolute URL: crawlers don't resolve relative paths.
+  let src: string;
+  if (c?.ogImage) src = c.ogImage;
+  else if (c?.launchKit) {
+    const data = await loadLaunchKitOg(c, link?.agentId ?? null, slug).catch((err) => {
+      console.error("launch kit og data failed", slug, err);
+      return null;
+    });
+    src = data ? launchKitOgUrl(slug, data.version) : LAUNCH_KIT_OG_IMAGE;
+  } else if (featured?.photoUrls[0]) src = featured.photoUrls[0];
+  else src = (AGENT_PAGE_PHOTOS.find((p) => p.key === c?.leadPhoto) ?? AGENT_PAGE_PHOTOS[0]).src;
+  const images = [absoluteImage(src)];
   return {
     title,
     description,
