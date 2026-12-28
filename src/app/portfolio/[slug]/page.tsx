@@ -3,7 +3,7 @@ import { after } from "next/server";
 import { headers } from "next/headers";
 import type { Metadata, Viewport } from "next";
 import { db } from "@/db";
-import { agents, portfolioLinks, type PortfolioContent } from "@/db/schema";
+import { agents, listings, portfolioLinks, type PortfolioContent } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { notifyPortfolioView } from "@/lib/push";
 import { PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
@@ -15,6 +15,7 @@ import { PageTracker } from "./tracker";
 import { getFeaturedShoot } from "@/lib/portfolioFeatured";
 import { inArea } from "@/lib/markets";
 import { AgentPageView } from "./view";
+import { LaunchKitView, type KitAgent } from "./launch-kit";
 
 // Same reasoning as the gallery route: a fresh navigation from outside the
 // app, not an in-app tab switch, so there's no "instant" shell to preserve.
@@ -79,7 +80,7 @@ export default async function PortfolioPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ preview?: string; fbclid?: string | string[] }>;
+  searchParams: Promise<{ preview?: string; design?: string; listing?: string; listing2?: string; fbclid?: string | string[] }>;
 }) {
   const { slug } = await params;
   const sp = await searchParams;
@@ -122,6 +123,28 @@ export default async function PortfolioPage({
   const agentPhone = link.agentId
     ? ((await db.select({ phone: agents.phone }).from(agents).where(eq(agents.id, link.agentId)))[0]?.phone ?? null)
     : null;
+  // The "launch kit" design (2026-12-28 test): content.launchKit, or ?design=kit on a preview
+  // (so Lukas can look at any page in it without saving anything); ?listing=<listings.id> on a preview
+  // (and ?listing2=) try listings for the sample posts the same way.
+  const previewId = (v: string | undefined) => (preview && v && /^[0-9a-f-]{36}$/i.test(v) ? v : null);
+  if (c.launchKit || (preview && sp.design === "kit")) {
+    const kitListingId = previewId(sp.listing) ?? c.kitListingId ?? null;
+    const kitListing2Id = previewId(sp.listing2) ?? c.kitListingId2 ?? null;
+    // Picks are for the saved listings; ignore them when a preview override
+    // shows different listings.
+    const kitPhotos =
+      kitListingId === (c.kitListingId ?? null) && kitListing2Id === (c.kitListingId2 ?? null) ? c.kitPhotos ?? null : null;
+    return (
+      <LaunchKitView
+        content={c}
+        slug={slug}
+        agentPhone={agentPhone}
+        apiBase={`/api/portfolio/${slug}`}
+        tracker={!preview && <PageTracker slug={slug} />}
+        agent={link.agentId ? await kitAgent(link.agentId, kitListingId, kitListing2Id, kitPhotos) : null}
+      />
+    );
+  }
   return (
     <AgentPageView
       content={c}
@@ -131,4 +154,50 @@ export default async function PortfolioPage({
       tracker={!preview && <PageTracker slug={slug} />}
     />
   );
+}
+
+/** The agent's name, brokerage, headshot and the listings picked for the launch kit's sample posts. */
+async function kitAgent(
+  agentId: string,
+  listingId: string | null,
+  listing2Id: string | null,
+  kitPhotos: PortfolioContent["kitPhotos"]
+): Promise<KitAgent | null> {
+  const [a] = await db
+    .select({ name: agents.name, brokerage: agents.brokerage, headshotUrl: agents.headshotUrl, phone: agents.phone })
+    .from(agents)
+    .where(eq(agents.id, agentId));
+  if (!a) return null;
+  const [listing, listing2] = await Promise.all([kitListing(listingId), kitListing(listing2Id)]);
+  const picks = kitPhotos ?? null;
+  if (picks && listing) {
+    // The posts read photos 0 (cover), 2 (page), 3 (figure), 4 (inset) and
+    // fall back to 5 for the Pending post when there is no second listing.
+    listing.photos = [picks.cover, picks.cover, picks.page, picks.figure, picks.inset, picks.pending];
+  }
+  if (picks && listing2) {
+    listing2.photos = [picks.pending, ...listing2.photos.filter((p) => p !== picks.pending)];
+  }
+  return { name: a.name, brokerage: a.brokerage, headshotUrl: a.headshotUrl, phone: a.phone, listing, listing2 };
+}
+
+/** One listing for the sample posts; null when unset, missing or without photos. */
+async function kitListing(id: string | null): Promise<KitAgent["listing"]> {
+  if (!id) return null;
+  const [l] = await db
+    .select({ photos: listings.photos, address: listings.address, city: listings.city, state: listings.state, zipcode: listings.zipcode, price: listings.price, beds: listings.bedrooms, baths: listings.bathrooms, sqft: listings.livingArea })
+    .from(listings)
+    .where(eq(listings.id, id));
+  if (!l || (l.photos?.length ?? 0) === 0) return null;
+  return {
+    photos: (l.photos ?? []).slice(0, 8),
+    address: l.address,
+    city: l.city,
+    state: l.state,
+    zipcode: l.zipcode,
+    price: l.price,
+    beds: l.beds != null ? Number(l.beds) : null,
+    baths: l.baths != null ? Number(l.baths) : null,
+    sqft: l.sqft,
+  };
 }

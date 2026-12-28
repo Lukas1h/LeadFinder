@@ -20,19 +20,19 @@ import { INSTAGRAM_URL } from "@/lib/siteUrls";
 
 // Same brand pairing as the main site and the client gallery: Noto Serif for
 // headings, Outfit for everything else.
-const notoSerif = Noto_Serif({
+export const notoSerif = Noto_Serif({
   subsets: ["latin"],
   weight: ["400", "700"],
   style: ["normal", "italic"],
   variable: "--font-portfolio-serif",
 });
-const outfit = Outfit({
+export const outfit = Outfit({
   subsets: ["latin"],
   weight: ["400", "500", "600"],
   variable: "--font-portfolio-sans",
 });
 
-const serif = "font-[family-name:var(--font-portfolio-serif)]";
+export const serif = "font-[family-name:var(--font-portfolio-serif)]";
 
 // Where the "Trusted by agents at" logo strip sits: right under the hero video, or after the photos.
 const TRUST_STRIP_POSITION = "afterVideo" as "afterVideo" | "afterPhotos";
@@ -442,7 +442,7 @@ async function ListingCards({ apiBase, listings, newStyle }: { apiBase: string; 
  * — photos past what fills those rows are hidden at that size, so a grid never
  * ends on a half-empty row.
  */
-function PhotoGrid({ photos, desktopRows, className }: { photos: AgentPagePhoto[]; desktopRows: number; className?: string }) {
+export function PhotoGrid({ photos, desktopRows, className }: { photos: AgentPagePhoto[]; desktopRows: number; className?: string }) {
   if (photos.length === 0) return null;
   const small = 4;
   const large = 3 * desktopRows;
@@ -719,7 +719,7 @@ function MenuPricing({ menu }: { menu: ResolvedMenu }) {
  * AGENT_PAGE_PHOTOS in its own order; the per-link lead photo doesn't apply.
  */
 /** The first full-width image: two of Lukas's flyers on a table (print media; 2026-11-30). pf-05 (p[9]) is left out. */
-const FLYERS_MOCKUP: AgentPagePhoto = {
+export const FLYERS_MOCKUP: AgentPagePhoto = {
   key: "flyers-mockup",
   src: "/agent-page/flyers-mockup.jpg",
   alt: "Two custom real estate listing flyers printed by Hahn Media on a wood table",
@@ -833,7 +833,7 @@ function ShooterPhotos({ name, photos, mobileSwap = [] }: { name: string; photos
  * they'll have ("for when your next listing comes up"), the button, and a
  * preview of the contact card so the outcome is tangible.
  */
-function SaveContact({
+export function SaveContact({
   bookHref,
   vcardHref,
   firstName,

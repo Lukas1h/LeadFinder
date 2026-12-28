@@ -374,6 +374,10 @@ export const agents = pgTable("agents", {
   // no listing on file, and their office is what makes "I shot for someone at
   // your brokerage" work (see lib/clientOffices.ts).
   brokerage: text("brokerage"),
+  // The agent's headshot (an image URL), shown as the profile picture on the
+  // launch-kit portfolio page's sample Instagram posts. Null = a generic icon.
+  // To be filled by a profile scrape later (2026-12-28).
+  headshotUrl: text("headshot_url"),
 
   // What kind of line `phone` is, from Twilio Lookup's line type
   // intelligence (lib/phoneLineType.ts): mobile, landline, fixedVoip,
@@ -769,6 +773,41 @@ export interface PortfolioContent {
    * Null/absent = Auto: by the agent's area code, else the page's market.
    */
   myPhone?: string | null;
+  /**
+   * The "launch kit" design (2026-12-28 test, portfolio/[slug]/launch-kit.tsx):
+   * sells time saved — one booking, flyers + a social kit (free posts with the
+   * agent's own name/brokerage, a reel) done for them. Absent = the usual page.
+   */
+  launchKit?: boolean;
+  /**
+   * The agent's listing (listings.id) the launch kit's sample posts are made
+   * from, picked in the builder. Null/absent = no listing: the posts use our
+   * own portfolio photos.
+   */
+  kitListingId?: string | null;
+  /** Optional second listing (listings.id) for the launch kit's "Pending" sample post; absent = another photo of the first. */
+  kitListingId2?: string | null;
+  /**
+   * The photo (URL) each launch-kit sample post uses, picked by Gemini when the
+   * listing is chosen in the builder (lib/kitPhotoPick.ts) and swappable there.
+   * `pending` comes from the second listing when there is one. Absent = the
+   * listing's photos in their own order.
+   */
+  kitPhotos?: KitPhotoPicks | null;
+}
+
+/** Launch-kit photo slots — see PortfolioContent.kitPhotos. */
+export interface KitPhotoPicks {
+  /** Listed cover: front exterior with sky room above the roof. */
+  cover: string;
+  /** "Just listed in…" slide: the best wide interior. */
+  page: string;
+  /** Collage main photo: kitchen or the standout room. */
+  figure: string;
+  /** Collage inset: a detail / second interior, different room from `figure`. */
+  inset: string;
+  /** Pending post: another exterior / backyard (from listing 2 when set). */
+  pending: string;
 }
 
 /** What an area template presets in the builder; every field optional = leave the builder's default. */

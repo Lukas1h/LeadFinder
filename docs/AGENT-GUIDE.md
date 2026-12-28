@@ -2302,6 +2302,32 @@ next listing comes up (usually 1–4 weeks after first contact).
   the page is served. Older random slugs still work there: 6 chars as
   `r.lukashahn.media/<slug>`, 4 chars as `r.lukashahn.media/portfolio?i=<slug>`.
   The page never shows who it's for.
+- **Launch-kit design** (2026-12-28, the page Lukas is now testing; files
+  `src/app/portfolio/[slug]/launch-kit*.tsx`): pitches time saved, not photo
+  quality. MLS-ready photos/drone/video, printed flyers and a **free social
+  kit** (7 posts, 3 stories, captions written; Pending/Sold posts sent the day
+  the listing changes) from one booking; social video +$99, flyers from the
+  market's `flyers` price. A phone mockup of an Instagram feed pins centred
+  and the page scroll drives the feed (CSS scroll-driven animation, JS
+  fallback; viewport height locked once in JS because iOS 26 Safari changes
+  even `svh` with its toolbar). On by `content.launchKit`; preview any page
+  with `?preview=1&design=kit` (plus `&listing=<listings.id>` /
+  `&listing2=`), which saves nothing. Content fields: `kitListingId` (the
+  agent's listing the sample posts are built from, live ports of Lukas's
+  ReVideo social templates), `kitListingId2` (optional, the "Pending" post),
+  `kitPhotos` (`KitPhotoPicks`: cover / page / figure / inset / pending photo
+  URLs, picked by Gemini 3.5 Flash-Lite from up to 24+12 small Zillow photos —
+  `src/lib/kitPhotoPick.ts`, `pickKitPhotosAction` — and swappable in the
+  builder). No listing = the feed is only our own real McMillan/Alameda renders
+  posted as hahn__media, never placeholders. `agents.headshot_url` (empty
+  until a profile scrape fills it) is the posts' avatar, else a generic icon.
+  **Every new link uses it:** the builder's checkbox starts ticked on new
+  links (and preselects the agent's newest listing with photos, then picks
+  photos), and `ensurePortfolioLinkForAgent` (auto replies, inbox actions)
+  sets `launchKit: true`, the newest listing with photos and Gemini's picks
+  (≤15 s, else none). Existing links keep their design. Images live in Blob
+  under `agent-page/social/{mcmillan,alameda}/`, `agent-page/flyers/` and
+  `agent-page/video/listing-reel-*`.
 - Sending one: the **Portfolio link** quick action (first on every outreach
   text template) opens the builder for that agent; an agent who already has a
   link opens its editor instead. After saving, **Text it to

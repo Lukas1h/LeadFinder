@@ -10,19 +10,23 @@ import { recordPortfolioLinkText } from "@/app/messaging/replyActions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { PortfolioContent, PortfolioListing } from "@/db/schema";
+import type { KitPhotoPicks, PortfolioContent, PortfolioListing } from "@/db/schema";
+import { KitPhotoSlots } from "./KitPhotoSlots";
 import { AGENT_PAGE_PHOTOS, AGENT_PAGE_VIDEOS } from "@/lib/agentPage";
-import { formatPhone } from "@/lib/format";
+import { formatPhone, formatPrice } from "@/lib/format";
 import { LUKAS_PHONES, isLukasPhone, lukasPhoneForAgentPhone } from "@/lib/lukasPhones";
 import { portfolioPreviewUrl } from "@/lib/siteUrls";
 import {
   createPortfolioLinkAction,
   getPortfolioPrefill,
+  listKitListingsForAgent,
+  pickKitPhotosAction,
   searchAgentsForPortfolio,
   searchJobsForPortfolio,
   updatePortfolioLinkAction,
   uploadPortfolioImage,
   type AgentMatch,
+  type KitListingOption,
 } from "../actions";
 
 /** Where the builder starts: a new link (maybe prefilled from an agent), or an existing one being edited. */
@@ -35,6 +39,8 @@ export interface BuilderStart {
   templateName?: string | null;
   /** The shoot the page leads with (content.featuredBookingId), for its label. */
   featured?: { bookingId: string; address: string; city: string | null } | null;
+  /** The agent's listings with photos, for the launch kit's sample-post picker. */
+  kitListings?: KitListingOption[];
 }
 
 /**
@@ -60,6 +66,54 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
   const [streetOnly, setStreetOnly] = useState(c.streetOnly ?? false);
   const [testimonialNameOnly, setTestimonialNameOnly] = useState(c.testimonialNameOnly ?? false);
   const [newStyle, setNewStyle] = useState(c.newStyle ?? true);
+  // New links start on the launch-kit design (Lukas, 2026-12-28); an existing link keeps what it had.
+  const [launchKit, setLaunchKit] = useState(c.launchKit ?? start.linkId == null);
+  const [kitListingId, setKitListingId] = useState(c.kitListingId ?? "");
+  const [kitListingId2, setKitListingId2] = useState(c.kitListingId2 ?? "");
+  const [kitListings, setKitListings] = useState<KitListingOption[]>(start.kitListings ?? []);
+  const [kitPhotos, setKitPhotos] = useState<KitPhotoPicks | null>(c.kitPhotos ?? null);
+  const [pickPhotos, setPickPhotos] = useState<string[]>([]);
+  const [pickPhotos2, setPickPhotos2] = useState<string[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [pickFailed, setPickFailed] = useState(false);
+  const pickRun = useRef(0);
+
+  /** Asks Gemini for the best photo per kit slot; a newer call supersedes an older one. */
+  const runPick = async (id1: string, id2: string) => {
+    const run = ++pickRun.current;
+    setPickFailed(false);
+    if (!id1) {
+      setPicking(false);
+      setKitPhotos(null);
+      setPickPhotos([]);
+      setPickPhotos2([]);
+      return;
+    }
+    setPicking(true);
+    try {
+      const res = await pickKitPhotosAction(id1, id2 || null);
+      if (run !== pickRun.current) return;
+      setKitPhotos(res.picks);
+      setPickPhotos(res.photos);
+      setPickPhotos2(res.photos2);
+      setPickFailed(!res.picks);
+    } catch {
+      if (run !== pickRun.current) return;
+      setKitPhotos(null);
+      setPickFailed(true);
+    } finally {
+      if (run === pickRun.current) setPicking(false);
+    }
+  };
+
+  const clearKitPhotos = () => {
+    pickRun.current++;
+    setPicking(false);
+    setPickFailed(false);
+    setKitPhotos(null);
+    setPickPhotos([]);
+    setPickPhotos2([]);
+  };
   // "" = Auto: the page picks by the agent's area code, else its market (lib/lukasPhones.ts).
   const [myPhone, setMyPhone] = useState(isLukasPhone(c.myPhone) ? c.myPhone : "");
   const [ogImage, setOgImage] = useState<string | null>(c.ogImage ?? null);
@@ -91,10 +145,28 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
 
   const pickAgent = async (a: AgentMatch | null) => {
     setAgent(a);
-    if (!a) return;
+    if (!a) {
+      setKitListings([]);
+      setKitListingId("");
+      setKitListingId2("");
+      clearKitPhotos();
+      return;
+    }
     setLoadingAgent(true);
+    setKitListingId("");
+    setKitListingId2("");
+    clearKitPhotos();
     try {
-      const prefill = await getPortfolioPrefill(a.id);
+      const [prefill, agentListings] = await Promise.all([
+        getPortfolioPrefill(a.id),
+        listKitListingsForAgent(a.id).catch(() => []),
+      ]);
+      setKitListings(agentListings);
+      // Preselect their newest listing and let Gemini pick its photos.
+      if (agentListings[0]) {
+        setKitListingId(agentListings[0].id);
+        void runPick(agentListings[0].id, "");
+      }
       if (!prefill) return;
       setFirstName(prefill.firstName);
       setArea(prefill.area);
@@ -135,6 +207,10 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
         streetOnly,
         testimonialNameOnly,
         newStyle,
+        launchKit,
+        kitListingId: kitListings.some((l) => l.id === kitListingId) ? kitListingId : null,
+        kitListingId2: kitListings.some((l) => l.id === kitListingId2) ? kitListingId2 : null,
+        kitPhotos: launchKit && kitListings.some((l) => l.id === kitListingId) ? kitPhotos : null,
         listings,
         ogImage,
         featuredBookingId: featured?.bookingId ?? null,
@@ -310,7 +386,67 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
           <input type="checkbox" checked={newStyle} onChange={(e) => setNewStyle(e.target.checked)} />
           New style (listings first, outcome tiles, no hero discount or sound button, pricing last)
         </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={launchKit} onChange={(e) => setLaunchKit(e.target.checked)} />
+          Launch kit design (test)
+        </label>
       </section>
+
+      {launchKit && (
+        <>
+        <section className="flex flex-col gap-1.5">
+          <Label htmlFor="pl-kit-listing">Listing for sample posts</Label>
+          <select
+            id="pl-kit-listing"
+            value={kitListingId}
+            onChange={(e) => {
+              setKitListingId(e.target.value);
+              void runPick(e.target.value, kitListingId2);
+            }}
+            className="h-9 max-w-xs rounded-md border bg-transparent px-3 text-sm"
+          >
+            <option value="">None (our photos)</option>
+            {kitListings.map((l) => (
+              <option key={l.id} value={l.id}>
+                {[l.address, l.city].filter(Boolean).join(", ") || "No address"}
+                {l.price != null ? ` — ${formatPrice(l.price)}` : ""}
+              </option>
+            ))}
+          </select>
+        </section>
+        <section className="flex flex-col gap-1.5">
+          <Label htmlFor="pl-kit-listing2">Second listing (the &quot;Pending&quot; sample post, optional)</Label>
+          <select
+            id="pl-kit-listing2"
+            value={kitListingId2}
+            onChange={(e) => {
+              setKitListingId2(e.target.value);
+              if (kitListingId) void runPick(kitListingId, e.target.value);
+            }}
+            className="h-9 max-w-xs rounded-md border bg-transparent px-3 text-sm"
+          >
+            <option value="">None (another photo of the first)</option>
+            {kitListings.map((l) => (
+              <option key={l.id} value={l.id}>
+                {[l.address, l.city].filter(Boolean).join(", ") || "No address"}
+                {l.price != null ? ` — ${formatPrice(l.price)}` : ""}
+              </option>
+            ))}
+          </select>
+        </section>
+        {kitListingId && (
+          <KitPhotoSlots
+            picks={kitPhotos}
+            photos={pickPhotos}
+            photos2={pickPhotos2}
+            picking={picking}
+            failed={pickFailed}
+            onChange={setKitPhotos}
+            onRepick={() => void runPick(kitListingId, kitListingId2)}
+          />
+        )}
+        </>
+      )}
 
       <section className="flex flex-col gap-1.5">
         <Label htmlFor="pl-my-phone">My number on the page</Label>

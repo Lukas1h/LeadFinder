@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import { newestPortfolioLinkForAgent } from "@/lib/portfolioLink";
-import { getPortfolioPrefill } from "../actions";
+import { getPortfolioPrefill, listKitListingsForAgent } from "../actions";
 import { PortfolioLinkBuilder } from "./PortfolioLinkBuilder";
 
 const UUID_RE = /^[0-9a-f-]{36}$/i;
@@ -33,6 +33,7 @@ export default async function NewPortfolioLinkPage({ searchParams }: { searchPar
 async function BuilderContent({ searchParams }: { searchParams: Promise<NewLinkParams> }) {
   const { agent, before, after } = await searchParams;
   const prefill = agent && UUID_RE.test(agent) ? await getPortfolioPrefill(agent) : null;
+  const kitListings = prefill?.agent ? await listKitListingsForAgent(prefill.agent.id) : [];
   // ?before=&after= are legacy portfolio_images ids from the deleted photo
   // editor's "Use on agent page"; the builder ignores them now (kept so old
   // links/bookmarks still render).
@@ -46,6 +47,7 @@ async function BuilderContent({ searchParams }: { searchParams: Promise<NewLinkP
         agent: prefill?.agent ?? null,
         templateName: prefill?.template?.name ?? null,
         featured: prefill?.featured ?? null,
+        kitListings,
         content: {
           ...prefill?.template?.content,
           agentFirstName: prefill?.firstName,

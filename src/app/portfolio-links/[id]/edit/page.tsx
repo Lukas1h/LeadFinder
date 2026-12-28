@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getPortfolioLinkForEdit } from "../../actions";
+import { getPortfolioLinkForEdit, listKitListingsForAgent } from "../../actions";
 import { PortfolioLinkBuilder } from "../../new/PortfolioLinkBuilder";
 import { portfolioPreviewUrl } from "@/lib/siteUrls";
 
@@ -22,6 +22,7 @@ async function EditContent({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const link = /^[0-9a-f-]{36}$/i.test(id) ? await getPortfolioLinkForEdit(id) : null;
   if (!link) notFound();
+  const kitListings = link.agent ? await listKitListingsForAgent(link.agent.id) : [];
   return (
     <>
       <Link href={`/portfolio-links/${link.linkId}`} className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -34,7 +35,7 @@ async function EditContent({ params }: { params: Promise<{ id: string }> }) {
         </a>{" "}
         keeps its address; changes show the next time it&apos;s opened.
       </p>
-      <PortfolioLinkBuilder start={{ linkId: link.linkId, agent: link.agent, content: link.content }} />
+      <PortfolioLinkBuilder start={{ linkId: link.linkId, agent: link.agent, content: link.content, kitListings }} />
     </>
   );
 }

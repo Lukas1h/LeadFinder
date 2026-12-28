@@ -22,12 +22,14 @@ import {
   type PortfolioTemplateContent,
   type PortfolioEvent,
   type PortfolioListing,
+  type KitPhotoPicks,
 } from "@/db/schema";
 import { parseUserAgent } from "@/lib/galleryViews";
 import { agentPageRegion, AGENT_PAGE_PHOTOS } from "@/lib/agentPage";
 import { finishedJobs } from "@/lib/portfolioJobs";
 import { getSiteListingIds, getSiteListings } from "@/lib/siteListings";
 import { createPortfolioLink, newestPortfolioLinkForAgent, portfolioUrl } from "@/lib/portfolioLink";
+import { pickKitPhotos } from "@/lib/kitPhotoPick";
 
 export interface AgentMatch {
   id: string;
@@ -46,6 +48,50 @@ export async function searchAgentsForPortfolio(query: string): Promise<AgentMatc
     .where(and(isNotNull(agents.name), ilike(agents.name, `%${trimmed}%`)))
     .orderBy(desc(agents.lastContactedAt))
     .limit(8);
+}
+
+/** One of an agent's listings that can be picked for the launch kit's sample posts. */
+export interface KitListingOption {
+  id: string;
+  address: string | null;
+  city: string | null;
+  price: number | null;
+}
+
+/** The agent's listings with photos, newest listed first (no listed date last). */
+export async function listKitListingsForAgent(agentId: string): Promise<KitListingOption[]> {
+  if (!/^[0-9a-f-]{36}$/i.test(agentId)) return [];
+  return db
+    .select({ id: listings.id, address: listings.address, city: listings.city, price: listings.price })
+    .from(listings)
+    .where(and(eq(listings.agentId, agentId), sql`cardinality(${listings.photos}) > 0`))
+    .orderBy(sql`${listings.listedAt} desc nulls last`);
+}
+
+/**
+ * Picks the launch-kit sample-post photos for a listing (and the optional
+ * second listing for the Pending post) with Gemini, and returns both listings'
+ * full photo arrays so the builder can offer swaps.
+ */
+export async function pickKitPhotosAction(
+  listingId: string,
+  listing2Id: string | null
+): Promise<{ picks: KitPhotoPicks | null; photos: string[]; photos2: string[] }> {
+  if (!/^[0-9a-f-]{36}$/i.test(listingId)) return { picks: null, photos: [], photos2: [] };
+  const valid2 = listing2Id && /^[0-9a-f-]{36}$/i.test(listing2Id) ? listing2Id : null;
+  const [row, row2] = await Promise.all([
+    db.select({ photos: listings.photos }).from(listings).where(eq(listings.id, listingId)),
+    valid2 ? db.select({ photos: listings.photos }).from(listings).where(eq(listings.id, valid2)) : Promise.resolve([] as { photos: string[] | null }[]),
+  ]);
+  const photos = row[0]?.photos ?? [];
+  const photos2 = row2[0]?.photos ?? [];
+  let picks: KitPhotoPicks | null = null;
+  try {
+    picks = await pickKitPhotos(photos, photos2.length > 0 ? photos2 : null);
+  } catch (err) {
+    console.error("pickKitPhotosAction failed", err);
+  }
+  return { picks, photos, photos2 };
 }
 
 export interface PortfolioPrefill {
@@ -226,6 +272,10 @@ export async function createPortfolioLinkAction(
     const d = await templatePageFlags(content.area);
     content = { ...content, streetOnly: content.streetOnly ?? d.streetOnly, testimonialNameOnly: content.testimonialNameOnly ?? d.testimonialNameOnly };
   }
+  if (content.launchKit === undefined) content = { ...content, launchKit: false };
+  if (content.kitListingId === undefined) content = { ...content, kitListingId: null };
+  if (content.kitListingId2 === undefined) content = { ...content, kitListingId2: null };
+  if (content.kitPhotos === undefined) content = { ...content, kitPhotos: null };
   const { id, slug } = await createPortfolioLink(agentId, content);
   return { id, slug, url: portfolioUrl(slug) };
 }
@@ -237,6 +287,11 @@ export async function createPortfolioLinkAction(
  * send that needs {{portfolioLink}} creates it on send instead of failing.
  * Lukas can still edit the page afterwards on the Portfolio links page.
  */
+/** The promise's value, or null when it takes longer than `ms`. */
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
+}
+
 export async function ensurePortfolioLinkForAgent(
   agentId: string
 ): Promise<{ url: string; created: boolean } | { error: string }> {
@@ -260,7 +315,18 @@ export async function ensurePortfolioLinkForAgent(
     ogImage: t?.ogImage ?? null,
     featuredBookingId: prefill.featured?.bookingId ?? null,
     myPhone: null,
+    // Automatic links get the launch-kit design (Lukas, 2026-12-28) with their
+    // newest listing and Gemini's photo picks; no listing = our own posts.
+    launchKit: true,
+    kitListingId: null,
+    kitListingId2: null,
+    kitPhotos: null,
   };
+  const [listing] = await listKitListingsForAgent(agentId);
+  if (listing) {
+    content.kitListingId = listing.id;
+    content.kitPhotos = await withTimeout(pickKitPhotosAction(listing.id, null).then((r) => r.picks), 15_000).catch(() => null);
+  }
   const saved = await createPortfolioLinkAction(agentId, content);
   return { url: saved.url, created: true };
 }
@@ -431,7 +497,17 @@ export async function updatePortfolioLinkAction(linkId: string, agentId: string 
   // The builder doesn't edit prices, so they survive a save. The featured shoot
   // survives when the field is left out (iPhone builds that don't know it);
   // an explicit null is the builder's Remove and clears it.
-  if (!content.prices || content.featuredBookingId === undefined || content.myPhone === undefined || content.streetOnly === undefined || content.testimonialNameOnly === undefined) {
+  if (
+    !content.prices ||
+    content.featuredBookingId === undefined ||
+    content.myPhone === undefined ||
+    content.streetOnly === undefined ||
+    content.testimonialNameOnly === undefined ||
+    content.launchKit === undefined ||
+    content.kitListingId === undefined ||
+    content.kitListingId2 === undefined ||
+    content.kitPhotos === undefined
+  ) {
     const [existing] = await db.select({ content: portfolioLinks.content }).from(portfolioLinks).where(eq(portfolioLinks.id, linkId));
     if (content.streetOnly === undefined || content.testimonialNameOnly === undefined) {
       const d = await templatePageFlags(content.area);
@@ -445,6 +521,18 @@ export async function updatePortfolioLinkAction(linkId: string, agentId: string 
     if (content.myPhone === undefined && existing?.content.myPhone) content = { ...content, myPhone: existing.content.myPhone };
     if (content.featuredBookingId === undefined && existing?.content.featuredBookingId) {
       content = { ...content, featuredBookingId: existing.content.featuredBookingId };
+    }
+    if (content.launchKit === undefined && existing?.content.launchKit !== undefined) {
+      content = { ...content, launchKit: existing.content.launchKit };
+    }
+    if (content.kitListingId === undefined && existing?.content.kitListingId) {
+      content = { ...content, kitListingId: existing.content.kitListingId };
+    }
+    if (content.kitListingId2 === undefined && existing?.content.kitListingId2) {
+      content = { ...content, kitListingId2: existing.content.kitListingId2 };
+    }
+    if (content.kitPhotos === undefined && existing?.content.kitPhotos) {
+      content = { ...content, kitPhotos: existing.content.kitPhotos };
     }
   }
   const [row] = await db.update(portfolioLinks).set({ agentId, content }).where(eq(portfolioLinks.id, linkId)).returning({ slug: portfolioLinks.slug });
