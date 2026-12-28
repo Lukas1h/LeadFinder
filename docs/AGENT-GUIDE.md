@@ -612,6 +612,27 @@ seconds/ms; `id` is an optional Instagram message id). Passing explicit `at`
 agent+direction+text. The scheduled Muse 4 PM job calls this script per
 DMed agent instead of writing the database directly.
 
+**Sending reel DMs from the iPhone 11** (2026-12-27, `scripts/ig-reel-dm.mjs`).
+The iPhone 11 bridge phone (hub id `iphone-11`, WDA via
+`http://100.113.63.78:8790/p/iphone-11/wda`) has Instagram logged in as
+`@hahn__media` with full Photos access. The script reuses the hub's `WdaClient`
+and runs from any LAN + tailnet machine (thinkcenter):
+```bash
+# once per reel: LAN download in Safari -> Quick Look -> Save Video -> Photos
+node scripts/ig-reel-dm.mjs import-video --file reel.mp4
+# steps in argv order; --video = newest gallery item; --dry-run sends nothing
+node scripts/ig-reel-dm.mjs send --to <username> --video-duration 0:25 \
+  --text "…" --video --text "…"
+```
+It checks the account on the DM inbox and the thread for `<username>`, types
+at human pace and reads the field back before each send, waits ~5 s between
+steps, checks each message landed (`<account> <text>` / `<account> You sent a
+video` labels) and stops before later steps if one fails (exit 2 = nothing
+sent, 3 = partial; re-run only the remaining steps). Never open
+`instagram://` URLs through WDA: iOS shows "Open in Instagram?" and WDA wedges
+until `POST /api/phones/iphone-11/restart-wda` on the hub. Only send to
+recipients Lukas approved; log sends with `log-instagram-dm.mjs`.
+
 **Phone line type** (since 2026-11-30, `src/lib/phoneLineType.ts`):
 `phone_line_type` is Twilio Lookup's line type for `phone` (`mobile`,
 `landline`, `fixedVoip`, `nonFixedVoip`, `tollFree`, …, or `invalid` /
