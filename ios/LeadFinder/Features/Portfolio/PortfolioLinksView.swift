@@ -249,6 +249,12 @@ struct PortfolioActivityView: View {
         "listing_next": ("Next photo", "chevron.right"),
         "reviews": ("Opened your Google reviews", "star"),
         "reviews_scroll": ("Swiped through the reviews", "star"),
+        "feed_carousel": ("Swiped a carousel in the feed", "photo.on.rectangle"),
+        "feed_reel_play": ("Reel started playing in the feed", "play.circle"),
+        "feed_reel_watch": ("Watched the reel in the feed", "play.rectangle"),
+        "kit_posts_scroll": ("Swiped through the launch kit posts", "square.grid.2x2"),
+        "kit_stories_scroll": ("Swiped through the launch kit stories", "square.stack"),
+        "gallery_scroll": ("Swiped through the recent work gallery", "photo.on.rectangle"),
     ]
 
     var body: some View {

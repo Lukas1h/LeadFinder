@@ -268,6 +268,12 @@ struct PortfolioEventRow: View {
         case "sound_off": ("Turned the sound off", "speaker.slash", false)
         case "reviews": ("Opened your reviews", "star", false)
         case "reviews_scroll": ("Swiped through the reviews", "star", false)
+        case "feed_carousel": ("Swiped a carousel in the feed", "photo.on.rectangle", false)
+        case "feed_reel_play": ("Reel started playing in the feed", "play.circle", false)
+        case "feed_reel_watch": ("Watched the reel in the feed", "play.rectangle", false)
+        case "kit_posts_scroll": ("Swiped through the launch kit posts", "square.grid.2x2", false)
+        case "kit_stories_scroll": ("Swiped through the launch kit stories", "square.stack", false)
+        case "gallery_scroll": ("Swiped through the recent work gallery", "photo.on.rectangle", false)
         default: (event.event, "circle", false)
         }
     }

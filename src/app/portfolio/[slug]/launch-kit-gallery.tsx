@@ -15,6 +15,7 @@ function Carousel({ photos, cols, className }: { photos: AgentPagePhoto[]; cols:
     <div className={className}>
       <div
         ref={ref}
+        data-track-scroll="gallery_scroll"
         onScroll={(e) => {
           const el = e.currentTarget;
           setPage(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));

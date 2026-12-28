@@ -1,13 +1,32 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Eye, MessageCircle, Pencil, Plus, Star, UserPlus, Volume2, VolumeX } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Film,
+  GalleryHorizontal,
+  Images,
+  LayoutGrid,
+  Layers,
+  MessageCircle,
+  Pencil,
+  Play,
+  Plus,
+  Star,
+  UserPlus,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { PortfolioEvent } from "@/db/schema";
 import { getPortfolioActivity, type PortfolioVisit } from "../actions";
 import { formatDuration } from "../duration";
 import { CopyLinkButton } from "../CopyLinkButton";
+import { PORTFOLIO_EVENT_LABELS } from "@/lib/portfolioEvents";
 import { portfolioPreviewUrl } from "@/lib/siteUrls";
 
 // Page order, so the bars read top to bottom like the page itself.
@@ -23,15 +42,21 @@ const SECTIONS: { key: string; label: string }[] = [
   { key: "book", label: "Book / save contact" },
 ];
 
-const EVENT_LABELS: Record<PortfolioEvent, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
-  save_contact: { label: "Saved your contact", icon: UserPlus },
-  book_shoot: { label: "Tapped Book a shoot", icon: MessageCircle },
-  sound_on: { label: "Turned the video's sound on", icon: Volume2 },
-  sound_off: { label: "Turned the sound off", icon: VolumeX },
-  listing_prev: { label: "Previous photo", icon: ChevronLeft },
-  listing_next: { label: "Next photo", icon: ChevronRight },
-  reviews: { label: "Opened your Google reviews", icon: Star },
-  reviews_scroll: { label: "Swiped through the reviews", icon: Star },
+const EVENT_ICONS: Record<PortfolioEvent, React.ComponentType<{ className?: string }>> = {
+  save_contact: UserPlus,
+  book_shoot: MessageCircle,
+  sound_on: Volume2,
+  sound_off: VolumeX,
+  listing_prev: ChevronLeft,
+  listing_next: ChevronRight,
+  reviews: Star,
+  reviews_scroll: Star,
+  feed_carousel: Images,
+  feed_reel_play: Play,
+  feed_reel_watch: Film,
+  kit_posts_scroll: Layers,
+  kit_stories_scroll: GalleryHorizontal,
+  gallery_scroll: LayoutGrid,
 };
 
 const when = (d: Date) => d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" });
@@ -167,7 +192,8 @@ function Visit({ visit: v }: { visit: PortfolioVisit }) {
       {v.events.length > 0 && (
         <ul className="flex flex-col gap-1 border-t pt-2">
           {v.events.map((e) => {
-            const { label, icon: Icon } = EVENT_LABELS[e.event] ?? { label: e.event, icon: ChevronRight };
+            const label = PORTFOLIO_EVENT_LABELS[e.event] ?? e.event;
+            const Icon = EVENT_ICONS[e.event] ?? ChevronRight;
             const strong = e.event === "save_contact" || e.event === "book_shoot";
             return (
               <li key={e.id} className="flex items-center gap-2 text-sm">

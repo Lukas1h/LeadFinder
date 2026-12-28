@@ -2327,7 +2327,12 @@ next listing comes up (usually 1–4 weeks after first contact).
   sets `launchKit: true`, the newest listing with photos and Gemini's picks
   (≤15 s, else none). Existing links keep their design. Images live in Blob
   under `agent-page/social/{mcmillan,alameda}/`, `agent-page/flyers/` and
-  `agent-page/video/listing-reel-*`. Links with no `content.ogImage` preview
+  `agent-page/video/listing-reel-*`. **Interaction tracking** (2026-12-28):
+  besides sections and taps, the tracker records `feed_carousel`,
+  `feed_reel_play`, `feed_reel_watch`, `kit_posts_scroll`,
+  `kit_stories_scroll` and `gallery_scroll` (details in the
+  `portfolio_sessions` / `portfolio_events` bullet below); `?preview=1` and
+  link-preview crawlers still record nothing. Links with no `content.ogImage` preview
   with the static 1200x630 launch-kit card (`public/agent-page/og/launch-kit.jpg`,
   the phone with our real hahn__media McMillan feed; regenerate with
   `scripts/make-launch-kit-og.mjs`); `content.ogImage` still overrides it. A
@@ -2355,7 +2360,18 @@ next listing comes up (usually 1–4 weeks after first contact).
 - `portfolio_sessions` / `portfolio_events`: visits (active seconds, scroll
   depth) and actions (`save_contact`, `book_shoot`, `reviews` = opened Google
   reviews, `reviews_scroll` = swiped the review cards on a phone, detail
-  "2 of 3", …). Only a first `save_contact` and `book_shoot` send him a push.
+  "2 of 3", …). Launch-kit pages also record `feed_carousel` (user-swiped a
+  feed post carousel, detail "<post> · 2 of 5"; auto-advance doesn't count),
+  `feed_reel_play` (reel started actually playing, detail "muted autoplay"),
+  `feed_reel_watch` (media seconds actually played while the reel is ≥60%
+  inside the phone feed, the phone is on screen and the tab visible, detail
+  "3.2s (13%)" or "completed, 25s (100%)"), `kit_posts_scroll` /
+  `kit_stories_scroll` (swiped the mixed kit row; counts of its 7 post cards /
+  3 story cards reached, detail "2 of 7" / "2 of 3"), and `gallery_scroll`
+  (recent-work gallery slides reached, detail "2 of 4" on mobile / "2 of 3"
+  on desktop). Depth events fire once per new furthest position; labels are in
+  `src/lib/portfolioEvents.ts`. Only a first `save_contact` and `book_shoot`
+  send him a push.
   **Link-preview fetches are not visits** (2026-12-27): the page skips the
   view count / first-last viewed / push / tracker, and the track route drops
   the report, for a bot user agent (`parseUserAgent().isPreview`) or **Meta's

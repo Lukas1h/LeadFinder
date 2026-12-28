@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { PORTFOLIO_TRACK_EVENT } from "./trackerEvent";
 
 /** How often running totals are re-sent while the page is open, so a killed tab still leaves most of its visit behind. */
 const FLUSH_EVERY_MS = 15_000;
@@ -9,8 +10,11 @@ const FLUSH_EVERY_MS = 15_000;
  * Records one visit to the agent page for Lukas's activity view
  * (/portfolio-links/[id]): seconds the tab is visible, how far down they
  * scroll, seconds each section (any element with data-section) sits in the
- * middle of the screen, and every tap on something marked data-track (with
- * data-track-detail saying which one). Reports to /api/portfolio/[slug]/track.
+ * middle of the screen, every tap on something marked data-track (with
+ * data-track-detail saying which one), sideways row depth (data-track-scroll),
+ * and interactions components measure themselves (the launch-kit's feed
+ * carousels and reel), handed over as PORTFOLIO_TRACK_EVENT. Reports to
+ * /api/portfolio/[slug]/track.
  */
 export function PageTracker({ slug }: { slug: string }) {
   useEffect(() => {
@@ -73,20 +77,60 @@ export function PageTracker({ slug }: { slug: string }) {
       pending.push({ event: el.dataset.track, detail: el.dataset.trackDetail });
       send();
     };
-    // A sideways row marked data-track-scroll (the reviews on a phone): one event
-    // the first time each further card comes into view, detail "2 of 3".
-    const reached = new Map<HTMLElement, number>();
+    // A sideways row marked data-track-scroll (reviews, gallery, launch-kit
+    // posts/stories): one event the first time each further card comes into
+    // view, detail "2 of 3". A child can name its own event with
+    // data-track-scroll-event (the kit row mixes posts and stories), in which
+    // case each name counts and reports only its own cards.
+    const reached = new Map<HTMLElement, Map<string, number>>();
+    const rowGroups = (row: HTMLElement, name: string) => {
+      const groups = new Map<string, HTMLElement[]>();
+      for (const card of Array.from(row.children)) {
+        if (!(card instanceof HTMLElement)) continue;
+        const event = card.dataset.trackScrollEvent || name;
+        const group = groups.get(event);
+        if (group) group.push(card);
+        else groups.set(event, [card]);
+      }
+      return groups;
+    };
+    const seenIn = (row: HTMLElement, group: HTMLElement[]) => {
+      const right = row.getBoundingClientRect().right;
+      return group.filter((c) => c.getBoundingClientRect().left + c.offsetWidth / 2 <= right).length;
+    };
+    // Remember what each visible row already shows at load, so only cards swiped
+    // further into view count (a hidden lg/mobile duplicate seeds nothing).
+    document.querySelectorAll<HTMLElement>("[data-track-scroll]").forEach((row) => {
+      const name = row.dataset.trackScroll;
+      if (!name || row.clientWidth === 0) return;
+      const counts = new Map<string, number>();
+      for (const [event, group] of rowGroups(row, name)) counts.set(event, seenIn(row, group));
+      reached.set(row, counts);
+    });
     const onRowScroll = (e: Event) => {
       const row = e.target instanceof HTMLElement ? e.target : null;
       const name = row?.dataset.trackScroll;
       if (!row || !name) return;
-      const cards = Array.from(row.children) as HTMLElement[];
-      const right = row.getBoundingClientRect().right;
-      const seen = cards.filter((c) => c.getBoundingClientRect().left + c.offsetWidth / 2 <= right).length;
-      if (seen <= (reached.get(row) ?? 1)) return;
-      reached.set(row, seen);
-      pending.push({ event: name, detail: `${seen} of ${cards.length}` });
-      dirty = true;
+      let rowReached = reached.get(row);
+      if (!rowReached) {
+        rowReached = new Map();
+        reached.set(row, rowReached);
+      }
+      for (const [event, group] of rowGroups(row, name)) {
+        const seen = seenIn(row, group);
+        if (seen <= (rowReached.get(event) ?? 1)) continue;
+        rowReached.set(event, seen);
+        pending.push({ event, detail: `${seen} of ${group.length}` });
+        dirty = true;
+      }
+    };
+    // Components that measure an interaction themselves (the feed's carousels
+    // and reel) hand it over as a PORTFOLIO_TRACK_EVENT window event.
+    const onTrackEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ event?: unknown; detail?: unknown }>).detail;
+      if (!detail || typeof detail.event !== "string" || !detail.event) return;
+      pending.push({ event: detail.event, detail: typeof detail.detail === "string" ? detail.detail : undefined });
+      send();
     };
     const onHide = () => document.visibilityState === "hidden" && beacon();
 
@@ -95,6 +139,7 @@ export function PageTracker({ slug }: { slug: string }) {
     window.addEventListener("scroll", measureScroll, { passive: true });
     document.addEventListener("click", onClick, true);
     document.addEventListener("scroll", onRowScroll, { capture: true, passive: true });
+    window.addEventListener(PORTFOLIO_TRACK_EVENT, onTrackEvent);
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", beacon);
     return () => {
@@ -104,6 +149,7 @@ export function PageTracker({ slug }: { slug: string }) {
       window.removeEventListener("scroll", measureScroll);
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("scroll", onRowScroll, true);
+      window.removeEventListener(PORTFOLIO_TRACK_EVENT, onTrackEvent);
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", beacon);
     };

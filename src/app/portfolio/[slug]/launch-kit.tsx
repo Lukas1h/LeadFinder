@@ -194,9 +194,16 @@ export async function LaunchKitView({
             </h2>
             <p className="mt-3 text-[16px] text-pretty text-[#181A1C]/70">7 posts and 3 stories with the captions written, free with every shoot. Here&apos;s the set we made for 3460 McMillan St.</p>
           </div>
-          <div className="mx-auto mt-8 flex max-w-[1072px] snap-x snap-mandatory items-start gap-4 overflow-x-auto overscroll-x-contain px-4 pt-1 pb-3 [--ch:clamp(330px,44vw,400px)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div
+            data-track-scroll="kit_posts_scroll"
+            className="mx-auto mt-8 flex max-w-[1072px] snap-x snap-mandatory items-start gap-4 overflow-x-auto overscroll-x-contain px-4 pt-1 pb-3 [--ch:clamp(330px,44vw,400px)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {KIT_ITEMS.map((k, i) => (
-              <figure key={k.file} className="shrink-0 snap-start scroll-ml-4">
+              <figure
+                key={k.file}
+                data-track-scroll-event={k.story ? "kit_stories_scroll" : undefined}
+                className="shrink-0 snap-start scroll-ml-4"
+              >
                 {k.story ? <StoryFrame src={`${SOCIAL}${k.file}.jpg`} alt={k.label} /> : <PostFrame src={`${SOCIAL}${k.file}.jpg`} alt={k.label} carousel={i === 0} />}
                 <figcaption className="mt-2 text-[11px] text-[#181A1C]/50">{k.label}</figcaption>
               </figure>

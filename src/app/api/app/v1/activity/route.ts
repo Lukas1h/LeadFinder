@@ -23,6 +23,7 @@ import { groupBookings, loadBookingsWithDetails } from "@/app/booked/data";
 import { parseUserAgent } from "@/lib/galleryViews";
 import type { RenderedCandidate, RenderedReplyStep } from "@/lib/autoReply/types";
 import { PORTFOLIO_LINK_PLACEHOLDER } from "@/lib/messageTemplate";
+import { PORTFOLIO_EVENT_LABELS } from "@/lib/portfolioEvents";
 import { portfolioUrl } from "@/lib/portfolioLink";
 import { formatDuration } from "@/lib/bridgeEvents";
 
@@ -866,7 +867,7 @@ export async function GET(req: Request) {
         r.agentName,
         null,
         null,
-        `Portfolio ${r.event.replaceAll("_", " ")} · ${r.agentName ?? "unknown agent"}`,
+        `Portfolio · ${PORTFOLIO_EVENT_LABELS[r.event] ?? r.event.replaceAll("_", " ")} · ${r.agentName ?? "unknown agent"}`,
         r.detail,
       ),
     ),

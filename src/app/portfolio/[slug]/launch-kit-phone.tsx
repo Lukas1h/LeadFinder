@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { KitPostFigure, KitPostListedCover, KitPostPage } from "./launch-kit-posts";
+import { trackPortfolioEvent } from "./trackerEvent";
 
 /**
  * The launch kit hero's phone: a near-copy of the Instagram iOS feed for the
@@ -141,6 +142,8 @@ export function KitPostVideo({ video }: { video: { mp4: string; poster: string }
 
 interface FeedPost {
   key: string;
+  /** Short name in feed interaction events, e.g. "Just listed". */
+  label: string;
   /** A single media node, or the slides of a carousel. */
   media: React.ReactNode | React.ReactNode[];
   aspect: string;
@@ -169,10 +172,12 @@ function OurAvatar({ size }: { size: number }) {
 }
 
 /** Swipeable carousel: native x scroll-snap; auto-advances while centred in the phone screen. */
-function Carousel({ slides, onIndex }: { slides: React.ReactNode[]; onIndex: (i: number) => void }) {
+function Carousel({ slides, label, onIndex }: { slides: React.ReactNode[]; label: string; onIndex: (i: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [i, setI] = useState(0);
   const lastUser = useRef(0);
+  /** Furthest slide reached by a person, 1-based, so depth fires once per new position. */
+  const maxSeen = useRef(1);
 
   useEffect(() => {
     const el = ref.current;
@@ -201,12 +206,18 @@ function Carousel({ slides, onIndex }: { slides: React.ReactNode[]; onIndex: (i:
         onTouchStart={user}
         onPointerDown={user}
         onWheel={user}
+        onKeyDown={user}
         onScroll={(e) => {
           const el = e.currentTarget;
           const n = Math.round(el.scrollLeft / Math.max(1, el.clientWidth));
           if (n !== i) {
             setI(n);
             onIndex(n);
+            // Auto-advance scrolls this row too; only a recent touch/pointer/wheel/key is a person swiping.
+            if (Date.now() - lastUser.current < 3000 && n + 1 > maxSeen.current) {
+              maxSeen.current = n + 1;
+              trackPortfolioEvent("feed_carousel", `${label} · ${n + 1} of ${slides.length}`);
+            }
           }
         }}
         className="absolute inset-0 flex snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -252,7 +263,7 @@ function Post({ a, p }: { a: KitPhoneAgent; p: FeedPost }) {
         <span className="pr-0.5 text-[13px] font-bold leading-none tracking-[1px]">•••</span>
       </header>
       <div className="relative w-full overflow-hidden" style={{ aspectRatio: p.aspect }}>
-        {slides ? <Carousel slides={slides} onIndex={setIdx} /> : (p.media as React.ReactNode)}
+        {slides ? <Carousel slides={slides} label={p.label} onIndex={setIdx} /> : (p.media as React.ReactNode)}
       </div>
       <div className="relative flex items-center px-2.5 pt-2 pb-1.5">
         <div className="flex items-center gap-3">
@@ -297,10 +308,11 @@ const MCMILLAN = `${SOCIAL}mcmillan/`;
 const LISTED_SLIDES = ["1-listed-1-cover", "1-listed-2", "1-listed-3", "1-listed-4", "1-listed-5-back"];
 
 /** A post of real rendered images (one image = single post, several = carousel), posted by us. */
-function imagePost(o: { key: string; images: string[]; subtitle: string; caption: string; likes: number; comments: number; time: string; likedBy?: string }): FeedPost {
+function imagePost(o: { key: string; label: string; images: string[]; subtitle: string; caption: string; likes: number; comments: number; time: string; likedBy?: string }): FeedPost {
   const media = o.images.map((src) => <Img key={src} src={src} />);
   return {
     key: o.key,
+    label: o.label,
     media: media.length === 1 ? media[0] : media,
     aspect: "4 / 5",
     ours: true,
@@ -316,6 +328,7 @@ function imagePost(o: { key: string; images: string[]; subtitle: string; caption
 function reelPost(video: { mp4: string; poster: string }, likedBy?: string): FeedPost {
   return {
     key: "reel",
+    label: "Reel",
     media: <KitPostVideo video={video} />,
     aspect: "3 / 4",
     ours: true,
@@ -333,6 +346,7 @@ function ourFeed(video: { mp4: string; poster: string }): FeedPost[] {
   return [
     imagePost({
       key: "mcmillan",
+      label: "McMillan",
       images: LISTED_SLIDES.map((f) => `${MCMILLAN}${f}.jpg`),
       subtitle: "Eugene, OR",
       caption: "Launch kit for 3460 McMillan St 🌲 Photos, reel and every post, free with the shoot. ",
@@ -343,6 +357,7 @@ function ourFeed(video: { mp4: string; poster: string }): FeedPost[] {
     reelPost(video),
     imagePost({
       key: "alameda",
+      label: "Alameda",
       images: LISTED_SLIDES.map((f) => `${SOCIAL}alameda/${f}.jpg`),
       subtitle: "Roseburg, OR",
       caption: "Every post for 1690 NE Alameda Ave, captions written. Free with the shoot. ",
@@ -352,6 +367,7 @@ function ourFeed(video: { mp4: string; poster: string }): FeedPost[] {
     }),
     imagePost({
       key: "pending",
+      label: "Pending",
       images: [`${MCMILLAN}6-pending.jpg`],
       subtitle: "Eugene, OR",
       caption: "Went pending in under a week. We sent this one the day it changed. ",
@@ -367,6 +383,7 @@ export function KitPhone({ a, video, ours = false }: { a: KitPhoneAgent; video: 
   const posts: FeedPost[] = ours ? ourFeed(video) : [
     {
       key: "listed",
+      label: "Just listed",
       media: [
         <KitPostListedCover key="c" a={a} />,
         <KitPostPage key="p" a={a} photo={ph(2)} title={`Just listed in ${a.city}.`} text={a.summary} />,
@@ -382,6 +399,7 @@ export function KitPhone({ a, video, ours = false }: { a: KitPhoneAgent; video: 
     },
     {
       key: "reel",
+      label: "Reel",
       media: <KitPostVideo video={video} />,
       aspect: "3 / 4",
       ours: true,
@@ -394,6 +412,7 @@ export function KitPhone({ a, video, ours = false }: { a: KitPhoneAgent; video: 
     },
     {
       key: "mcmillan",
+      label: "McMillan",
       media: ["1-listed-1-cover", "1-listed-2", "1-listed-3", "1-listed-4", "1-listed-5-back"].map((f) => <Img key={f} src={`${MCMILLAN}${f}.jpg`} />),
       aspect: "4 / 5",
       ours: true,
@@ -406,6 +425,7 @@ export function KitPhone({ a, video, ours = false }: { a: KitPhoneAgent; video: 
     },
     {
       key: "pending",
+      label: "Pending",
       media: (
         <KitPostListedCover
           a={a}
@@ -488,10 +508,70 @@ export function KitPhone({ a, video, ours = false }: { a: KitPhoneAgent; video: 
     if (v && ioReel) ioReel.observe(v);
     ioPage.observe(f);
 
+    // Feed reel analytics: feed_reel_play the first time playback actually
+    // starts, and feed_reel_watch with the media seconds actually played while
+    // the reel is ≥60% inside the phone feed, the phone is on screen and the
+    // tab is visible. Watch is a cumulative checkpoint (not re-sent without new
+    // seconds) when playback pauses/hides, and "completed" when it reaches the end.
+    let playSent = false;
+    let completeSent = false;
+    let watched = 0;
+    let reported = 0;
+    let lastTime = v?.currentTime ?? 0;
+    const fmtSecs = (s: number) => `${Math.round(s * 10) / 10}s`;
+    const reportWatch = (complete: boolean) => {
+      if (!v) return;
+      if (complete) {
+        if (completeSent) return;
+        completeSent = true;
+        reported = watched;
+        const secs = Math.max(1, Math.round(watched));
+        trackPortfolioEvent("feed_reel_watch", `completed, ${secs}s (100%)`);
+        return;
+      }
+      if (watched < 0.5 || watched - reported < 0.5) return;
+      const total = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+      const pct = total > 0 ? Math.min(100, Math.round((watched / total) * 100)) : 0;
+      reported = watched;
+      trackPortfolioEvent("feed_reel_watch", total > 0 ? `${fmtSecs(watched)} (${pct}%)` : fmtSecs(watched));
+    };
+    const onPlaying = () => {
+      if (playSent) return;
+      playSent = true;
+      trackPortfolioEvent("feed_reel_play", "muted autoplay");
+    };
+    const onPause = () => {
+      if (v && !v.ended) reportWatch(false);
+    };
+    const onEnded = () => reportWatch(true);
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") reportWatch(false);
+    };
+    const onPageHide = () => reportWatch(false);
+    const sample = window.setInterval(() => {
+      if (!v) return;
+      const now = v.currentTime;
+      const dt = now - lastTime;
+      lastTime = now;
+      if (v.paused || v.ended || !inScreen || !onPage || document.visibilityState !== "visible") return;
+      if (dt > 0 && dt < 2) watched += dt;
+    }, 250);
+    v?.addEventListener("playing", onPlaying);
+    v?.addEventListener("pause", onPause);
+    v?.addEventListener("ended", onEnded);
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", onPageHide);
+
     return () => {
       cancelAnimationFrame(raf);
+      window.clearInterval(sample);
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", onScroll);
+      v?.removeEventListener("playing", onPlaying);
+      v?.removeEventListener("pause", onPause);
+      v?.removeEventListener("ended", onEnded);
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", onPageHide);
       ioReel?.disconnect();
       ioPage.disconnect();
     };

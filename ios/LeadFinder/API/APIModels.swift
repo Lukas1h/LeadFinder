@@ -1162,7 +1162,9 @@ struct PortfolioVisit: Codable, Sendable, Identifiable {
     struct Event: Codable, Sendable, Identifiable {
         var id: String
         /// save_contact, book_shoot, sound_on, sound_off, listing_prev,
-        /// listing_next or reviews.
+        /// listing_next, reviews, reviews_scroll, feed_carousel,
+        /// feed_reel_play, feed_reel_watch, kit_posts_scroll,
+        /// kit_stories_scroll or gallery_scroll.
         var event: String
         var detail: String?
         var at: String
