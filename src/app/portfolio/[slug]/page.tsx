@@ -27,15 +27,20 @@ const SITE = PORTFOLIO_ORIGIN;
 export const viewport: Viewport = { themeColor: "#ffffff" };
 
 /**
- * The link preview (iMessage, Facebook…): the page's lead portfolio photo,
- * the same generic image for every link. It used to show the agent's own
- * before/after or a photo of their town; Lukas went back to generic
- * (2026-10-26) so a preview never shows their listing before the page does.
- * An area template can set its own (content.ogImage, e.g. a drone shot of the
- * town). Absolute URL: crawlers don't resolve relative og:image paths.
+ * The link preview (iMessage, Facebook…) for links with no content.ogImage.
+ * Launch-kit links show the static launch-kit card (phone with our real
+ * hahn__media feed, 1200x630, scripts/make-launch-kit-og.mjs) so the preview
+ * says what the offer is; other links keep the lead portfolio photo (never
+ * the agent's own listing before the page shows it, Lukas 2026-10-26). An area
+ * template or the builder can still set its own (content.ogImage, e.g. a drone
+ * shot of the town). Absolute URL: crawlers don't resolve relative paths.
  */
+const LAUNCH_KIT_OG_IMAGE = "/agent-page/og/launch-kit.jpg";
 function previewImage(c: PortfolioContent | undefined): string {
-  const src = c?.ogImage || (AGENT_PAGE_PHOTOS.find((p) => p.key === c?.leadPhoto) ?? AGENT_PAGE_PHOTOS[0]).src;
+  const fallback = c?.launchKit
+    ? LAUNCH_KIT_OG_IMAGE
+    : (AGENT_PAGE_PHOTOS.find((p) => p.key === c?.leadPhoto) ?? AGENT_PAGE_PHOTOS[0]).src;
+  const src = c?.ogImage || fallback;
   return src.startsWith("http") ? src : `${SITE}${src}`;
 }
 
@@ -50,9 +55,15 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     ? [featured.address, featured.city].filter(Boolean).join(", ")
     : `Real estate photo & video ${inArea(area)} | Hahn Media`;
   const description = "Cinematic media that sells listings quicker.";
+  // A page leading with a shoot near theirs previews as that shoot (unless it's
+  // a launch-kit page, whose card is the default while launchKit has no ogImage).
   const firstFeatured = featured?.photoUrls[0];
   const images = [
-    !c?.ogImage && firstFeatured ? (firstFeatured.startsWith("http") ? firstFeatured : `${SITE}${firstFeatured}`) : previewImage(c),
+    !c?.ogImage && !c?.launchKit && firstFeatured
+      ? firstFeatured.startsWith("http")
+        ? firstFeatured
+        : `${SITE}${firstFeatured}`
+      : previewImage(c),
   ];
   return {
     title,

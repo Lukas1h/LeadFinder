@@ -476,7 +476,9 @@ export function PortfolioLinkBuilder({ start }: { start: BuilderStart }) {
 
       <section className="flex flex-col gap-1.5">
         <Label>Link preview image</Label>
-        <p className="text-xs text-muted-foreground">What a texted link shows. None = the lead photo.</p>
+        <p className="text-xs text-muted-foreground">
+          What a texted link shows. None = {launchKit ? "the launch-kit image." : "the lead photo."}
+        </p>
         <div className="max-w-xs">
           <ImageUpload label="Preview" value={ogImage} onChange={setOgImage} />
         </div>

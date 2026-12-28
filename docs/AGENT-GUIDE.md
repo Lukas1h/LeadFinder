@@ -2327,7 +2327,11 @@ next listing comes up (usually 1–4 weeks after first contact).
   sets `launchKit: true`, the newest listing with photos and Gemini's picks
   (≤15 s, else none). Existing links keep their design. Images live in Blob
   under `agent-page/social/{mcmillan,alameda}/`, `agent-page/flyers/` and
-  `agent-page/video/listing-reel-*`.
+  `agent-page/video/listing-reel-*`. Links with no `content.ogImage` preview
+  with the static 1200x630 launch-kit card (`public/agent-page/og/launch-kit.jpg`,
+  the phone with our real hahn__media McMillan feed; regenerate with
+  `scripts/make-launch-kit-og.mjs`); `content.ogImage` still overrides it. A
+  featured shoot does not replace the card on launch-kit links.
 - Sending one: the **Portfolio link** quick action (first on every outreach
   text template) opens the builder for that agent; an agent who already has a
   link opens its editor instead. After saving, **Text it to
@@ -2388,7 +2392,8 @@ next listing comes up (usually 1–4 weeks after first contact).
   metro" template (2026-11-12; towns = every Portland-market city from
   `shooterMarketTowns("portland")`, Vancouver-area WA cities and "the portland area") starts
   from the Mid-Valley one with Tour of Homes off. `content.ogImage` on a link
-  overrides the link preview image (default: the lead photo).
+  overrides the link preview image (default: the launch-kit card for launch-kit
+  links, else the lead photo).
 - Main website "Recent listings": `app_settings.site_listing_ids` (booking ids,
   in order; null = the three newest finished jobs), picked under **Website
   listings** on `/portfolio-links/settings`. `GET /api/site-listings` (public)

@@ -750,7 +750,7 @@ export interface PortfolioContent {
   beforeSrc?: string | null;
   afterSrc?: string | null;
   listings?: PortfolioListing[];
-  /** The link preview image (og:image), from an area template; none = the lead portfolio photo. */
+  /** The link preview image (og:image), from an area template; none = the launch-kit card on launch-kit links, else the lead portfolio photo. */
   ogImage?: string | null;
   /**
    * Prices locked on this one page (dollars), over its area template's. Set on
