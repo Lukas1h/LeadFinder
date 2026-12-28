@@ -615,23 +615,31 @@ DMed agent instead of writing the database directly.
 **Sending reel DMs from the iPhone 11** (2026-12-27, `scripts/ig-reel-dm.mjs`).
 The iPhone 11 bridge phone (hub id `iphone-11`, WDA via
 `http://100.113.63.78:8790/p/iphone-11/wda`) has Instagram logged in as
-`@hahn__media` with full Photos access. The script reuses the hub's `WdaClient`
-and runs from any LAN + tailnet machine (thinkcenter):
+`@hahn__media` with full Photos access. Its Photos library is kept at zero
+videos between sends. The script reuses the hub's `WdaClient` and runs from any
+LAN + tailnet machine (thinkcenter); one command imports, sends and cleans up
+(~2.5 min for a 26 MB reel and two texts):
 ```bash
-# once per reel: LAN download in Safari -> Quick Look -> Save Video -> Photos
-node scripts/ig-reel-dm.mjs import-video --file reel.mp4
-# steps in argv order; --video = newest gallery item; --dry-run sends nothing
-node scripts/ig-reel-dm.mjs send --to <username> --video-duration 0:25 \
-  --text "…" --video --text "…"
+node scripts/ig-reel-dm.mjs send --to <username> \
+  --import reel.mp4 --delete-after \
+  --text "…" --video --text "…"          # steps in argv order; --dry-run sends nothing
+node scripts/ig-reel-dm.mjs delete-video --label "Video, twenty-five seconds, …"
 ```
-It checks the account on the DM inbox and the thread for `<username>`, types
-at human pace and reads the field back before each send, waits ~5 s between
-steps, checks each message landed (`<account> <text>` / `<account> You sent a
-video` labels) and stops before later steps if one fails (exit 2 = nothing
-sent, 3 = partial; re-run only the remaining steps). Never open
-`instagram://` URLs through WDA: iOS shows "Open in Instagram?" and WDA wedges
-until `POST /api/phones/iphone-11/restart-wda` on the hub. Only send to
-recipients Lukas approved; log sends with `log-instagram-dm.mjs`.
+`--import` refuses to run unless Photos has no videos, serves the file on the
+LAN, and saves it via Safari → Downloads → Quick Look → Save Video. Send checks
+the account on the DM inbox and that the thread names `<username>`, types at
+12 keys/s and reads the field back before each send, waits 5 s + jitter
+between steps, and checks each step landed (`<account> <text>` / `<account> You
+sent a video` labels). The video step saves `NN-video-selected.png` and only
+sends if the picker shows exactly one selected video, then saves
+`NN-video-sent.png` (screenshots in `/tmp/ig-reel-dm`). It stops before later
+steps if one fails (exit 2 = nothing sent, 3 = partial; re-run only the
+remaining steps). `--delete-after` deletes only the imported reel, by its
+recorded Photos label (it sits in Recently Deleted for 30 days, which the
+picker doesn't show). Never open `instagram://` URLs through WDA: iOS shows
+"Open in Instagram?" and WDA wedges until `POST
+/api/phones/iphone-11/restart-wda` on the hub. Only send to recipients Lukas
+approved; log sends with `log-instagram-dm.mjs`.
 
 **Phone line type** (since 2026-11-30, `src/lib/phoneLineType.ts`):
 `phone_line_type` is Twilio Lookup's line type for `phone` (`mobile`,
