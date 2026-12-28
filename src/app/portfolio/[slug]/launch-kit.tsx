@@ -5,7 +5,7 @@ import { formatPrice, resolvePortfolioPrices } from "@/lib/portfolioPrices";
 import { inArea } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { templateForLinkArea } from "@/lib/pageFacts";
-import { resolveMenu } from "@/lib/pricingMenu";
+import { resolveMenu, type MenuService } from "@/lib/pricingMenu";
 import { INSTAGRAM_URL } from "@/lib/siteUrls";
 import { notoSerif, outfit, SaveContact, serif } from "./view";
 import { KitGallery } from "./launch-kit-gallery";
@@ -42,6 +42,16 @@ const SOCIAL_VIDEO_PRICE = 99;
 const LISTING_REEL = {
   mp4: "https://tlsowjhy8o8pcgzv.public.blob.vercel-storage.com/agent-page/video/listing-reel-720.mp4",
   poster: "https://tlsowjhy8o8pcgzv.public.blob.vercel-storage.com/agent-page/video/listing-reel-poster.jpg",
+};
+
+/** What the featured package includes, in the card's wording (every MENU_SERVICES key). */
+const KIT_INCLUDES: Record<MenuService, string> = {
+  photos: "Listing photos",
+  drone: "Drone",
+  floorPlan: "Floor plan",
+  zillow3d: "Zillow 3D tour",
+  reel: "Social reel",
+  video: "Walkthrough video",
 };
 
 const label = "text-[11px] font-medium uppercase tracking-[0.3em]";
@@ -91,10 +101,10 @@ export async function LaunchKitView({
   const menu = resolveMenu(prices, market?.pricingMenu);
   const featured = menu?.featured ?? null;
   const headline = featured
-    ? { name: featured.name, price: featured.price }
+    ? { name: featured.name, price: featured.price, includes: featured.includes.map((s) => KIT_INCLUDES[s]) }
     : prices.listingPackage > 0
-      ? { name: "Listing Package", price: prices.listingPackage }
-      : { name: "Listing Photos", price: prices.photo };
+      ? { name: "Listing Package", price: prices.listingPackage, includes: [KIT_INCLUDES.photos, KIT_INCLUDES.zillow3d, KIT_INCLUDES.floorPlan] }
+      : { name: "Listing Photos", price: prices.photo, includes: [KIT_INCLUDES.photos] };
   const PHONE = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website: false, market, markets: mk });
   const bookHref = `/book?p=${encodeURIComponent(slug)}`;
   const vcardHref = `${apiBase}/vcard`;
@@ -236,7 +246,8 @@ export async function LaunchKitView({
           <div className="mx-auto max-w-[440px] border border-[#181A1C] px-6 py-8 text-center">
             <p className={`${label} text-[#181A1C]/60`}>{headline.name}</p>
             <p className={`${serif} mt-2 text-[56px] font-bold leading-none tracking-[-0.02em]`}>{formatPrice(headline.price)}</p>
-            <p className="mt-3 text-[15px] font-semibold">Social kit included, free</p>
+            <p className="mt-3 text-[14px] text-[#181A1C]/70">{headline.includes.join(" · ")}</p>
+            <p className="mt-1.5 text-[15px] font-semibold">Social kit included, free</p>
             <div className="mt-6 space-y-1.5 border-t border-[#181A1C]/12 pt-5 text-[14px] text-[#181A1C]/70">
               <p>Social video +{formatPrice(SOCIAL_VIDEO_PRICE)}</p>
               <p>Printed flyers from {formatPrice(prices.flyers)}</p>

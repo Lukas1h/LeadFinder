@@ -486,11 +486,12 @@ services `floorPlan` / `reel` exist only in menu markets) and
 service the market prices at 0 is hidden. Tests: `npx tsx
 scripts/pricing-menu.test.mts`.
 Live since 2026-12-10 (exports/pricing-report, shooter pay + $15 editing):
-Portland photos $299, Listing Package $399 (photos, drone, floor plan;
-featured), Showcase $499 (+ Zillow 3D), Social $599 (+ reel), Signature $849
-(+ walkthrough film); add-ons drone $125, floor plan $75, Zillow 3D $150, reel
-$249, film $495, staging / twilight $25 per image; no travel fee (Chris covers
-it). Coast photos $279, Photos + Drone $349 (featured), Listing Package $399;
+Portland photos $299, **Launch Package** $399 (photos, drone, floor plan;
+featured — renamed from "Listing Package" 2026-12-28), Showcase $499 (+ Zillow
+3D), Social $599 (+ reel), Signature $849 (+ walkthrough film); add-ons drone
+$125, floor plan $75, Zillow 3D $150, reel $249, film $495, staging / twilight
+$25 per image; no travel fee (Chris covers it). Coast photos $279, Photos +
+Drone $349 (featured), Listing Package $399;
 Sacramento photos $259, Photos + Drone $329 (featured), Listing Package $359 —
 both with no video / reel / 3D until their shooters have rates. All three:
 "Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft." The old locked
@@ -2307,7 +2308,11 @@ next listing comes up (usually 1–4 weeks after first contact).
   quality. MLS-ready photos/drone/video, printed flyers and a **free social
   kit** (7 posts, 3 stories, captions written; Pending/Sold posts sent the day
   the listing changes) from one booking; social video +$99, flyers from the
-  market's `flyers` price. A phone mockup of an Instagram feed pins centred
+  market's `flyers` price. The price card shows the headline package's
+  `includes` under the price ("Listing photos · Drone · Floor plan"; fallbacks:
+  Listing Package = photos + Zillow 3D tour + floor plan, Listing Photos =
+  Listing photos; `KIT_INCLUDES` in launch-kit.tsx). A phone mockup of an
+  Instagram feed pins centred
   and the page scroll drives the feed (CSS scroll-driven animation, JS
   fallback; viewport height locked once in JS because iOS 26 Safari changes
   even `svh` with its toolbar). On by `content.launchKit`; preview any page
