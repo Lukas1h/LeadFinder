@@ -609,6 +609,22 @@ export async function uploadEmptyFile(path: string): Promise<{ path: string; siz
   return { path: res.result.path_display ?? path, size: res.result.size };
 }
 
+/**
+ * Overwrites one small file (a social-kit post image or Captions.txt) at
+ * `path`, creating any missing parent folders. Files are under 2 MB, so a
+ * plain upload call is enough — no upload session.
+ */
+export async function uploadDropboxFile(
+  path: string,
+  bytes: Uint8Array,
+  _contentType?: string,
+): Promise<{ path: string; size: number }> {
+  const res = await withDropboxRetry(() =>
+    getClient().filesUpload({ path, mode: { ".tag": "overwrite" }, mute: true, contents: bytes })
+  );
+  return { path: res.result.path_display ?? path, size: res.result.size };
+}
+
 export type SaveUrlStart =
   | { status: "complete"; path: string; size: number }
   | { status: "pending"; jobId: string };

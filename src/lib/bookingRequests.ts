@@ -13,8 +13,41 @@ import { addDays, formatScheduleDay, todayScheduleDate, toScheduleDateTime } fro
 import { getAreaPage, areaPageContent } from "@/lib/areaPages";
 import { bumpAgentRelationshipOnMilestone } from "@/app/actions";
 import { pageFacts } from "@/lib/pageFacts";
+import { agentMarketPricing, getOrCreateAgentDashboard } from "@/lib/agentDashboard";
+import {
+  BOOKING_CALENDAR_DAYS,
+  BOOKING_SERVICES,
+  PREFERRED_TIMES,
+  bookingQuote,
+  buildBookingMenu,
+  offeredBookingServices,
+  quoteBooking,
+  type BookingService,
+} from "@/lib/bookingMenu";
 import type { PortfolioPrices } from "@/lib/portfolioPrices";
-import { quoteServices, servicePrice, type MenuService, type PricingMenu } from "@/lib/pricingMenu";
+import type { PricingMenu } from "@/lib/pricingMenu";
+
+export {
+  BOOKING_CALENDAR_DAYS,
+  BOOKING_SERVICES,
+  PREFERRED_TIMES,
+  bookingLineItemsFor,
+  bookingQuote,
+  bookingToMenuService,
+  buildBookingMenu,
+  offeredBookingServices,
+  quoteBooking,
+  upsellFor,
+  type BookingAddOnKey,
+  type BookingAddOnOption,
+  type BookingMenu,
+  type BookingPackageOption,
+  type BookingQuote,
+  type BookingQuoteLine,
+  type BookingService,
+  type BookingUpsell,
+  type PreferredTime,
+} from "@/lib/bookingMenu";
 
 /**
  * The booking form (/book, src/app/book): an agent picks what they need,
@@ -25,36 +58,10 @@ import { quoteServices, servicePrice, type MenuService, type PricingMenu } from 
  * them a different one).
  */
 
-/**
- * "tour3d" = Zillow 3D tour + floor plan (MenuService "zillow3d"), only in
- * markets that offer it (Portland, 2026-12-09). "floorPlan" and "reel" only
- * in markets with a pricing menu (2026-12-10) that price them above 0.
- */
-export const BOOKING_SERVICES = ["photos", "drone", "floorPlan", "tour3d", "reel", "video"] as const;
-export type BookingService = (typeof BOOKING_SERVICES)[number];
-
-/** Booking key → pricing-menu service ("tour3d" ↔ "zillow3d"). */
-export function bookingToMenuService(s: BookingService): MenuService {
-  return s === "tour3d" ? "zillow3d" : s;
-}
-
-/** The booking keys this market offers: with a menu, every service priced above 0; without one, today's four (3D only where offered). */
-export function offeredBookingServices(prices: PortfolioPrices, menu: PricingMenu | null): BookingService[] {
-  return BOOKING_SERVICES.filter((s) =>
-    menu ? servicePrice(prices, bookingToMenuService(s)) > 0 : s === "photos" || s === "drone" || s === "video" || (s === "tour3d" && prices.zillow3d > 0)
-  );
-}
-
-/** Line items for what they picked: the market's packages when it has a menu, else the original bundle logic. */
-export function bookingQuote(services: BookingService[], prices: PortfolioPrices, menu: PricingMenu | null): { description: string; amount: number }[] {
-  const offered = offeredBookingServices(prices, menu);
-  const picked = services.filter((s) => offered.includes(s));
-  if (!menu) return bookingLineItemsFor(picked, prices);
-  return quoteServices(prices, menu, picked.map(bookingToMenuService))?.lines ?? [];
-}
-
 /** How many days ahead the form offers. */
 export const BOOKING_DAYS_AHEAD = 14;
+/** The dashboard's calendar reaches further out than the public form's chips. */
+export const DASHBOARD_BOOKING_DAYS_AHEAD = 60;
 
 /** Who the form is for and what it charges, from where it was opened. */
 export interface BookingFormContext {
@@ -68,6 +75,8 @@ export interface BookingFormContext {
   agentPhone: string | null;
   /** "the Portland area", "Eugene"… */
   area: string;
+  /** The market the page belongs to, for the booking menu. */
+  marketKey: string | null;
   prices: PortfolioPrices;
   /** The market's packages; null = the original photos + bundle pricing. */
   menu: PricingMenu | null;
@@ -92,6 +101,7 @@ export async function loadBookingFormContext(params: { p?: string | null; a?: st
         agentName: agent?.name ?? link.content.agentFirstName ?? null,
         agentPhone: agent?.phone ?? null,
         area: f.area,
+        marketKey: f.marketKey,
         prices: f.prices,
         menu: f.menu,
         lukasPhone: f.phone,
@@ -109,49 +119,57 @@ export async function loadBookingFormContext(params: { p?: string | null; a?: st
     agentName: null,
     agentPhone: null,
     area: page ? f.area : "",
+    marketKey: page ? f.marketKey : null,
     prices: f.prices,
     menu: f.menu,
     lukasPhone: f.phone,
   };
 }
 
+/**
+ * The prices and menu a booking gets: an agent page's own (what that agent
+ * was shown), else the city in the typed address, else the signed-in agent's
+ * market, else the area page / default. The menu API and submit both use this
+ * so the preview always equals what's charged.
+ */
+export async function resolveBookingPricing(params: {
+  p?: string | null;
+  a?: string | null;
+  agentId?: string | null;
+  address?: string | null;
+}): Promise<{
+  area: string;
+  marketKey: string | null;
+  prices: PortfolioPrices;
+  menu: PricingMenu | null;
+  ctx: BookingFormContext | null;
+}> {
+  const p = params.p?.trim();
+  if (p) {
+    const ctx = await loadBookingFormContext({ p });
+    if (ctx.slug) return { area: ctx.area, marketKey: ctx.marketKey, prices: ctx.prices, menu: ctx.menu, ctx };
+  }
+  const { city } = splitAddress(params.address ?? "");
+  if (city) {
+    const f = await pageFacts({ area: city }, null);
+    return { area: f.area, marketKey: f.marketKey, prices: f.prices, menu: f.menu, ctx: null };
+  }
+  const agentId = params.agentId?.trim();
+  if (agentId) {
+    const m = await agentMarketPricing(agentId);
+    if (m) return { area: m.area, marketKey: m.marketKey, prices: m.prices, menu: m.menu, ctx: null };
+  }
+  const ctx = await loadBookingFormContext({ a: params.a });
+  return { area: ctx.area, marketKey: ctx.marketKey, prices: ctx.prices, menu: ctx.menu, ctx };
+}
+
 /** The days the form offers: today on, Pacific. */
-export function bookingFormDays(): { date: string; label: string }[] {
+export function bookingFormDays(daysAhead = BOOKING_DAYS_AHEAD): { date: string; label: string }[] {
   const today = todayScheduleDate();
-  return Array.from({ length: BOOKING_DAYS_AHEAD }, (_, i) => {
+  return Array.from({ length: daysAhead }, (_, i) => {
     const date = addDays(today, i);
     return { date, label: formatScheduleDay(date, today) };
   });
-}
-
-/**
- * Line items for what they picked, at this page's prices. Photos + drone +
- * video = the bundle (a 3D tour is its own line on top, never in the bundle);
- * photos + 3D tour = the Listing Package where the market has one.
- */
-export function bookingLineItemsFor(services: BookingService[], prices: PortfolioPrices): { description: string; amount: number }[] {
-  // 3D only where the market offers it (zillow3d > 0); elsewhere a stray "tour3d" is ignored.
-  const offers3d = prices.zillow3d > 0;
-  const has = (s: BookingService) => services.includes(s) && (s !== "tour3d" || offers3d);
-  // The bundle never includes 3D (Chris's ~$100 3D would sink it): a 3D tour is its own line on top.
-  if (has("photos") && has("drone") && has("video"))
-    return [
-      ...(has("tour3d") ? [{ description: "Zillow 3D Tour + Floor Plan", amount: prices.zillow3d }] : []),
-      {
-        description: "Photo + Video + Drone Bundle",
-        amount: prices.bundle,
-      },
-    ];
-  const items: { description: string; amount: number }[] = [];
-  if (has("photos") && has("tour3d") && prices.listingPackage > 0) {
-    items.push({ description: "Listing Package: Photos, Zillow 3D Tour + Floor Plan", amount: prices.listingPackage });
-  } else {
-    if (has("photos")) items.push({ description: "Interior + Exterior", amount: prices.photo });
-    if (has("tour3d")) items.push({ description: "Zillow 3D Tour + Floor Plan", amount: prices.zillow3d });
-  }
-  if (has("drone")) items.push({ description: "Drone", amount: prices.drone });
-  if (has("video")) items.push({ description: "Walkthrough video", amount: prices.video });
-  return items;
 }
 
 export interface BookingRequestInput {
@@ -163,15 +181,24 @@ export interface BookingRequestInput {
   name: string;
   phone: string;
   notes?: string | null;
+  /** Set when the booking comes from an agent's dashboard: this agent wins (no phone/link lookup). */
+  agentId?: string | null;
+  packageKey?: string | null;
+  addOns?: string[];
+  preferredTime?: string | null;
+  email?: string | null;
+  /** A single preferred date ("YYYY-MM-DD"); when set it replaces dates. */
+  date?: string | null;
 }
 
-/** 10:00 Pacific on a Pacific date, as an instant (the tentative booking's placeholder time). */
-function pacificMorning(date: string): Date {
-  const guess = new Date(`${date}T10:00:00Z`);
+/** A Pacific date and hour, as an instant (the tentative booking's placeholder time). */
+function pacificAt(date: string, hour: number): Date {
+  const hh = String(hour).padStart(2, "0");
+  const guess = new Date(`${date}T${hh}:00:00Z`);
   const p = toScheduleDateTime(guess);
   const [h, m] = p.time.split(":").map(Number);
   const dayShift = p.date < date ? 24 * 60 : 0;
-  return new Date(guess.getTime() + (10 * 60 - (h * 60 + m) + dayShift) * 60_000);
+  return new Date(guess.getTime() + (hour * 60 - (h * 60 + m) + dayShift) * 60_000);
 }
 
 /** "123 Main St, Sacramento, CA 95814" → street "123 Main St", city "Sacramento". */
@@ -200,35 +227,66 @@ function dayLabel(date: string): string {
 }
 
 export type BookingRequestResult =
-  | { ok: true; firstName: string | null; items: { description: string; amount: number }[] }
+  | { ok: true; firstName: string | null; items: { description: string; amount: number }[]; bookingId?: string }
   | { ok: false; error: string };
 
 export async function submitBookingRequest(input: BookingRequestInput): Promise<BookingRequestResult> {
   const requested = BOOKING_SERVICES.filter((s) => input.services?.includes(s));
+  const packageKey = input.packageKey?.trim() || null;
+  const hasPackage = packageKey != null;
+  const addOns = Array.isArray(input.addOns) ? input.addOns.filter((s): s is string => typeof s === "string") : [];
   const address = (input.address ?? "").trim().slice(0, 300);
   const name = normalizeName((input.name ?? "").trim().slice(0, 120));
   const phoneDigits = (input.phone ?? "").replace(/\D/g, "").replace(/^1(\d{10})$/, "$1");
   const notes = (input.notes ?? "").trim().slice(0, 1000) || null;
-  const allowed = new Set(bookingFormDays().map((d) => d.date));
-  const dates = [...new Set((input.dates ?? []).filter((d) => allowed.has(d)))].sort();
+  const email = (input.email ?? "").trim().toLowerCase() || null;
+  const preferred = PREFERRED_TIMES.find((t) => t.key === input.preferredTime) ?? PREFERRED_TIMES.find((t) => t.key === "any")!;
+  const allowed = new Set(bookingFormDays(BOOKING_CALENDAR_DAYS).map((d) => d.date));
+  const singleDate = (input.date ?? "").trim();
+  const rawDates = singleDate ? [singleDate] : (input.dates ?? []);
+  const dates = [...new Set(rawDates.filter((d) => allowed.has(d)))].sort();
 
-  if (requested.length === 0) return { ok: false, error: "Pick what you need." };
+  if (!hasPackage && requested.length === 0) return { ok: false, error: "Pick what you need." };
   if (address.length < 4) return { ok: false, error: "Enter the listing's address." };
   if (!name) return { ok: false, error: "Enter your name." };
   if (phoneDigits.length !== 10) return { ok: false, error: "Enter a 10-digit phone number." };
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Enter a valid email, or leave it blank." };
   const phone = normalizePhone(phoneDigits);
 
-  const ctx = await loadBookingFormContext({ p: input.p, a: input.a });
+  // Booked from an agent's dashboard or signed in: that agent wins, and there
+  // is no link lookup; pricing is resolved by resolveBookingPricing either way.
+  const dashboardAgentId = input.agentId?.trim() || null;
+  const fromDashboard = dashboardAgentId != null;
+  const pricing = await resolveBookingPricing({
+    p: input.p,
+    a: input.a,
+    agentId: dashboardAgentId,
+    address,
+  });
+  const ctx = pricing.ctx;
 
   // The link's agent, unless a different agent on file owns the number typed
   // (someone they forwarded the link to): then that agent.
   let agentId: string | null = null;
-  const [byPhone] = await db.select({ id: agents.id }).from(agents).where(eq(agents.phone, phone));
-  if (byPhone) agentId = byPhone.id;
-  else if (ctx.agentId) {
-    agentId = ctx.agentId;
-    await db.update(agents).set({ phone }).where(and(eq(agents.id, agentId), isNull(agents.phone))).catch(() => {});
-  } else agentId = await resolveAgentId(phone, name);
+  if (dashboardAgentId) {
+    agentId = dashboardAgentId;
+  } else {
+    const [byPhone] = await db.select({ id: agents.id }).from(agents).where(eq(agents.phone, phone));
+    if (byPhone) agentId = byPhone.id;
+    else if (ctx?.agentId) {
+      agentId = ctx.agentId;
+      await db.update(agents).set({ phone }).where(and(eq(agents.id, agentId), isNull(agents.phone))).catch(() => {});
+    } else agentId = await resolveAgentId(phone, name);
+  }
+
+  // Keep an email typed on the booking on file, unless someone else owns it.
+  if (agentId && email) {
+    await db
+      .update(agents)
+      .set({ email })
+      .where(and(eq(agents.id, agentId), isNull(agents.email)))
+      .catch(() => {});
+  }
 
   const { street, city, state } = splitAddress(address);
   // Their listing, if it's one the app already has: the booking links to it
@@ -246,23 +304,56 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
     .limit(2);
   const listingId = matches.length === 1 ? matches[0].id : null;
 
-  // Prices: an agent page's own (what that agent was shown). Otherwise the
-  // market of the city in the address, so a Portland listing booked from the
-  // main site gets Portland prices; no city = the page's (default) prices.
-  const facts = !ctx.slug && city ? await pageFacts({ area: city }, null) : { prices: ctx.prices, menu: ctx.menu };
-  const { prices, menu } = facts;
-  // Only what this market offers (price > 0); anything else is dropped.
-  const offered = offeredBookingServices(prices, menu);
-  const services = requested.filter((s) => offered.includes(s));
-  if (services.length === 0) return { ok: false, error: "Pick what you need." };
-  const items = bookingQuote(services, prices, menu);
+  const { prices, menu: pricingMenu } = pricing;
+  let services: BookingService[];
+  let items: { description: string; amount: number }[];
+  let pickedPackageName: string | null = null;
+  let pickedAddOnKeys: string[] = [];
+  let pickedAddOnNames: string[] = [];
+  let effectivePackageKey: string | null = null;
+  if (hasPackage && packageKey) {
+    const menu = buildBookingMenu({ area: pricing.area, marketKey: pricing.marketKey, prices, menu: pricingMenu });
+    const quote = quoteBooking(menu, packageKey, addOns);
+    services = quote.services;
+    if (services.length === 0) return { ok: false, error: "Pick what you need." };
+    items = quote.lines;
+    const pkg = menu.packages.find((p) => p.key === packageKey) ?? menu.packages.find((p) => p.key === "photos") ?? menu.packages[0];
+    pickedPackageName = pkg?.name ?? "Photos";
+    effectivePackageKey = pkg?.key ?? packageKey;
+    const offeredAddOns = new Set<string>(menu.addOns.map((a) => a.key));
+    pickedAddOnKeys = [...new Set(addOns)].filter((k) => offeredAddOns.has(k));
+    pickedAddOnNames = pickedAddOnKeys
+      .map((key) => menu.addOns.find((a) => a.key === key)?.name)
+      .filter((n): n is string => Boolean(n));
+  } else {
+    // Only what this market offers (price > 0); anything else is dropped.
+    const offered = offeredBookingServices(prices, pricingMenu);
+    services = requested.filter((s) => offered.includes(s));
+    if (services.length === 0) return { ok: false, error: "Pick what you need." };
+    items = bookingQuote(services, prices, pricingMenu);
+  }
   const when = dates.length ? dates.map(dayLabel).join(" · ") : "any day";
-  const requestNote = [
-    `Booked online ${toScheduleDateTime(new Date()).date}: ${services.join(" + ")}.`,
-    `Days that work: ${when}.`,
-    notes ? `Their note: ${notes}` : null,
-    listingId ? null : `Address as typed: ${address}`,
-  ]
+  const today = toScheduleDateTime(new Date()).date;
+  const preferredTimeLabel = `${preferred.label} (${preferred.hint})`;
+  const preferredLine = dates.length
+    ? `Preferred day: ${dayLabel(dates[0])} · ${preferredTimeLabel}.`
+    : "Preferred day: any day.";
+  const bookedWhat = pickedPackageName ? [pickedPackageName, ...pickedAddOnNames].join(" + ") : services.join(" + ");
+  const requestNote = (
+    hasPackage
+      ? [
+          `Booked ${fromDashboard ? "from dashboard" : "online"} ${today}: ${bookedWhat}.`,
+          preferredLine,
+          notes ? `Their note: ${notes}` : null,
+          listingId ? null : `Address as typed: ${address}`,
+        ]
+      : [
+          `Booked ${fromDashboard ? "from dashboard" : "online"} ${today}: ${services.join(" + ")}.`,
+          `Days that work: ${when}.`,
+          notes ? `Their note: ${notes}` : null,
+          listingId ? null : `Address as typed: ${address}`,
+        ]
+  )
     .filter(Boolean)
     .join("\n");
 
@@ -271,10 +362,12 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
     .values({
       listingId,
       address: listingId ? null : street,
-      city: listingId ? null : city ?? (ctx.area.replace(/^the\s+/i, "").replace(/\s+area$/i, "") || null),
+      city: listingId
+        ? null
+        : city ?? (ctx?.area.replace(/^the\s+/i, "").replace(/\s+area$/i, "") || null),
       state: listingId ? null : state,
       contactAgentId: agentId,
-      jobDate: dates.length ? pacificMorning(dates[0]) : null,
+      jobDate: dates.length ? pacificAt(dates[0], preferred.startHour) : null,
       dateTentative: true,
       stage: initialStage(true),
       notes: requestNote,
@@ -282,19 +375,29 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
     .returning({ id: bookings.id });
   if (!booking) return { ok: false, error: "Something went wrong. Please try again." };
 
+  if (agentId) {
+    await getOrCreateAgentDashboard(agentId).catch((err) =>
+      console.error("booking request: agent dashboard failed", err),
+    );
+  }
+
   if (items.length) await db.insert(bookingLineItems).values(items.map((li) => ({ ...li, bookingId: booking.id })));
 
   await db.insert(bookingRequests).values({
     bookingId: booking.id,
     agentId,
-    portfolioLinkId: ctx.portfolioLinkId,
-    areaSlug: ctx.areaSlug,
+    portfolioLinkId: ctx?.portfolioLinkId ?? null,
+    areaSlug: ctx?.areaSlug ?? null,
     name,
     phone,
     address,
     services,
     preferredDates: dates,
-    notes,
+    preferredTime: preferred.key,
+    packageKey: effectivePackageKey,
+    addOns: pickedAddOnKeys,
+    email,
+    notes: fromDashboard ? [notes, "(from dashboard)"].filter(Boolean).join(" ").slice(0, 1000) : notes,
   });
 
   if (listingId) {
@@ -302,12 +405,18 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
   }
 
   if (agentId) {
+    const interactionWhat = pickedPackageName ? bookedWhat : services.join(" + ");
+    const interactionWhen = hasPackage
+      ? dates.length
+        ? `Preferred day: ${dayLabel(dates[0])} · ${preferredTimeLabel}.`
+        : `Preferred day: any day · ${preferredTimeLabel}.`
+      : `Days that work: ${when}.`;
     await db.insert(agentInteractions).values({
       agentId,
       listingId,
       channel: "other",
       direction: "inbound",
-      note: `Booked a shoot on the booking form: ${services.join(" + ")} at ${address}. Days that work: ${when}.${notes ? ` Note: ${notes}` : ""}`,
+      note: `Booked a shoot on the booking form: ${interactionWhat} at ${address}. ${interactionWhen}${notes ? ` Note: ${notes}` : ""}`,
       source: "app",
     });
     await bumpAgentRelationshipOnMilestone(phone, name, "booked");
@@ -317,13 +426,23 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
   after(() => refreshBookingAirspace(booking.id));
   after(() => geocodeBooking(booking.id));
 
+  const pushWhat = pickedPackageName
+    ? bookedWhat
+    : services.map((s) => s[0].toUpperCase() + s.slice(1)).join(" + ");
+  const pushWhen = hasPackage
+    ? dates.length
+      ? `${dayLabel(dates[0])} · ${preferredTimeLabel}`
+      : `any day · ${preferredTimeLabel}`
+    : dates.length
+      ? when
+      : "any day";
   await broadcastPush({
     title: `${name} booked a shoot`,
-    body: `${services.map((s) => s[0].toUpperCase() + s.slice(1)).join(" + ")} · ${address} · ${dates.length ? when : "any day"}`,
+    body: `${pushWhat} · ${address} · ${pushWhen}`,
     url: "/booked",
   }).catch((err) => console.error("booking request push failed", err));
 
   revalidatePath("/booked");
   revalidatePath("/agents");
-  return { ok: true, firstName: name.split(/\s+/)[0] || null, items };
+  return { ok: true, firstName: name.split(/\s+/)[0] || null, items, bookingId: booking.id };
 }

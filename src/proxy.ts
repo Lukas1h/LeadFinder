@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { bookings, portfolioLinks } from "@/db/schema";
+import { agentDashboards, bookings, portfolioLinks } from "@/db/schema";
 import { byGalleryToken } from "@/lib/galleryToken";
 import { desc, eq } from "drizzle-orm";
 import { authGateEnabled, isValidSession, safeNextPath, SESSION_COOKIE } from "@/lib/adminSession";
-import { CLIENT_HOSTS, MAIN_SITE_URL } from "@/lib/siteUrls";
+import { AGENT_SESSION_COOKIE, readAgentSession } from "@/lib/agentSession";
+import { CLIENT_HOSTS, GALLERY_ORIGIN, MAIN_SITE_URL } from "@/lib/siteUrls";
 
 // The client hosts (CLIENT_HOSTS: gallery.lukashahn.media for galleries,
 // r.lukashahn.media for agent pages, and the old gallery.lukashahn.art) are
@@ -65,6 +66,37 @@ async function newerSlugForAgent(agentId: string, currentId: string): Promise<st
   return newest && newest.id !== currentId ? newest.slug : null;
 }
 
+/**
+ * The old booking form's address (/book, linked from agent and area pages and
+ * the main site) now lives on the agent dashboard (/a/book). On a client host
+ * the request may have come through the main site's rewrite, so it goes to the
+ * gallery host by its full address; on the admin domains, the same host.
+ */
+function bookPageRedirect(req: NextRequest, isClientHost: boolean): Response {
+  const target = `/a/book${req.nextUrl.search}`;
+  return NextResponse.redirect(isClientHost ? `${GALLERY_ORIGIN}${target}` : new URL(target, req.url), 308);
+}
+
+/**
+ * The dashboard's front doors (/a/login and /a/book): an agent signed in by
+ * text (lib/agentSession.ts) goes straight to their own dashboard, or to its
+ * booking page. Null = carry on to the page itself.
+ */
+async function signedInAgentRedirect(req: NextRequest): Promise<Response | null> {
+  const { pathname, search } = req.nextUrl;
+  if (pathname !== "/a/login" && pathname !== "/a/book") return null;
+  const agentId = readAgentSession(req.cookies.get(AGENT_SESSION_COOKIE)?.value);
+  if (!agentId) return null;
+  try {
+    const [dashboard] = await db.select({ token: agentDashboards.token }).from(agentDashboards).where(eq(agentDashboards.agentId, agentId));
+    if (!dashboard) return null;
+    return NextResponse.redirect(new URL(`/a/${dashboard.token}${pathname === "/a/book" ? `/book${search}` : ""}`, req.url));
+  } catch (err) {
+    console.error("proxy: signed-in agent lookup failed", err);
+    return null;
+  }
+}
+
 /** The builder's Preview opens ?preview=1; carry it across so checking an old link still isn't a visit. */
 function previewSuffix(req: NextRequest): string {
   return req.nextUrl.searchParams.get("preview") === "1" ? "?preview=1" : "";
@@ -79,7 +111,10 @@ function previewSuffix(req: NextRequest): string {
 //   /upload/…, /api/upload/… a shooter's upload page, gated by upload token
 //   /api/site-listings…     the main website's "Recent listings": jobs
 //                           Lukas picked to show publicly, and their photos
-//   /book, /api/book        the public booking form and its submit (lib/bookingRequests.ts)
+//   /book, /api/book        the old booking form address (redirects to /a/book) and the
+//                           booking submit (lib/bookingRequests.ts)
+//   /a/…, /api/a/…          the agent dashboard: /a/<token> (the token is the credential),
+//                           /a/login (text sign-in), /a/book (the booking page)
 //   /api/unsubscribe        signed token in the URL, from an email footer
 //   /api/webhooks/…         Svix-signed (AgentMail), Square HMAC-signed
 //   /api/cron/…             CRON_SECRET
@@ -100,13 +135,14 @@ const PUBLIC_PATHS = new Set([
   "/login",
   "/book",
   "/api/book",
+  "/api/book/menu",
   "/api/unsubscribe",
   "/api/import-listing",
   "/api/mcp",
   "/api/compose/cold-outreach",
 ]);
 
-const PUBLIC_PREFIXES = ["/gallery/", "/upload/", "/api/upload/", "/portfolio/", "/area/", "/api/area/", "/api/gallery/", "/api/portfolio/", "/api/portfolio-image/", "/api/site-listings", "/api/webhooks/", "/api/cron/", "/api/app/", "/.well-known/"];
+const PUBLIC_PREFIXES = ["/a/", "/api/a/", "/gallery/", "/upload/", "/api/upload/", "/portfolio/", "/area/", "/api/area/", "/api/gallery/", "/api/portfolio/", "/api/portfolio-image/", "/api/site-listings", "/api/webhooks/", "/api/cron/", "/api/app/", "/.well-known/"];
 
 const HANDOFF_FILE_RE = /^\/api\/(agents|bookings)\/[^/]+\/(vcard|calendar)$/;
 
@@ -168,12 +204,15 @@ export async function proxy(req: NextRequest) {
     // the chrome-less treatment it had before.
     const denied = adminGate(req);
     if (denied) return denied;
+    if (pathname === "/book") return bookPageRedirect(req, false);
+    const signedIn = await signedInAgentRedirect(req);
+    if (signedIn) return signedIn;
 
     // Direct /gallery/[token] (or /portfolio/[slug]) access on any other
     // domain (the admin app's own aliases, or someone who bookmarked an old
     // link) still needs to be chrome-less — same header, same single source
     // of truth in layout.tsx.
-    if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/portfolio/") || pathname.startsWith("/area/") || pathname === "/book") {
+    if (pathname.startsWith("/gallery/") || pathname.startsWith("/a/") || pathname.startsWith("/upload/") || pathname.startsWith("/portfolio/") || pathname.startsWith("/area/")) {
       return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
     }
     return NextResponse.next();
@@ -202,13 +241,13 @@ export async function proxy(req: NextRequest) {
     }
     return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
   }
-  // The booking form (src/app/book); lukashahn.media/book is forwarded here by the main site.
-  if (pathname === "/book") {
-    return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
-  }
+  // The old booking form address; the form itself is on the dashboard now (/a/book).
+  if (pathname === "/book") return bookPageRedirect(req, true);
+  const signedIn = await signedInAgentRedirect(req);
+  if (signedIn) return signedIn;
   // A shooter's upload page (src/app/upload/[token]); the page checks the token.
   // An area page (lukashahn.media/<area>, lib/areaPages.ts) 404s on its own.
-  if (pathname.startsWith("/gallery/") || pathname.startsWith("/upload/") || pathname.startsWith("/area/")) {
+  if (pathname.startsWith("/gallery/") || pathname.startsWith("/a/") || pathname.startsWith("/upload/") || pathname.startsWith("/area/")) {
     return NextResponse.next({ request: { headers: markGalleryView(req.headers) } });
   }
 

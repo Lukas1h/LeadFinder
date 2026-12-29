@@ -97,7 +97,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} antialiased `}
     >
-      <body className="bg-black">
+      {/* The client pages (gallery, dashboard, booking, agent pages) are white:
+          a black body showed through as a black flash while they streamed in. */}
+      <body className={isGalleryView ? "bg-white" : "bg-black"}>
         <ServiceWorkerRegistration />
         <TooltipProvider>{isGalleryView ? children : <AppChrome>{children}</AppChrome>}</TooltipProvider>
         <Toaster />

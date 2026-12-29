@@ -27,6 +27,7 @@ import { parseUserAgent } from "@/lib/galleryViews";
 import { getOrAssignInvoiceNumber } from "@/lib/invoice";
 import { cancelSquareInvoice, syncSquareInvoice } from "@/lib/squareInvoice";
 import { listGalleryMedia } from "@/lib/dropbox";
+import { getOrCreateAgentDashboard } from "@/lib/agentDashboard";
 import { CARD_PHOTOS, listingCardPhotoNames } from "@/lib/listingCardPhotos";
 import type { BookingWithDetails } from "./BookedList";
 import type { BookingRow } from "./data";
@@ -154,6 +155,12 @@ export async function createBooking(input: CreateBookingInput): Promise<CreateBo
     .returning({ id: bookings.id });
 
   if (!booking) return { error: "Couldn't create the booking — try again." };
+
+  if (contactAgentId) {
+    await getOrCreateAgentDashboard(contactAgentId).catch((err) =>
+      console.error("createBooking: agent dashboard failed", err),
+    );
+  }
 
   // Is the drone allowed there without ATC authorization? A few seconds of
   // map lookups, so after the response: saving stays instant.

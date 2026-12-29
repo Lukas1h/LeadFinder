@@ -7,6 +7,8 @@ const nextConfig: NextConfig = {
   // without colliding with its own /_next (Next.js multi-zones). See
   // AGENT_PAGE_ORIGIN in src/lib/siteUrls.ts.
   assetPrefix: "/lf",
+  // `next dev` only: lets Lukas open the dev server from his iPhone over Tailscale.
+  allowedDevOrigins: ["macbook.dragon-solfege.ts.net", "100.65.212.107"],
   // Default 1MB is too small for email-preset attachment uploads (pricing
   // PDF, portfolio photos) — see uploadPresetAttachment in
   // src/app/messaging/actions.ts.

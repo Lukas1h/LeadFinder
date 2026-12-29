@@ -2139,39 +2139,78 @@ Dropbox calls go through `withDropboxRetry` (`src/lib/dropbox.ts`): 429 (with
 Retry-After), 5xx and network errors retry, so a big gallery's burst of
 thumbnail calls no longer shows broken photos.
 
-Booking form (2026-12-06): agents book online instead of texting. `/book`
-(`src/app/book`, public; `lukashahn.media/book` via the main site's rewrite,
-also `r.lukashahn.media/book`) asks only four things: what (Photos / Drone /
-Video), the listing address (one line), which days work (chips for the next 14
-days, or "Any day"), and name + phone (prefilled from the agent on `?p=<agent
-page slug>`; `?a=<area slug>` from an area page). Save contact stays the
-agent page's one call to action (Lukas, 2026-12-06): Book is only a quiet
-secondary link, in the header from `sm` up and in the footer on phones (no
-room beside Save contact without squeezing the wordmark); `bookHref` in
-`AgentPageView`, tracked as `book_shoot`. Don't add Book buttons to the
-pricing or closing sections of an agent page. The website is the other way
-round (visitors there aren't mid-text with him, so they book outright): area
-pages (`bookFirst` = no slug) and the main site lead with a filled **Book a
-shoot** (header and closing section; the main site also under the headline),
-with Save contact as the outline secondary (hidden from the header on phones;
-in the main site's phone menu). The booking form speaks as the business
-("we'll text you"). Submit = `POST
-/api/book` → `submitBookingRequest` (`src/lib/bookingRequests.ts`): finds the
-agent (a different agent owning the typed phone wins over the link's agent,
-else `resolveAgentId`), makes a **tentative** booking (`job_date` = 10:00 on the
-first day picked, notes = "Booked online …: what. Days that work: …"), line
-items (all three = the bundle) priced by `pageFacts` (`src/lib/pageFacts.ts`):
-an agent page's own prices (what that agent saw); otherwise the market of the
-city in the typed address (Beaverton → Portland $324, Roseville → Sacramento
-$299), falling back to the page's/default prices when there's no city. The
-plain `/book` shows no prices on its tiles (area unknown until the address);
-the confirmation shows the total, links an existing listing only on an exact unbooked address
-match, logs an inbound interaction, bumps the relationship to booked, credits
-the send, pushes Lukas "<name> booked a shoot", and stores what they picked in
-`booking_requests` (`services`, `preferred_dates`, `address` as typed,
-`notes`, `portfolio_link_id` / `area_slug`). Lukas then matches the days to a
-shooter and **Confirm date** (or texts them another day). `website` in the
-body is a honeypot.
+Booking page (2026-12-06, moved onto the agent dashboard 2026-12-29): agents
+book online instead of texting. It lives at `/a/book` (public,
+`src/app/a/book`, served on `gallery.lukashahn.media`) and `/a/<token>/book`
+(inside an agent's dashboard, "Book a shoot" in its sidebar). The old `/book`
+308-redirects to `/a/book` keeping the query (`?p=<agent page slug>` prices and
+prefills from that agent page, `?a=<area slug>` from an area page), so agent
+and area page links keep working; `lukashahn.media/book` redirects there too
+(main site `next.config.ts`, `lib/dashboard.ts`). An agent signed in by text
+who opens `/a/book` or `/a/login` is sent to their own dashboard (proxy).
+The page is a five-step carousel (`src/app/a/BookingFlow.tsx`): address →
+package → add-ons → day + time of day → name/phone/email. The address step
+fetches `GET /api/book/menu?address=&p=&a=&t=` (public), which builds the
+market's menu (`buildBookingMenu` in `src/lib/bookingMenu.ts`, client-safe):
+packages = Photos + that market's `markets.pricing_menu` packages (no menu:
+the Listing Package / Photo + Video + Drone bundle where priced), add-ons =
+every offered service (drone, floor plan, 3D tour, reel, video) plus printed
+flyers (`prices.flyers`), one marked Popular (3D tour, else drone). Nothing
+is hardcoded: prices are `resolveBookingPricing()` in
+`src/lib/bookingRequests.ts`: the `?p=` agent page's prices, else the
+typed address's city market (`pageFacts`), else the signed-in/dashboard
+agent's market (`agentMarketPricing`), else the area page/default. Submit
+prices from the same function, so the live price bar (`quoteBooking`: the
+cheapest legal combination, same as the server) always equals what's charged.
+`upsellFor` offers one package upgrade that covers everything picked for at
+most +$150 ("comes free … same price" when it costs nothing extra). Calendar:
+today to +59 days or "Flexible"; time of day = `PREFERRED_TIMES` (Morning 8 to
+11, Midday 11 to 2, Afternoon 2 to 5, Any time). Copy speaks as the business:
+"We'll reach out to confirm the booking." Design inputs come after booking,
+not in this flow. Save contact stays an agent page's one call to action
+(Lukas, 2026-12-06): Book is a quiet secondary link there (`bookHref` in
+`AgentPageView`, tracked as `book_shoot`); don't add Book buttons to an agent
+page's pricing or closing sections. Area pages and the main site lead with
+**Book a shoot**; the main site's secondary is **View your bookings**
+(`/a/login`, replaced Save contact 2026-12-29).
+
+Submit = `POST /api/book` (`packageKey`, `addOns`, `date`, `preferredTime`,
+`email`, optional `t` = dashboard token; the old `services`/`dates` body still
+works) → `submitBookingRequest`. The agent: the dashboard token's or the
+signed-in cookie's agent wins; else whoever owns the typed phone, else the
+link's agent, else `resolveAgentId` (phone, then a unique name, else it
+**creates the agent** from the typed name and phone). A typed email is saved
+on an agent without one. Every agent who books gets a dashboard
+(`getOrCreateAgentDashboard`) so they can sign in by text later. The booking
+is always **tentative** (`initialStage(true)`, `job_date` = the picked day at
+the time of day's start hour Pacific, 10:00 for Any time); never confirmed or
+paid automatically. Notes: "Booked online|from dashboard <date>: <package> +
+<add-ons>. Preferred day: Tue Jan 6 · Morning (8 to 11)." Line items from the
+quote (flyers as "Printed flyers (100)"). It links an existing listing only on
+an exact unbooked address match, logs an inbound interaction, bumps the
+relationship to booked, credits the send, pushes Lukas "<name> booked a
+shoot", and stores the request in `booking_requests` (`package_key`,
+`add_ons`, `preferred_time`, `email`, `services`, `preferred_dates`, the
+address as typed, `portfolio_link_id` / `area_slug`). Lukas then matches the
+day to a shooter and **Confirm date**. `website` in the body is a honeypot.
+
+Agent dashboard (`src/app/a/[token]`, `src/lib/agentDashboard.ts`,
+`agent_dashboards`): an agent's bookings and galleries. Two ways in: the
+per-agent link `/a/<token>` (the token is the credential), or **text sign-in**
+at `/a/login` ("View your bookings" on the main site's header and booking
+section). Sign-in: `POST /api/a/login/start {phone}` →
+`startAgentLogin` (`src/lib/agentLogin.ts`): rate limits per number (3 per
+15 min, 8 per day) and per IP (10 per hour), stores an `agent_login_codes`
+row (expires in 10 min), and sends a code through **Twilio Verify** only if
+the number is an agent on file; the answer is the same either way (no
+revealing who's on file). `POST /api/a/login/verify {phone, code}` checks it
+(5 tries per code), creates the dashboard if missing, and sets the `hm_agent`
+cookie (`src/lib/agentSession.ts`: HMAC-signed agent id, httpOnly, 90 days,
+key from `AGENT_SESSION_SECRET` or `SESSION_SECRET`). `POST /api/a/logout`
+clears it ("Sign out" in the sidebar). Env: `TWILIO_VERIFY_SERVICE_SID` plus
+the API key pair (`TWILIO_API_KEY_SID`/`SECRET`) or account SID + auth token;
+without them `/api/a/login/start` answers 503 "Text sign-in isn't set up yet"
+and nothing is sent. Tests: `npx tsx --test scripts/test-agent-login.mts`.
 
 Booking credit: `attributeBookingToSend()` in `src/lib/agentIdentity.ts`
 links a booking to the outreach send that won it.

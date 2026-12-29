@@ -967,6 +967,65 @@ export const bookingLineItems = pgTable("booking_line_items", {
 export type BookingLineItem = typeof bookingLineItems.$inferSelect;
 export type NewBookingLineItem = typeof bookingLineItems.$inferInsert;
 
+// The agent dashboard (2026-12-28, src/app/a/[token]): one private link per
+// agent showing every booking they've done with us and its media — MLS
+// photos, video/reel, flyers and the social kit (editable, downloadable). Will
+// eventually replace the client gallery and portfolio links; for now it runs
+// alongside both. `details` = the agent's own edits to how they appear on
+// their posts (name, phone, brokerage, license line, headshot, logo URLs);
+// null fields fall back to the agents row.
+export const agentDashboards = pgTable("agent_dashboards", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  agentId: uuid("agent_id")
+    .notNull()
+    .unique()
+    .references(() => agents.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),
+  details: jsonb("details").$type<DashboardAgentDetails>(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+});
+
+export interface DashboardAgentDetails {
+  name?: string | null;
+  phone?: string | null;
+  brokerage?: string | null;
+  license?: string | null;
+  headshot?: string | null;
+  logo?: string | null;
+}
+
+export type AgentDashboard = typeof agentDashboards.$inferSelect;
+
+/**
+ * Listing media beyond the Dropbox photos, per booking. `kind`:
+ * social_kit — `blob_prefix` holds ReVideo's `social/` export (rendered
+ *   images at the prefix, the HTML templates under `templates/` with
+ *   assets/, fonts/, kit.json); `data` is the kit.json snapshot; `edits` the
+ *   agent's per-post changes { [postKey]: { text?: {...}, caption?: string } }.
+ * reel | video — `data.url` (+ `data.poster`).
+ * flyer — `data.files`: [{ url, name }].
+ * `status`: draft (Lukas reviews) → approved (on the agent's dashboard).
+ */
+export const bookingMedia = pgTable("booking_media", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  bookingId: uuid("booking_id")
+    .notNull()
+    .references(() => bookings.id, { onDelete: "cascade" }),
+  kind: text("kind").$type<BookingMediaKind>().notNull(),
+  status: text("status").$type<"draft" | "approved">().notNull().default("draft"),
+  blobPrefix: text("blob_prefix"),
+  data: jsonb("data").$type<Record<string, unknown>>(),
+  edits: jsonb("edits").$type<
+    Record<string, { text?: Record<string, string>; caption?: string; imageUrl?: string }>
+  >(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+});
+
+export type BookingMediaKind = "social_kit" | "reel" | "video" | "flyer";
+export type BookingMedia = typeof bookingMedia.$inferSelect;
+
 // Things for Lukas to do on a given day — "they said call Tuesday" — shown
 // on the Schedule page alongside bookings (jobDate) and listing follow-ups
 // (listings.followUpAt). date/time are plain wall-clock Pacific values
@@ -2188,10 +2247,44 @@ export const bookingRequests = pgTable("booking_requests", {
   // Pacific dates ("2026-12-09") that work for them; empty = any day.
   preferredDates: text("preferred_dates").array().notNull(),
   notes: text("notes"),
+  // The booking page on the agent dashboard (2026-12-29, /a/book): when in the
+  // day suits them ("morning" | "midday" | "afternoon" | "any"), the package
+  // they picked (lib/bookingMenu.ts: "photos", a markets.pricing_menu key, or
+  // "listing"/"bundle" in a market without a menu), the add-ons on top
+  // (booking services or "flyers"), and an optional email.
+  preferredTime: text("preferred_time"),
+  packageKey: text("package_key"),
+  addOns: text("add_ons").array(),
+  email: text("email"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export type BookingRequest = typeof bookingRequests.$inferSelect;
+
+// ── Agent dashboard text sign-in (2026-12-29) ───────────────────────────────
+// One row per code asked for at /a/login (lib/agentLogin.ts). Twilio Verify
+// makes, texts and checks the code itself; this row is what the app rate-limits
+// and expires on. A number that isn't an agent on file still gets a row
+// (agent_id null, sent false) and the same "we texted you" answer, but no text.
+export const agentLoginCodes = pgTable(
+  "agent_login_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // E.164, "+15415551234".
+    phone: text("phone").notNull(),
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "cascade" }),
+    ip: text("ip"),
+    // Whether a text actually went out (false: unknown number, or Twilio failed).
+    sent: boolean("sent").notNull().default(false),
+    attempts: integer("attempts").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("agent_login_codes_phone_idx").on(t.phone, t.createdAt), index("agent_login_codes_ip_idx").on(t.ip, t.createdAt)]
+);
+
+export type AgentLoginCode = typeof agentLoginCodes.$inferSelect;
 
 // ── Automated iMessage outreach (2026-12-07) ────────────────────────────────
 // One row per phone number Lukas texts from automatically. Each runs on its

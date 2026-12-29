@@ -198,6 +198,16 @@ export async function notifyStagingRequest(address: string | null, count: number
   });
 }
 
+/** An agent requested an add-on (social video or printed flyers) from their dashboard. */
+export async function notifyAddOnRequested(agentName: string, address: string, label: string): Promise<void> {
+  await broadcast({
+    kind: "needs-attention",
+    title: `Add-on requested: ${label}`,
+    body: `${agentName || "An agent"} — ${address || "a booking"}`,
+    url: "/booked",
+  });
+}
+
 /**
  * Any one-off notification (the upload page's started/finished pushes). Kept
  * for its existing call sites; a payload without a live `kind` is dropped by
