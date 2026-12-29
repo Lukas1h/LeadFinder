@@ -2342,12 +2342,24 @@ next listing comes up (usually 1–4 weeks after first contact).
   `ImageResponse`, `src/lib/launchKitOg*.ts*`) draws that link's own kit listing
   in the phone (kitPhotos.cover or the listing's first photo, address,
   city/state/zip, price, agent name + brokerage, headshot as the IG avatar,
-  handle from the agent name) with the same Hahn Media pitch on the left; its
-  `?v=<hash>` URL changes with the rendered data and is cached `immutable`.
-  No kit listing, a listing with no photos, or a render error falls back to the
-  static `public/agent-page/og/launch-kit.jpg` (phone with our real hahn__media
-  McMillan feed; regenerate with `scripts/make-launch-kit-og.mjs`).
-  `content.ogImage` still overrides either. A featured shoot does not replace
+  handle from the agent name), two story tiles from kitPhotos.page/figure (else
+  the listing's next photos), and the same Hahn Media pitch. **Centre-square
+  layout** (2026-12-29): Instagram DMs show only the middle 630x630 of a
+  1200x630 preview (iMessage/WhatsApp can crop similarly), so the pill,
+  headline and phone (post through price + agent line) all sit inside x
+  285–915; the brand/subline (left) and stories (right) sit wholly outside it so
+  a crop never cuts a word. One image for every platform, not per-crawler
+  variants: Meta's DM crawler sends a plain Chrome user agent
+  (`lib/metaPreview.ts`), iMessage's says `facebookexternalhit … Twitterbot`,
+  and Meta/Apple cache images by URL. The page states the card's
+  `og:image:width/height` and alt. Its `?v=<hash>` URL changes with the
+  rendered data and `LAUNCH_KIT_OG_DESIGN` (bump it on any layout change) and is
+  cached `immutable`. No kit listing, a listing with no photos, or a render
+  error falls back to the static `public/agent-page/og/launch-kit-v2.jpg`
+  (same renderer and layout with our real hahn__media McMillan renders;
+  regenerate with `npx tsx scripts/make-launch-kit-og.mts`; the old
+  `launch-kit.jpg` stays for previews already sent). `content.ogImage` still
+  overrides either. A featured shoot does not replace
   the card on launch-kit links.
 - Sending one: the **Portfolio link** quick action (first on every outreach
   text template) opens the builder for that agent; an agent who already has a

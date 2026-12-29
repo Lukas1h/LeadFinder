@@ -17,6 +17,7 @@ import { inArea } from "@/lib/markets";
 import { AgentPageView } from "./view";
 import { LaunchKitView, type KitAgent } from "./launch-kit";
 import { LAUNCH_KIT_OG_IMAGE, launchKitOgUrl, loadLaunchKitOg } from "@/lib/launchKitOg";
+import { LAUNCH_KIT_OG_SIZE } from "@/lib/launchKitOgImage";
 
 // Same reasoning as the gallery route: a fresh navigation from outside the
 // app, not an in-app tab switch, so there's no "instant" shell to preserve.
@@ -49,7 +50,10 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   // keep the featured shoot if they lead with one, else the lead portfolio
   // photo (never the agent's own listing before the page shows it, Lukas
   // 2026-10-26). Absolute URL: crawlers don't resolve relative paths.
+  // Launch-kit cards (both 1200x630, the pitch inside the centre square for
+  // Instagram's square crop) also state their size and alt text.
   let src: string;
+  let kitCard = false;
   if (c?.ogImage) src = c.ogImage;
   else if (c?.launchKit) {
     const data = await loadLaunchKitOg(c, link?.agentId ?? null, slug).catch((err) => {
@@ -57,9 +61,12 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
       return null;
     });
     src = data ? launchKitOgUrl(slug, data.version) : LAUNCH_KIT_OG_IMAGE;
+    kitCard = true;
   } else if (featured?.photoUrls[0]) src = featured.photoUrls[0];
   else src = (AGENT_PAGE_PHOTOS.find((p) => p.key === c?.leadPhoto) ?? AGENT_PAGE_PHOTOS[0]).src;
-  const images = [absoluteImage(src)];
+  const images = kitCard
+    ? [{ url: absoluteImage(src), ...LAUNCH_KIT_OG_SIZE, alt: "One booking. Every post, already made. Hahn Media's free social kit for your listing." }]
+    : [absoluteImage(src)];
   return {
     title,
     description,

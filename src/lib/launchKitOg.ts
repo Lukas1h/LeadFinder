@@ -3,40 +3,24 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { agents, listings, portfolioLinks, type PortfolioContent } from "@/db/schema";
 import { PORTFOLIO_ORIGIN } from "@/lib/siteUrls";
+import type { LaunchKitOgAgent, LaunchKitOgData, LaunchKitOgListing } from "@/lib/launchKitOgImage";
 
-/** The static fallback launch-kit card (no listing / no photos / render error). */
-export const LAUNCH_KIT_OG_IMAGE = "/agent-page/og/launch-kit.jpg";
+export type { LaunchKitOgAgent, LaunchKitOgData, LaunchKitOgListing };
 
-export const LAUNCH_KIT_OG_SIZE = { width: 1200, height: 630 } as const;
-export const LAUNCH_KIT_OG_CONTENT_TYPE = "image/png";
+/**
+ * The static fallback launch-kit card (no listing / no photos / render error),
+ * made by scripts/make-launch-kit-og.mts. A new design gets a new file name:
+ * Meta and Apple cache preview images by URL. The old launch-kit.jpg stays for
+ * previews already sent.
+ */
+export const LAUNCH_KIT_OG_IMAGE = "/agent-page/og/launch-kit-v2.jpg";
 
-export interface LaunchKitOgListing {
-  /** Kit photo picks' cover when set, else the listing's first photo. */
-  photo: string;
-  address: string;
-  city: string;
-  state: string;
-  zipcode: string;
-  price: number | null;
-  beds: number | null;
-  baths: number | null;
-  sqft: number | null;
-}
-
-export interface LaunchKitOgAgent {
-  name: string;
-  brokerage: string;
-  headshotUrl: string | null;
-}
-
-export interface LaunchKitOgData {
-  slug: string;
-  area: string;
-  agent: LaunchKitOgAgent;
-  listing: LaunchKitOgListing;
-  /** Changes whenever any rendered field changes; part of the URL so it can be cached forever. */
-  version: string;
-}
+/**
+ * Bumped whenever launchKitOgImage.tsx's layout changes, so every link's
+ * ?v= changes with it and no crawler keeps serving the old picture.
+ * 2 = everything that matters inside the centre square (2026-12-29).
+ */
+const LAUNCH_KIT_OG_DESIGN = 2;
 
 /**
  * The dynamic launch-kit card for a link: only when the link uses the
@@ -76,6 +60,13 @@ export async function loadLaunchKitOg(
   if (!a || !l || !l.photos || l.photos.length === 0) return null;
   const photo = content.kitPhotos?.cover?.trim() || l.photos[0] || "";
   if (!photo) return null;
+  // The two story tiles beside the phone: the kit's interior picks, else the
+  // listing's next photos, else the cover again.
+  const rest = l.photos.filter((p) => p && p !== photo);
+  const storyPhotos = [
+    content.kitPhotos?.page?.trim() || rest[0] || photo,
+    content.kitPhotos?.figure?.trim() || rest[1] || rest[0] || photo,
+  ];
 
   const area = content.area?.trim() || "Eugene";
   const agent: LaunchKitOgAgent = {
@@ -85,6 +76,7 @@ export async function loadLaunchKitOg(
   };
   const listing: LaunchKitOgListing = {
     photo,
+    storyPhotos,
     address: l.address?.trim() || "",
     city: l.city?.trim() || "",
     state: l.state?.trim() || "",
@@ -95,7 +87,7 @@ export async function loadLaunchKitOg(
     sqft: l.sqft ?? null,
   };
   const version = createHash("sha256")
-    .update(JSON.stringify({ area, agent, listing }))
+    .update(JSON.stringify({ design: LAUNCH_KIT_OG_DESIGN, area, agent, listing }))
     .digest("base64url")
     .slice(0, 12);
   return { slug, area, agent, listing, version };
