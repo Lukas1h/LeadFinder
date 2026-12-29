@@ -1,20 +1,21 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { ImageResponse } from "next/og";
+import sharp from "sharp";
 
 /**
- * Instagram DMs (and some iMessage/WhatsApp layouts) show the middle 630x630
- * of a 1200x630 preview, so the whole pitch (headline + phone with the agent's
- * listing) sits inside that centre square; the flanks only add the brand,
- * the subline and two story tiles, each wholly outside the square so a crop
- * never cuts through a word. X trims ~15 px top and bottom (2:1).
+ * A square card, on purpose: Instagram DMs show a preview with no declared
+ * size as a big square (a 1200x630 got centre-cropped to it), and one with
+ * og:image:width/height as the whole wide image letterboxed small (phone
+ * tests 2026-12-29). A square image fills that big square whole whichever
+ * rule Instagram uses, so the page declares no size. Wide crops (Facebook,
+ * LinkedIn ~1.91:1, X 2:1) keep the middle band: the phone and the post.
+ * Served as JPEG (sharp) to stay well under WhatsApp's ~600 KB large-preview cap.
  */
-export const LAUNCH_KIT_OG_SIZE = { width: 1200, height: 630 } as const;
-export const LAUNCH_KIT_OG_CONTENT_TYPE = "image/png";
+export const LAUNCH_KIT_OG_SIZE = { width: 1080, height: 1080 } as const;
+export const LAUNCH_KIT_OG_CONTENT_TYPE = "image/jpeg";
 const W = LAUNCH_KIT_OG_SIZE.width;
 const H = LAUNCH_KIT_OG_SIZE.height;
-/** The centre square's left edge (285). */
-const SQ = (W - H) / 2;
 
 export interface LaunchKitOgListing {
   /** Kit photo picks' cover when set, else the listing's first photo. */
@@ -377,7 +378,7 @@ function Phone({ card, coverUri, avatarUri }: { card: LaunchKitOgCard; coverUri:
   );
 }
 
-/** One of the two story tiles in the right flank (9:16). */
+/** One of the two story tiles flanking the phone (9:16). */
 function StoryTile({ story, uri, left, top }: { story: LaunchKitOgCard["stories"][number]; uri: string; left: number; top: number }) {
   return (
     <div
@@ -388,14 +389,14 @@ function StoryTile({ story, uri, left, top }: { story: LaunchKitOgCard["stories"
         top,
         width: STORY_W,
         height: STORY_H,
-        borderRadius: 12,
-        border: "3px solid #fff",
+        borderRadius: 18,
+        border: "4px solid #fff",
         background: "#16241A",
         overflow: "hidden",
         boxShadow: "0 12px 30px rgba(0,0,0,0.18)",
       }}
     >
-      <img src={uri} style={{ position: "absolute", top: 0, left: 0, width: STORY_W - 6, height: STORY_H - 6, objectFit: "cover" }} />
+      <img src={uri} style={{ position: "absolute", top: 0, left: 0, width: STORY_W - 8, height: STORY_H - 8, objectFit: "cover" }} />
       {story.title && (
         <>
           <div
@@ -404,16 +405,16 @@ function StoryTile({ story, uri, left, top }: { story: LaunchKitOgCard["stories"
               position: "absolute",
               top: 0,
               left: 0,
-              width: STORY_W - 6,
-              height: STORY_H - 6,
+              width: STORY_W - 8,
+              height: STORY_H - 8,
               backgroundImage: "linear-gradient(to bottom, rgba(22,36,26,0.62) 0%, rgba(22,36,26,0) 45%, rgba(10,13,16,0) 72%, rgba(10,13,16,0.7) 100%)",
             }}
           />
-          <div style={{ display: "flex", position: "absolute", top: 16, left: 0, width: STORY_W - 6, flexDirection: "column", alignItems: "center", color: "#fff", fontFamily: "Bodoni Moda", fontWeight: 500, fontSize: 30, lineHeight: 0.98, letterSpacing: "-0.03em" }}>
+          <div style={{ display: "flex", position: "absolute", top: 26, left: 0, width: STORY_W - 8, flexDirection: "column", alignItems: "center", color: "#fff", fontFamily: "Bodoni Moda", fontWeight: 500, fontSize: 50, lineHeight: 0.98, letterSpacing: "-0.03em" }}>
             <div style={{ display: "flex" }}>{story.title[0]}</div>
             <div style={{ display: "flex" }}>{story.title[1]}</div>
           </div>
-          <div style={{ display: "flex", position: "absolute", bottom: 12, left: 0, width: STORY_W - 6, justifyContent: "center", color: "#fff", fontFamily: "Instrument Sans", fontWeight: 500, fontSize: 9, whiteSpace: "nowrap" }}>
+          <div style={{ display: "flex", position: "absolute", bottom: 20, left: 0, width: STORY_W - 8, justifyContent: "center", color: "#fff", fontFamily: "Instrument Sans", fontWeight: 500, fontSize: 15, whiteSpace: "nowrap" }}>
             {story.foot}
           </div>
         </>
@@ -422,14 +423,16 @@ function StoryTile({ story, uri, left, top }: { story: LaunchKitOgCard["stories"
   );
 }
 
-const PHONE_PAD = 36;
+const PHONE_PAD = 64;
 const PHONE_CANVAS_W = 364 + 2 * PHONE_PAD;
 const PHONE_CANVAS_H = 655 + PHONE_PAD;
-const STORY_W = 118;
-const STORY_H = 210;
-/** Phone width inside the square: big enough to read the listing, small enough that the post ends above the bottom edge. */
-const PHONE_SCALE = 300 / 364;
-const PHONE_TOP = 168;
+const STORY_W = 200;
+const STORY_H = 356;
+/** Phone width 455: as big as fits under the headline with the post's price line on the card; the bezel's foot runs off the bottom. */
+const PHONE_SCALE = 455 / 364;
+const PHONE_TOP = 330;
+/** Story tiles and the corner text sit this far in from the edges. */
+const EDGE = 56;
 
 /** The card for a link with its own kit listing. */
 export function launchKitOgCard(data: LaunchKitOgData): LaunchKitOgCard {
@@ -459,16 +462,16 @@ export function launchKitOgCard(data: LaunchKitOgData): LaunchKitOgCard {
   };
 }
 
-/** The 1200x630 launch-kit card with this link's own kit listing in the phone. */
-export async function renderLaunchKitOgImage(data: LaunchKitOgData): Promise<ImageResponse> {
+/** The 1080x1080 launch-kit card (JPEG) with this link's own kit listing in the phone. */
+export async function renderLaunchKitOgImage(data: LaunchKitOgData): Promise<Buffer> {
   return renderLaunchKitOgCard(launchKitOgCard(data));
 }
 
 /**
- * Draws a card. Throws when the cover can't be fetched (callers fall back to
- * the static card); a story photo that fails shows the cover instead.
+ * Draws a card as JPEG. Throws when the cover can't be fetched (callers fall
+ * back to the static card); a story photo that fails shows the cover instead.
  */
-export async function renderLaunchKitOgCard(card: LaunchKitOgCard): Promise<ImageResponse> {
+export async function renderLaunchKitOgCard(card: LaunchKitOgCard): Promise<Buffer> {
   const [fonts, coverUri, avatarUri, ...storyUris] = await Promise.all([
     loadFonts(),
     fetchDataUri(card.cover),
@@ -484,8 +487,9 @@ export async function renderLaunchKitOgCard(card: LaunchKitOgCard): Promise<Imag
   const phoneUri = `data:image/png;base64,${Buffer.from(await phone.arrayBuffer()).toString("base64")}`;
   const phoneW = PHONE_CANVAS_W * PHONE_SCALE;
   const phoneH = PHONE_CANVAS_H * PHONE_SCALE;
+  const storyTop = PHONE_TOP + 60;
 
-  return new ImageResponse(
+  const png = new ImageResponse(
     (
       <div
         style={{
@@ -499,31 +503,15 @@ export async function renderLaunchKitOgCard(card: LaunchKitOgCard): Promise<Imag
           color: "#181A1C",
         }}
       >
-        {/* Left flank (0–285): brand and subline, clear of the square. */}
-        <div style={{ display: "flex", position: "absolute", left: 50, top: 54, width: SQ - 80, flexDirection: "column" }}>
-          <div style={{ display: "flex", ...serif, fontWeight: 700, fontSize: 30, lineHeight: 1, letterSpacing: "-0.025em" }}>Hahn Media</div>
-          <div style={{ display: "flex", marginTop: 8, fontWeight: 500, fontSize: 8.5, letterSpacing: "0.28em", color: "rgba(24,26,28,0.7)" }}>REAL ESTATE PHOTO &amp; VIDEO</div>
-        </div>
-        <div style={{ display: "flex", position: "absolute", left: 50, top: 250, width: SQ - 86, flexDirection: "column", fontSize: 19, lineHeight: 1.45, color: "rgba(24,26,28,0.72)" }}>
-          <div style={{ display: "flex" }}>MLS-ready</div>
-          <div style={{ display: "flex", fontWeight: 500, color: "#181A1C" }}>photos, video, flyers</div>
-          <div style={{ display: "flex" }}>and a free social kit,</div>
-          <div style={{ display: "flex" }}>captions written.</div>
-        </div>
-        <div style={{ display: "flex", position: "absolute", left: 50, bottom: 50, alignItems: "center", gap: 8, fontSize: 14, fontWeight: 500, color: "rgba(24,26,28,0.52)" }}>
-          <div style={{ display: "flex", width: 5, height: 5, borderRadius: 999, background: "#D67F1F" }} />
-          <div style={{ display: "flex" }}>@hahn__media</div>
-        </div>
-
-        {/* Centre square (285–915): the whole pitch on its own. */}
-        <div style={{ display: "flex", position: "absolute", left: SQ, top: 30, width: H, flexDirection: "column", alignItems: "center" }}>
+        {/* Pitch across the top. */}
+        <div style={{ display: "flex", position: "absolute", left: 0, top: 54, width: W, flexDirection: "column", alignItems: "center" }}>
           <div
             style={{
               display: "flex",
-              border: "1px solid rgba(214,127,31,0.6)",
-              padding: "6px 12px 5px",
+              border: "1.5px solid rgba(214,127,31,0.6)",
+              padding: "8px 16px 7px",
               fontWeight: 500,
-              fontSize: 11,
+              fontSize: 15,
               lineHeight: 1,
               letterSpacing: "0.3em",
               color: "#B8691A",
@@ -531,29 +519,37 @@ export async function renderLaunchKitOgCard(card: LaunchKitOgCard): Promise<Imag
           >
             FREE WITH EVERY SHOOT
           </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 14, ...serif, fontWeight: 700, fontSize: 40, lineHeight: 1.1, letterSpacing: "-0.025em" }}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 22, ...serif, fontWeight: 700, fontSize: 66, lineHeight: 1.08, letterSpacing: "-0.025em" }}>
             <div style={{ display: "flex" }}>One booking.</div>
             <div style={{ display: "flex" }}>Every post, already made.</div>
           </div>
+          <div style={{ display: "flex", marginTop: 18, fontSize: 24, lineHeight: 1.3, color: "rgba(24,26,28,0.66)" }}>
+            MLS-ready photos, video and flyers, plus a free social kit, captions written.
+          </div>
         </div>
+
+        {/* The agent's listing as a post, bleeding off the bottom. */}
         <img src={phoneUri} width={phoneW} height={phoneH} style={{ position: "absolute", left: W / 2 - phoneW / 2, top: PHONE_TOP - PHONE_PAD * PHONE_SCALE, width: phoneW, height: phoneH }} />
 
-        {/* Right flank (915–1200): two of the kit's stories. */}
-        {card.stories[0] && <StoryTile story={card.stories[0]} uri={storyUris[0] ?? coverUri} left={SQ + H + 36} top={128} />}
-        {card.stories[1] && <StoryTile story={card.stories[1]} uri={storyUris[1] ?? coverUri} left={W - 44 - STORY_W} top={236} />}
-        <div style={{ display: "flex", position: "absolute", left: SQ + H + 36, top: 476, width: W - SQ - H - 80, fontSize: 15, fontWeight: 500, color: "rgba(24,26,28,0.6)" }}>
+        {/* Two of the kit's stories either side. */}
+        {card.stories[0] && <StoryTile story={card.stories[0]} uri={storyUris[0] ?? coverUri} left={EDGE} top={storyTop} />}
+        {card.stories[1] && <StoryTile story={card.stories[1]} uri={storyUris[1] ?? coverUri} left={W - EDGE - STORY_W} top={storyTop + 60} />}
+        <div style={{ display: "flex", position: "absolute", left: W - EDGE - STORY_W, top: storyTop + 60 + STORY_H + 18, width: STORY_W, justifyContent: "center", fontSize: 19, fontWeight: 500, color: "rgba(24,26,28,0.6)" }}>
           7 posts · 3 stories
+        </div>
+
+        {/* Brand bottom left, handle bottom right. */}
+        <div style={{ display: "flex", position: "absolute", left: EDGE, bottom: 58, flexDirection: "column" }}>
+          <div style={{ display: "flex", ...serif, fontWeight: 700, fontSize: 36, lineHeight: 1, letterSpacing: "-0.025em" }}>Hahn Media</div>
+          <div style={{ display: "flex", marginTop: 10, fontWeight: 500, fontSize: 10.5, letterSpacing: "0.28em", color: "rgba(24,26,28,0.7)" }}>REAL ESTATE PHOTO &amp; VIDEO</div>
+        </div>
+        <div style={{ display: "flex", position: "absolute", right: EDGE, bottom: 60, alignItems: "center", gap: 9, fontSize: 19, fontWeight: 500, color: "rgba(24,26,28,0.55)" }}>
+          <div style={{ display: "flex", width: 6, height: 6, borderRadius: 999, background: "#D67F1F" }} />
+          <div style={{ display: "flex" }}>@hahn__media</div>
         </div>
       </div>
     ),
-    {
-      ...LAUNCH_KIT_OG_SIZE,
-      fonts,
-      headers: {
-        "Content-Type": LAUNCH_KIT_OG_CONTENT_TYPE,
-        "Cache-Control": "public, max-age=31536000, immutable",
-        "CDN-Cache-Control": "public, max-age=31536000, immutable",
-      },
-    }
+    { ...LAUNCH_KIT_OG_SIZE, fonts }
   );
+  return sharp(Buffer.from(await png.arrayBuffer())).jpeg({ quality: 84, mozjpeg: true }).toBuffer();
 }

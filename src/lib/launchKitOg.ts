@@ -11,16 +11,17 @@ export type { LaunchKitOgAgent, LaunchKitOgData, LaunchKitOgListing };
  * The static fallback launch-kit card (no listing / no photos / render error),
  * made by scripts/make-launch-kit-og.mts. A new design gets a new file name:
  * Meta and Apple cache preview images by URL. The old launch-kit.jpg stays for
- * previews already sent.
+ * previews already sent (launch-kit.jpg, launch-kit-v2.jpg).
  */
-export const LAUNCH_KIT_OG_IMAGE = "/agent-page/og/launch-kit-v2.jpg";
+export const LAUNCH_KIT_OG_IMAGE = "/agent-page/og/launch-kit-v3.jpg";
 
 /**
  * Bumped whenever launchKitOgImage.tsx's layout changes, so every link's
  * ?v= changes with it and no crawler keeps serving the old picture.
  * 2 = everything that matters inside the centre square (2026-12-29).
+ * 3 = a 1080x1080 square card for Instagram's big square preview (2026-12-29).
  */
-const LAUNCH_KIT_OG_DESIGN = 2;
+const LAUNCH_KIT_OG_DESIGN = 3;
 
 /**
  * The dynamic launch-kit card for a link: only when the link uses the

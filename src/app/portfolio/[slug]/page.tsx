@@ -17,7 +17,6 @@ import { inArea } from "@/lib/markets";
 import { AgentPageView } from "./view";
 import { LaunchKitView, type KitAgent } from "./launch-kit";
 import { LAUNCH_KIT_OG_IMAGE, launchKitOgUrl, loadLaunchKitOg } from "@/lib/launchKitOg";
-import { LAUNCH_KIT_OG_SIZE } from "@/lib/launchKitOgImage";
 
 // Same reasoning as the gallery route: a fresh navigation from outside the
 // app, not an in-app tab switch, so there's no "instant" shell to preserve.
@@ -50,8 +49,11 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   // keep the featured shoot if they lead with one, else the lead portfolio
   // photo (never the agent's own listing before the page shows it, Lukas
   // 2026-10-26). Absolute URL: crawlers don't resolve relative paths.
-  // Launch-kit cards (both 1200x630, the pitch inside the centre square for
-  // Instagram's square crop) also state their size and alt text.
+  // Launch-kit cards (both 1080x1080) state alt text but deliberately no
+  // og:image:width/height: Instagram DMs show an undeclared image as a big
+  // square, a declared one at its own ratio (a declared 1200x630 came out
+  // small, phone tests 2026-12-29). Facebook may skip the image on a link's
+  // very first share without them; these links go out in DMs, not feeds.
   let src: string;
   let kitCard = false;
   if (c?.ogImage) src = c.ogImage;
@@ -65,7 +67,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   } else if (featured?.photoUrls[0]) src = featured.photoUrls[0];
   else src = (AGENT_PAGE_PHOTOS.find((p) => p.key === c?.leadPhoto) ?? AGENT_PAGE_PHOTOS[0]).src;
   const images = kitCard
-    ? [{ url: absoluteImage(src), ...LAUNCH_KIT_OG_SIZE, alt: "One booking. Every post, already made. Hahn Media's free social kit for your listing." }]
+    ? [{ url: absoluteImage(src), alt: "One booking. Every post, already made. Hahn Media's free social kit for your listing." }]
     : [absoluteImage(src)];
   return {
     title,

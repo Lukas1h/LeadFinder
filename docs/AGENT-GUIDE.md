@@ -2338,27 +2338,32 @@ next listing comes up (usually 1–4 weeks after first contact).
   `kit_stories_scroll` and `gallery_scroll` (details in the
   `portfolio_sessions` / `portfolio_events` bullet below); `?preview=1` and
   link-preview crawlers still record nothing. Links with no `content.ogImage`
-  preview with a 1200x630 launch-kit card: `/api/portfolio/<slug>/og` (`next/og`
-  `ImageResponse`, `src/lib/launchKitOg*.ts*`) draws that link's own kit listing
-  in the phone (kitPhotos.cover or the listing's first photo, address,
-  city/state/zip, price, agent name + brokerage, headshot as the IG avatar,
-  handle from the agent name), two story tiles from kitPhotos.page/figure (else
-  the listing's next photos), and the same Hahn Media pitch. **Centre-square
-  layout** (2026-12-29): Instagram DMs show only the middle 630x630 of a
-  1200x630 preview (iMessage/WhatsApp can crop similarly), so the pill,
-  headline and phone (post through price + agent line) all sit inside x
-  285–915; the brand/subline (left) and stories (right) sit wholly outside it so
-  a crop never cuts a word. One image for every platform, not per-crawler
-  variants: Meta's DM crawler sends a plain Chrome user agent
-  (`lib/metaPreview.ts`), iMessage's says `facebookexternalhit … Twitterbot`,
-  and Meta/Apple cache images by URL. The page states the card's
-  `og:image:width/height` and alt. Its `?v=<hash>` URL changes with the
+  preview with a 1080x1080 launch-kit card (JPEG): `/api/portfolio/<slug>/og`
+  (`next/og` `ImageResponse`, converted with sharp; `src/lib/launchKitOg*.ts*`)
+  draws that link's own kit listing in the phone (kitPhotos.cover or the
+  listing's first photo, address, city/state/zip, price, agent name +
+  brokerage, headshot as the IG avatar, handle from the agent name), two story
+  tiles from kitPhotos.page/figure (else the listing's next photos), the
+  headline, pill, subline, Hahn Media brand and @hahn__media. **Square on
+  purpose** (2026-12-29, iPhone 11 DM tests): Instagram DMs showed a 1200x630
+  with no declared size as a big centre-cropped square, and the same image
+  with `og:image:width/height` declared as the whole wide card letterboxed
+  small. Lukas wants the big one, so the card is square (fills that square
+  whole either way) and the page declares **no** `og:image:width/height`
+  (alt text only); don't add them back. Cost: Facebook may show no image on
+  a link's very first share (these links go out in DMs and texts, not feeds).
+  Wide crops (Facebook/LinkedIn 1.91:1, X 2:1) keep the middle band: the
+  stories and the phone's post, not the headline. One image for every
+  platform, no wide twitter:image (iMessage's fetcher says `Twitterbot`, so
+  it could pick a wide one; Meta's DM crawler sends a plain Chrome user agent,
+  `lib/metaPreview.ts`; Meta/Apple cache images by URL). ~100–130 KB, under
+  WhatsApp's 600 KB large-preview cap. Its `?v=<hash>` URL changes with the
   rendered data and `LAUNCH_KIT_OG_DESIGN` (bump it on any layout change) and is
   cached `immutable`. No kit listing, a listing with no photos, or a render
-  error falls back to the static `public/agent-page/og/launch-kit-v2.jpg`
+  error falls back to the static `public/agent-page/og/launch-kit-v3.jpg`
   (same renderer and layout with our real hahn__media McMillan renders;
   regenerate with `npx tsx scripts/make-launch-kit-og.mts`; the old
-  `launch-kit.jpg` stays for previews already sent). `content.ogImage` still
+  `launch-kit.jpg` and `launch-kit-v2.jpg` stay for previews already sent). `content.ogImage` still
   overrides either. A featured shoot does not replace
   the card on launch-kit links.
 - Sending one: the **Portfolio link** quick action (first on every outreach
