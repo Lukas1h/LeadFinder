@@ -16,7 +16,7 @@ import { flyerTiers } from "@/lib/bookingMenu";
 import { inArea, type ShooterMarket } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { templateForLinkArea } from "@/lib/pageFacts";
-import { resolveMenu, SERVICE_LABELS, type ResolvedMenu } from "@/lib/pricingMenu";
+import { resolveMenu, SERVICE_LABELS, SOCIAL_KIT, type ResolvedMenu } from "@/lib/pricingMenu";
 import { INSTAGRAM_URL } from "@/lib/siteUrls";
 
 // Same brand pairing as the main site and the client gallery: Noto Serif for
@@ -198,8 +198,16 @@ export async function AgentPageView({
                 <PhotoPackage prices={prices} />
                 <div className="mt-6 border-t border-[#181A1C]/15">
                   <FlyerRow prices={prices} />
-                  <PriceRow name="Walkthrough Video" price={formatPrice(prices.video)} />
-                  <PriceRow name="Photo + Video + Drone" price={formatPrice(prices.bundle)} />
+                  {prices.drone > 0 && <PriceRow name={SERVICE_LABELS.drone} price={formatPrice(prices.drone, true)} />}
+                  {prices.floorPlans > 0 && <PriceRow name={SERVICE_LABELS.floorPlan} price={formatPrice(prices.floorPlans, true)} />}
+                  {prices.zillow3d > 0 && <PriceRow name={SERVICE_LABELS.zillow3d} price={formatPrice(prices.zillow3d, true)} />}
+                  {prices.reel > 0 && <PriceRow name={SERVICE_LABELS.reel} price={formatPrice(prices.reel, true)} />}
+                  {prices.socialWalkthrough > 0 && (
+                    <PriceRow name={SERVICE_LABELS.socialWalkthrough} price={formatPrice(prices.socialWalkthrough, true)} />
+                  )}
+                  {prices.video > 0 && <PriceRow name={SERVICE_LABELS.video} price={formatPrice(prices.video, true)} />}
+                  {prices.twilight > 0 && <PriceRow name="Twilight (per image)" price={formatPrice(prices.twilight, true)} />}
+                  {prices.staging > 0 && <PriceRow name="Virtual staging (per image)" price={formatPrice(prices.staging, true)} />}
                 </div>
               </>
             )}
@@ -480,7 +488,8 @@ function PriceRow({ name, price }: { name: string; price: string }) {
  * spec and bigger tiers in small print under the name.
  */
 function FlyerRow({ prices }: { prices: PortfolioPrices }) {
-  // The bigger runs (Lukas, 2026-11-30): "250 for $229 · 500 for $299".
+  if (prices.flyers <= 0) return null;
+  // The bigger runs: "150 for $124 · 200 for $149 · 250 for $174 · 300 for $199".
   const tiers = flyerTiers(prices)
     .filter((t) => t.quantity > 100)
     .map((t) => `${t.quantity} for ${formatPrice(t.price)}`)
@@ -578,25 +587,12 @@ const NEW_TILES = [
 ];
 
 /**
- * Pricing lead. Where the market offers the Listing Package (photos + Zillow
- * 3D tour + floor plan; Portland, 2026-12-09) it's the headline with photos
- * only as a quiet row below; elsewhere photos are the headline, as before.
- * Pricing is the most read part of the page, so the two biggest selling
- * points (hand editing and next-morning delivery) sit right under the name;
- * add-ons are price + name (the 3D tile only where 3D is offered).
+ * Pricing lead for a market without packages: photos at prices.photo, with
+ * the two biggest selling points (hand editing and next-morning delivery)
+ * right under the name. Add-ons follow as rows under the card.
  */
 function PhotoPackage({ prices }: { prices: PortfolioPrices }) {
-  const hasPackage = prices.listingPackage > 0;
-  const included = ["Interior & exterior photos", "Zillow 3D tour", "Floor plan"];
   const perks = ["Edited by hand, not AI", "Next morning turnaround"];
-  const addOns = [
-    prices.zillow3d > 0
-      ? { price: formatPrice(prices.zillow3d, true), name: "Zillow 3D tour + floor plan" }
-      : { price: formatPrice(prices.floorPlans, true), name: "Floor plans" },
-    { price: formatPrice(prices.drone, true), name: "Aerial drone photography" },
-    { price: formatPrice(prices.staging, true), name: "Virtual staging" },
-    { price: formatPrice(prices.twilight, true), name: "Virtual twilight" },
-  ];
   return (
     <div className="relative mt-[clamp(32px,4vw,44px)] border-2 border-[#D67F1F] px-[clamp(20px,3vw,32px)] pt-8 pb-[clamp(20px,3vw,28px)]">
       <span className="absolute -top-3.5 left-[clamp(20px,3vw,32px)] bg-[#D67F1F] px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-white">
@@ -604,8 +600,7 @@ function PhotoPackage({ prices }: { prices: PortfolioPrices }) {
       </span>
       <div className="flex items-start justify-between gap-4 sm:gap-6">
         <div className="min-w-0">
-          <p className="text-[clamp(20px,2.4vw,24px)] font-semibold leading-tight">{hasPackage ? "Listing Package" : <>Interior &amp; Exterior Photography</>}</p>
-          {hasPackage && <p className="mt-1.5 text-[15px] leading-snug text-pretty text-[#181A1C]/78">{included.join(" · ")}</p>}
+          <p className="text-[clamp(20px,2.4vw,24px)] font-semibold leading-tight">Interior &amp; Exterior Photography</p>
           <ul className="mt-2.5 list-disc space-y-1 pl-5 text-[clamp(16px,1.9vw,18px)] font-semibold leading-snug text-[#995000] marker:text-[#D67F1F]">
             {perks.map((p) => (
               <li key={p}>{p}</li>
@@ -613,23 +608,8 @@ function PhotoPackage({ prices }: { prices: PortfolioPrices }) {
           </ul>
         </div>
         <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[clamp(34px,4.4vw,42px)] font-bold leading-none text-[#D67F1F]">
-          {formatPrice(hasPackage ? prices.listingPackage : prices.photo)}
+          {formatPrice(prices.photo)}
         </p>
-      </div>
-      {hasPackage && (
-        <div className="mt-5 flex items-baseline justify-between gap-4 border-t border-[#181A1C]/15 pt-4">
-          <p className="text-[16px] font-semibold">Photos only</p>
-          <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[22px] font-bold leading-none">{formatPrice(prices.photo)}</p>
-        </div>
-      )}
-      <p className="mt-6 text-xs font-semibold uppercase tracking-[0.16em] text-[#181A1C]/62">Add-ons</p>
-      <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-        {addOns.map((a) => (
-          <div key={a.name} className="bg-[#F9F4F1] px-3.5 py-3">
-            <p className="font-[family-name:var(--font-portfolio-serif)] text-[20px] font-bold leading-none text-[#D67F1F]">{a.price}</p>
-            <p className="mt-1.5 text-[15px] font-semibold leading-snug">{a.name}</p>
-          </div>
-        ))}
       </div>
     </div>
   );
@@ -654,7 +634,7 @@ function MenuPricing({ menu }: { menu: ResolvedMenu }) {
       </ul>
       <div className="mt-[clamp(28px,4vw,40px)] grid gap-x-4 gap-y-6 md:grid-cols-2">
         {menu.packages.map((p) => {
-          const items = p.includes.filter((s) => !(s === "floorPlan" && p.includes.includes("zillow3d")));
+          const items = p.includes;
           return (
             <div
               key={p.key}
@@ -689,6 +669,11 @@ function MenuPricing({ menu }: { menu: ResolvedMenu }) {
                   </li>
                 ))}
               </ul>
+              {Object.entries(p.addOnPrices ?? {}).map(([s, v]) => (
+                <p key={s} className="mt-2 text-sm text-[#181A1C]/65">
+                  Add {SERVICE_LABELS[s as keyof typeof SERVICE_LABELS].toLowerCase()} {formatPrice(v, true)}
+                </p>
+              ))}
             </div>
           );
         })}
@@ -696,6 +681,12 @@ function MenuPricing({ menu }: { menu: ResolvedMenu }) {
       <div className="mt-5 flex items-baseline justify-between gap-4 border-b border-[#181A1C]/15 px-1 pb-4">
         <p className="text-[16px] font-semibold">Photos only</p>
         <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[22px] font-bold leading-none">{formatPrice(menu.photos)}</p>
+      </div>
+      <div className="flex items-baseline justify-between gap-4 border-b border-[#181A1C]/15 px-1 py-4">
+        <p className="text-[16px] font-semibold">
+          {SOCIAL_KIT.name} — Free
+          <span className="mt-0.5 block text-sm font-normal text-[#181A1C]/65">{SOCIAL_KIT.note}</span>
+        </p>
       </div>
       {menu.addOns.length > 0 && (
         <>

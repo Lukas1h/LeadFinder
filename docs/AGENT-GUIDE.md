@@ -421,82 +421,109 @@ not replace it with the code list's "here around the coast" — that wording
 applies only to the coast towns that fall in regional), portfolio area "the
 coast" (`inArea()` → "on the coast").
 
-**Zillow 3D / Listing Package (built 2026-12-09; superseded by packages
-below).** `listingPackage`
-(photos + Zillow 3D tour + floor plan, the headline when > 0) and `zillow3d`
-(the 3D tour + floor plan add-on when > 0) are per-market prices, 0 = not
-offered, and every market has them off: Lukas reset all pricing to its
-pre-12-09 values and will rework it himself. When set, agent pages, the
-pricing sheet and the booking form ("tour3d" service) show the package / 3D
-add-on; the $650 bundle never includes 3D. Shooter floor plans cost $15 ($25
-for Elijah). Template placeholders also include `{{packagePrice}}` and
-`{{zillow3dPrice}}`. Pushes that still reach the phone (`lib/push.ts`
-LIVE_PUSH_KINDS): auto-reply scheduled/sending, needs-attention,
-contact-saved, book-shoot and line-offline (Mac offline).
+Pushes that still reach the phone (`lib/push.ts` LIVE_PUSH_KINDS):
+auto-reply scheduled/sending, needs-attention, contact-saved, book-shoot and
+line-offline (Mac offline).
 
-**Prices per market.** Three layers: `DEFAULT_PORTFOLIO_PRICES` in
-`src/lib/portfolioPrices.ts` (listingPackage, photo, zillow3d, drone, floorPlans, staging, twilight,
-video, bundle, flyers — print media, the 100-flyer price ($149), shown as "Custom
-Flyers, starting at" on agent and area pages with "250 for $229 · 500 for
-$299" (`flyers250`/`flyers500`, double-sided 8.5×11 glossy) in small print;
-same in every market (Lukas, 2026-11-30) — socialVideo ($99, 2026-12-29) —
-plus the pricing-sheet-only socialEdit and fullPackage) ← the market's
-`pricing_templates` row (`markets.pricing_template`, default `standard`, whose
-prices are the defaults) ← `markets.prices` (overrides only). `MarketIndex.prices(key)`
-is the one effective list:
-- agent pages: a link's locked `content.prices` sits on top, then the market's
-  overrides, then its pricing template, then the area template's
-  `content.prices` (legacy), then defaults (the market of the page's area:
-  `shooterMarketForArea`, else the area's town);
-- texts and emails: `{{packagePrice}}`, `{{photoPrice}}`, `{{zillow3dPrice}}`,
-  `{{videoPrice}}`, `{{dronePrice}}`, `{{bundlePrice}}` ("$324") are filled from the send's market on every
-  server send path (`marketMessageContext` in `src/lib/areaPhrase.ts`, the
-  6th argument of `renderMessageBody`), together with the market's
-  `{{area}}`. Out of state, "{{area}} as well as most of the state" drops
-  the "most of the state" claim and the no-city fallback names the
-  market's state;
-- the pricing sheet PDF: `npx tsx scripts/market-pricing-sheets.mts
-  --write` renders each shooter market's sheet from its prices
-  (`src/lib/pricingSheet.ts`, puppeteer, run locally) and puts it on every
-  template carrying the regular "Hahn Media Pricing Sheet.pdf", tagged with
-  the market (`attachmentsForMarket` swaps it in for that market's agents);
-  a market on default prices gets none and falls back to the regular file,
-  except outside Oregon: the "Featured in the Eugene Tour of Homes" line is
-  Oregon-only (`markets.state`, today's rule; `portfolio.showTourOfHomes` is
-  for agent pages, not the sheet), so an out-of-state market always gets its
-  own sheet without it. The footer keeps today's rule too: 541 in Oregon, the
-  market's phone out of state. Re-run it after changing a market's prices.
-Prices of 0 mean "not offered" (no tile, add-on row, package or booking
-option); `reel` (social reel add-on, 2026-12-10) is 0 by default.
+**Packages and add-ons (the package system, approved by Lukas 2026-12-29).**
+One definition per market, in the database, and every surface reads it: the
+booking flow (`/a/book`, its upsell and price bar), a booking's page after
+booking (its Add-ons), agent pages' price cards (`view.tsx`, `launch-kit.tsx`),
+the pricing sheet PDF, and texts/emails (`{{priceMenu}}`, `{{packagePrice}}`,
+`{{photoPrice}}`…). The definition is two columns on the market row plus the
+standard template:
+- `markets.prices` (overrides) on top of `pricing_templates` `standard`
+  (= `DEFAULT_PORTFOLIO_PRICES` in `src/lib/portfolioPrices.ts` = Local's
+  prices) → `MarketIndex.prices(key)`. Keys: `photo`, `drone`, `floorPlans`,
+  `zillow3d` (the tour only; the floor plan is its own add-on now), `reel`
+  (**Listing reel**: a vertical social video made from the listing photos,
+  +$99 everywhere), `socialWalkthrough` (**Social walkthrough**: a short
+  vertical video shot on site, $249, Portland only; a different product from
+  the listing reel), `video` (**Cinematic walkthrough film**), `staging`,
+  `twilight` (per image), `flyers` (the first 100), `flyersPer50` (each further
+  50). **0 = the market doesn't offer it** and it hides everywhere (no row, no
+  add-on, no package that needs it); nothing is ever shown at $0. Retired keys
+  (`listingPackage`, `bundle`, `socialEdit`, `fullPackage`, `flyers250`,
+  `flyers500`, `socialVideo`) are ignored if still in a row.
+- `markets.pricing_menu` (`src/lib/pricingMenu.ts`): the packages (name,
+  price, `includes` from photos / drone / floorPlan / zillow3d / reel /
+  socialWalkthrough / video, optional tagline, at most one `featured`, and
+  `addOnPrices` for an add-on priced differently on that package — the Social
+  Package's drone +$99) and small-print `notes`. Edited in the Packages
+  section of `/markets/<key>`. Every market has one since 2026-12-29.
+- Names and one-line descriptions live once in `pricingMenu.ts`
+  (`SERVICE_LABELS`, `SERVICE_SHORT_LABELS`, `SERVICE_NOTES`, `SOCIAL_KIT`).
+  Don't write product wording anywhere else.
 
-**Packages per market (2026-12-10, `markets.pricing_menu`,
-`src/lib/pricingMenu.ts`).** A market can carry named packages (name, price,
-`includes` from photos / drone / floorPlan / zillow3d / reel / video — the 3D
-tour includes its floor plan — optional tagline, at most one `featured`) and
-small-print `notes`, edited in the Packages section of `/markets/<key>`
-(`updateMarketPricingMenu`). Null = the original photos + bundle layout
-(Lukas's own Local / Regional markets). With a menu, every surface renders it:
-agent and area pages (package cards, "Photos only", add-ons, notes), the
-pricing sheet (`pricingSheetHtml(..., { menu })`; a market with packages
-always gets its own sheet — re-run `scripts/market-pricing-sheets.mts --write`
-after any change), the booking form (`quoteServices`: the cheapest mix of a
-package and à-la-carte items, upgrading to a package when that costs less;
-services `floorPlan` / `reel` exist only in menu markets) and
-`{{packagePrice}}` (the featured package's price). A package needing a
-service the market prices at 0 is hidden. Tests: `npx tsx
-scripts/pricing-menu.test.mts`.
-Live since 2026-12-10 (exports/pricing-report, shooter pay + $15 editing):
-Portland photos $299, **Launch Package** $399 (photos, drone, floor plan;
-featured — renamed from "Listing Package" 2026-12-28), Showcase $499 (+ Zillow
-3D), Social $599 (+ reel), Signature $849 (+ walkthrough film); add-ons drone
-$125, floor plan $75, Zillow 3D $150, reel $249, film $495, staging / twilight
-$25 per image; no travel fee (Chris covers it). Coast photos $279, Photos +
-Drone $349 (featured), Listing Package $399;
-Sacramento photos $259, Photos + Drone $329 (featured), Listing Package $359 —
-both with no video / reel / 3D until their shooters have rates. All three:
-"Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft." The old locked
-`content.prices` on 8 Portland links were cleared, and the "Send pricing
-sheet" texts say `{{photoPrice}}` instead of a hard-coded price.
+The ladder, same shape everywhere (written by
+`scripts/package-system-2026-12-29.mts` from `scripts/lib/packageSystem.ts`,
+checked by `npx tsx scripts/pricing-menu.test.mts`):
+
+| | Local / Regional | Portland | Sacramento / Southern California | Coast |
+|---|---|---|---|---|
+| Photos | $300 | $299 | $259 | $279 |
+| Photos + Drone | — | — | $329 (featured) | $349 (featured) |
+| Launch Package (photos, drone, floor plan) | $399 (featured) | $399 (featured) | $359 | $399 |
+| Social Package (photos, floor plan, listing reel; no drone) | $379 | $379 | $379 | $379 |
+| Signature (photos, drone, floor plan, walkthrough film) | $650 | $849 | hidden | hidden |
+| Showcase (photos, drone, Zillow 3D) | — | $499 | — | — |
+| Drone add-on | +$100 | +$125 | +$70 | +$70 |
+| Floor plan | +$50 | +$75 | +$50 | +$50 |
+| Walkthrough film | +$400 | +$495 | — | — |
+| Social walkthrough | — | +$249 | — | — |
+
+Everywhere: drone on the Social Package +$99, Zillow 3D tour +$50, listing reel
++$99, twilight and virtual staging $25 per image, printed flyers $99 for 100
+then +$25 per 50 (100/150/200/250/300 = $99/$124/$149/$174/$199;
+`flyersPrice`), "Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft." in
+Portland, Sacramento, Southern California and Coast. An add-on a package
+already includes is never offered on it. The **social kit** (7 posts, 3
+stories, captions written) is free with every package in every market and is
+the only free thing: a line on the price cards and sheet, and in the booking
+flow a pre-checked $0 add-on (`socialKit`) the agent can uncheck (unchecked =
+offered again as a free add-on on the booking's page). Regional isn't in the
+spec; it has always priced like Local and got Local's ladder.
+
+Booking pricing is **as picked** (`quoteBooking`): the chosen package plus
+each checked add-on at its price on that package, so the tiles, the price bar
+and the line items agree. `upsellFor` suggests one package only when it covers
+everything picked: adding something for at most +$150, or the same and more
+for less ("Switch to Launch Package and save $100" for photos + drone + floor
+plan à la carte in Portland). Never +$0 and never a downgrade, so the Social
+and Launch packages (reel vs drone) never upsell into each other. Lukas's own
+booking form (services, no package) still uses `quoteServices`, the cheapest
+package mix.
+
+Template placeholders from the send's market (`marketMessageContext` in
+`src/lib/areaPhrase.ts`, the 6th argument of `renderMessageBody`):
+`{{photoPrice}}`, `{{dronePrice}}`, `{{videoPrice}}`, `{{zillow3dPrice}}`,
+`{{packagePrice}}` (the featured package), `{{bundlePrice}}` (the Signature
+package; $0 where there's none, so don't use it outside Local/Portland) and
+`{{priceMenu}}` (`priceMenuText`: the whole ladder, the free social kit and
+the add-ons as plain-text lines). The **Samples + portfolio link** email uses
+`{{priceMenu}}` since 2026-12-29 instead of hard-coded per-market prices
+(Sacramento's still said $299/$399/$650). Out of state, "{{area}} as well as
+most of the state" drops the "most of the state" claim and the no-city
+fallback names the market's state.
+
+Agent pages: a link's locked `content.prices` (none today) sits on top, then
+the market's overrides, then its pricing template, then the area template's
+`content.prices` (legacy), then defaults (the market of the page's area:
+`shooterMarketForArea`, else the area's town).
+
+The pricing sheet PDF: `npx tsx scripts/market-pricing-sheets.mts --write`
+renders each shooter market's sheet from its prices and packages
+(`src/lib/pricingSheet.ts`, puppeteer, run locally) and puts it on every
+template carrying the regular "Hahn Media Pricing Sheet.pdf", tagged with the
+market (`attachmentsForMarket` swaps it in for that market's agents); with
+`--regular` it also re-renders the regular (Local) sheet. "Featured in the
+Eugene Tour of Homes" is Oregon-only (`markets.state`); the footer is 541 in
+Oregon, the market's phone out of state. Re-run it after changing prices.
+History: per-market packages since 2026-12-10, Portland's featured package
+renamed Launch Package 2026-12-28; before 2026-12-29 Portland had Social $599
+(with drone), Zillow 3D $150 and a $249 "reel", Sacramento / Southern
+California / Coast had no social or video at all ($0 overrides), and Local had
+no packages (Photos $300 / bundle $650).
 
 **Markets page** (`/markets`, `src/app/markets/`): a performance table per
 market (listings found and open, cold texts sent → replied → interested
@@ -958,7 +985,7 @@ npx tsx --env-file=.env.local scripts/check-templates.mts
   and both carry a Portland "Hahn Media Pricing Sheet.pdf" ($324 / $424;
   drone, social edit and the $700 Full Package unchanged). Everyone else keeps
   $300 / $400. The market-tagged sheets are generated from `markets.prices`
-  by `scripts/market-pricing-sheets.mts` (see Prices per market), which also
+  by `scripts/market-pricing-sheets.mts` (see Packages and add-ons), which also
   puts them on every other template carrying the regular sheet.
   Recommended texts (2026-11-30): Backup Option (`lead_section`
   backup,video,photo, no other criteria) is the recommendation in the Photo,
@@ -2152,18 +2179,16 @@ The page is a five-step carousel (`src/app/a/BookingFlow.tsx`): address →
 package → add-ons → day + time of day → name/phone/email. The address step
 fetches `GET /api/book/menu?address=&p=&a=&t=` (public), which builds the
 market's menu (`buildBookingMenu` in `src/lib/bookingMenu.ts`, client-safe):
-packages = Photos + that market's `markets.pricing_menu` packages (no menu:
-the Listing Package / Photo + Video + Drone bundle where priced), add-ons =
-every offered service (drone, floor plan, 3D tour, reel, video) plus the
-**social video** (`prices.socialVideo`, $99 by default in every market: a
-vertical 30 to 60 s agent-on-camera video, not a market's `reel`) and
-**printed flyers** (the agent picks a run: 100 = `prices.flyers` $149,
-250 = `flyers250` $229, 500 = `flyers500` $299, the tiers agent pages
-already showed; `flyerTiers`), each with a one-line note
-(`ADD_ON_NOTES`), one marked Popular (3D tour, else drone). Every market also
-shows the free **social kit** (`SOCIAL_KIT`: 7 posts and 3 stories, captions
-written) as "Included free" on the package step, in the price bar and on the
-booking's page (`menu.included`; never a priced line). `menu.addOns` is the
+packages = Photos + that market's `markets.pricing_menu` packages, add-ons =
+the pre-checked free **social kit**, every offered service (drone, floor plan,
+Zillow 3D tour, listing reel, social walkthrough, walkthrough film), twilight
+and virtual staging (per image) and **printed flyers** (the agent picks a run
+of 100, 150, 200, 250 or 300, priced live: `flyerTiers`), each with a one-line
+note (`ADD_ON_NOTES`, from `SERVICE_NOTES`), drone marked Popular. On a
+package the flow shows only the add-ons it doesn't include
+(`addOnsForPackage`) at their price on that package (`addOnPriceFor`: drone
++$99 on the Social Package). See **Packages and add-ons** for the ladder and
+pricing rules. `menu.addOns` is the
 one list of add-ons: the carousel, its upsell and the booking page's Add-ons
 (`postBookingAddOns`) all read it, so they can't drift apart (2026-12-29:
 Sacramento showed no social anything and the booking page offered a social
@@ -2174,8 +2199,8 @@ typed address's city market (`pageFacts`), else the signed-in/dashboard
 agent's market (`agentMarketPricing`), else the area page/default. Submit
 prices from the same function, so the live price bar (`quoteBooking`: the
 cheapest legal combination, same as the server) always equals what's charged.
-`upsellFor` offers one package upgrade that covers everything picked for at
-most +$150 ("comes free … same price" when it costs nothing extra). Calendar:
+`upsellFor` offers one package that covers everything picked: an upgrade for
+at most +$150, or the same and more for less; never +$0. Calendar:
 multi-select (tap to toggle a few days that work), today to +59 days, or
 "Flexible"; time of day = `PREFERRED_TIMES` (Morning 8 to
 11, Midday 11 to 2, Afternoon 2 to 5, Any time). Copy speaks as the business:
@@ -2210,7 +2235,9 @@ relationship to booked, credits the send, pushes Lukas "<name> booked a
 shoot", and stores the request in `booking_requests` (`package_key`,
 `add_ons`, `flyer_quantity`, `preferred_time`, `email`, `services`, `preferred_dates`, the
 address as typed, `portfolio_link_id` / `area_slug`). Lukas then matches the
-day to a shooter and **Confirm date**. `website` in the body is a honeypot.
+day to a shooter and **Confirm date**. The social kit is never a line item
+(it's free): it shows in the notes ("Social kit (free)") and
+`booking_requests.add_ons` (`socialKit`); an unchecked kit isn't there. `website` in the body is a honeypot.
 
 Agent dashboard (`src/app/a/[token]`, `src/lib/agentDashboard.ts`,
 `agent_dashboards`): an agent's bookings and galleries. Two ways in: the
@@ -2234,12 +2261,19 @@ A booking's page (`/a/<token>/<bookingId>`): **Add-ons** are
 `postBookingAddOns(menu, booked, shot)` over the same menu the carousel
 builds for that address (`resolveBookingPricing` + `buildBookingMenu`), minus
 what the booking already has (its `booking_requests` package + add-ons, else
-read from its line items). Before the shoot that's the carousel's list; once
-shot only the social video and flyers (the rest need the shoot). `POST
+read from its line items; an old saved `socialVideo` key reads as `reel`).
+Before the shoot that's the carousel's list; once shot only what's made from
+the photos: social kit, listing reel, twilight, staging, flyers
+(`AFTER_SHOOT_ADD_ONS`). The social kit shows under "Included" with the
+flow's exact wording only when the booking has it (`socialKit` in its
+request's add-ons, or a booking from before 2026-12-29 / without a request);
+an agent who unchecked it gets it offered back as a free add-on. `POST
 /api/a/<token>/addons {bookingId, key, quantity?}` accepts only an offered
-key, prices it from the menu, adds "<name> (add-on)" to an unpaid booking's
-line items once, records social video / flyers as a draft `booking_media`
-request (`video` / `flyer`), and pushes Lukas. **Photo countdown**
+key (`normalizeAddOnKey`), prices it like the flow (`addOnPriceFor` on the
+booked package), adds "<name> (add-on)" to an unpaid booking's line items
+once, records a listing reel / flyers as a draft `booking_media` request
+(`video` / `flyer`), and pushes Lukas. The social kit adds no line item; it's
+appended to the request's `add_ons`. **Photo countdown**
 (`DeliveryCountdown`, `src/lib/photoDelivery.ts`): photos are due by 10:00
 Pacific the day after the shoot (`photoDeadline`). States: requested (a
 tentative day: "You asked for <the days they picked>. We'll confirm"), upcoming (shoot day + due time), editing (a
@@ -2381,11 +2415,11 @@ next listing comes up (usually 1–4 weeks after first contact).
   `src/app/portfolio/[slug]/launch-kit*.tsx`): pitches time saved, not photo
   quality. MLS-ready photos/drone/video, printed flyers and a **free social
   kit** (7 posts, 3 stories, captions written; Pending/Sold posts sent the day
-  the listing changes) from one booking; social video +$99, flyers from the
-  market's `flyers` price. The price card shows the headline package's
-  `includes` under the price ("Listing photos · Drone · Floor plan"; fallbacks:
-  Listing Package = photos + Zillow 3D tour + floor plan, Listing Photos =
-  Listing photos; `KIT_INCLUDES` in launch-kit.tsx). A phone mockup of an
+  the listing changes) from one booking; listing reel +$99, flyers from the
+  market's `flyers` price. The price card shows the featured package (else the
+  cheapest, else Photos) with its `includes` under the price in
+  `SERVICE_SHORT_LABELS` wording ("Photos · Drone · Floor plan"), then the
+  social kit line ("Social kit: 7 posts, 3 stories, captions written. Free."). A phone mockup of an
   Instagram feed pins centred
   and the page scroll drives the feed (CSS scroll-driven animation, JS
   fallback; viewport height locked once in JS because iOS 26 Safari changes

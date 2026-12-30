@@ -33,7 +33,6 @@ export {
   BOOKING_CALENDAR_DAYS,
   BOOKING_SERVICES,
   PREFERRED_TIMES,
-  bookingLineItemsFor,
   bookingQuote,
   bookingToMenuService,
   buildBookingMenu,
@@ -335,7 +334,7 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
       .filter((n): n is string => Boolean(n));
   } else {
     // Only what this market offers (price > 0); anything else is dropped.
-    const offered = offeredBookingServices(prices, pricingMenu);
+    const offered = offeredBookingServices(prices);
     services = requested.filter((s) => offered.includes(s));
     if (services.length === 0) return { ok: false, error: "Pick what you need." };
     items = bookingQuote(services, prices, pricingMenu);

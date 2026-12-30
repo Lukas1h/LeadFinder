@@ -17,7 +17,7 @@ import { MARKET_STATUSES, MARKET_STATUS_LABELS, type MarketStatus } from "@/lib/
 import type { MarketSubRegion } from "@/db/schema";
 import { cn } from "@/lib/utils";
 import type { PortfolioPrices } from "@/lib/portfolioPrices";
-import { MENU_SERVICES, SERVICE_SHORT_LABELS, offersService, resolveMenu, type MenuService, type PricingMenu } from "@/lib/pricingMenu";
+import { MENU_SERVICES, SERVICE_LABELS, SERVICE_SHORT_LABELS, offersService, resolveMenu, type MenuService, type PricingMenu } from "@/lib/pricingMenu";
 import { resetMarketPrice, updateLine, updateMarketDetail, updateMarketPricingMenu, type LinePatch, type MarketPatch } from "../actions";
 import type { EffectivePrice, LineRow, MarketRecord, PricingTemplateRow } from "../data";
 import { Field, PRICE_FIELDS, PRICE_HINT } from "../fields";
@@ -563,7 +563,15 @@ export function PricingSection({
 // ---------------------------------------------------------------------------
 // Packages (markets.pricing_menu, lib/pricingMenu.ts)
 
-type PackageDraft = { key: string; name: string; price: string; tagline: string; includes: MenuService[]; featured: boolean };
+type PackageDraft = {
+  key: string;
+  name: string;
+  price: string;
+  tagline: string;
+  includes: MenuService[];
+  featured: boolean;
+  addOnPrices: Partial<Record<MenuService, string>>;
+};
 
 export function PackagesSection({ market: m, prices }: { market: MarketRecord; prices: EffectivePrice[] }) {
   const menu = m.pricingMenu;
@@ -573,7 +581,17 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
 
   const init = () => ({
     packages: (menu?.packages ?? []).map(
-      (p): PackageDraft => ({ key: p.key, name: p.name, price: String(p.price), tagline: p.tagline ?? "", includes: p.includes, featured: !!p.featured })
+      (p): PackageDraft => ({
+        key: p.key,
+        name: p.name,
+        price: String(p.price),
+        tagline: p.tagline ?? "",
+        includes: p.includes,
+        featured: !!p.featured,
+        addOnPrices: Object.fromEntries(Object.entries(p.addOnPrices ?? {}).map(([k, v]) => [k, String(v)])) as Partial<
+          Record<MenuService, string>
+        >,
+      })
     ),
     notes: (menu?.notes ?? []).join("\n"),
   });
@@ -599,21 +617,31 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
           onOpen={() => setF(init())}
           save={() => {
             const next: PricingMenu = {
-              packages: f.packages.map((p) => ({
-                key: p.key || p.name,
-                name: p.name,
-                price: num(p.price) ?? 0,
-                includes: p.includes,
-                ...(p.tagline.trim() ? { tagline: p.tagline.trim() } : {}),
-                ...(p.featured ? { featured: true } : {}),
-              })),
+              packages: f.packages.map((p) => {
+                const addOnPrices: Partial<Record<MenuService, number>> = {};
+                for (const s of MENU_SERVICES) {
+                  const n = num(p.addOnPrices[s] ?? "");
+                  if (n != null && n > 0 && !p.includes.includes(s)) addOnPrices[s] = n;
+                }
+                return {
+                  key: p.key || p.name,
+                  name: p.name,
+                  price: num(p.price) ?? 0,
+                  includes: p.includes,
+                  ...(p.tagline.trim() ? { tagline: p.tagline.trim() } : {}),
+                  ...(p.featured ? { featured: true } : {}),
+                  ...(Object.keys(addOnPrices).length ? { addOnPrices } : {}),
+                };
+              }),
               notes: f.notes.split("\n").map((x) => x.trim()).filter(Boolean),
             };
             return updateMarketPricingMenu(m.key, next);
           }}
         >
           <div className="flex flex-col gap-3">
-            {f.packages.map((p, i) => (
+            {f.packages.map((p, i) => {
+              const addOnServices = MENU_SERVICES.filter((s) => s !== "photos" && !p.includes.includes(s));
+              return (
               <Card key={i} className="p-3 gap-3">
                 <div className="grid grid-cols-[1fr_6rem] gap-3">
                   <Field label="Name">
@@ -639,10 +667,24 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
                           })
                         }
                       />
-                      {SERVICE_SHORT_LABELS[s]}
+                      {SERVICE_LABELS[s]}
                     </label>
                   ))}
                 </div>
+                {addOnServices.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {addOnServices.map((s) => (
+                      <Field key={s} label={`${SERVICE_LABELS[s]} price on this package`}>
+                        <Input
+                          inputMode="numeric"
+                          value={p.addOnPrices[s] ?? ""}
+                          placeholder="Market price"
+                          onChange={(e) => setPkg(i, { addOnPrices: { ...p.addOnPrices, [s]: e.target.value } })}
+                        />
+                      </Field>
+                    ))}
+                  </div>
+                )}
                 <div className="flex items-center gap-2 text-sm">
                   <label className="flex items-center gap-1.5 flex-1">
                     <input
@@ -682,7 +724,8 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
                   </Button>
                 </div>
               </Card>
-            ))}
+              );
+            })}
             <Button
               variant="outline"
               size="sm"
@@ -690,7 +733,10 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
               onClick={() =>
                 setF((prev) => ({
                   ...prev,
-                  packages: [...prev.packages, { key: "", name: "", price: "", tagline: "", includes: ["photos"], featured: false }],
+                  packages: [
+                    ...prev.packages,
+                    { key: "", name: "", price: "", tagline: "", includes: ["photos"], featured: false, addOnPrices: {} },
+                  ],
                 }))
               }
             >

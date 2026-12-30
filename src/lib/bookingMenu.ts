@@ -1,13 +1,19 @@
 import type { PortfolioPrices } from "@/lib/portfolioPrices";
 import {
+  addOnPrice,
+  packageLine,
   quoteServices,
   resolveMenu,
   SERVICE_LABELS,
+  SERVICE_NOTES,
   SERVICE_SHORT_LABELS,
   servicePrice,
+  SOCIAL_KIT,
   type MenuService,
   type PricingMenu,
 } from "@/lib/pricingMenu";
+
+export { SOCIAL_KIT };
 
 /**
  * The booking page's menu (2026-12-29, /a/book and /a/<token>/book): what a
@@ -16,40 +22,61 @@ import {
  * come from the same code. lib/bookingRequests.ts resolves the market's prices
  * and menu (resolveBookingPricing) and builds this with buildBookingMenu.
  *
- * One source of truth (2026-12-29): the booking carousel, its upsell and the
- * booking page's "Add-ons" after booking (postBookingAddOns) all read
- * menu.addOns, so an add-on is offered in all of them or none. Every market
- * gets the free social kit (menu.included) and, where priced, the social
- * video (prices.socialVideo) and printed flyers (flyerTiers: 100, 250, 500).
+ * One source of truth (2026-12-29 package system): packages and add-ons are
+ * the market's (markets.pricing_menu + its prices, lib/pricingMenu.ts), named
+ * and described by pricingMenu's SERVICE_LABELS / SERVICE_NOTES / SOCIAL_KIT.
+ * The booking carousel, its upsell and the booking page's "Add-ons" after
+ * booking (postBookingAddOns) all read menu.addOns, so an add-on is offered in
+ * all of them or none. The social kit is the one free thing: a pre-checked $0
+ * add-on the agent can uncheck.
  */
 
-/** Booking keys ("tour3d" = Zillow 3D tour + floor plan, MenuService "zillow3d"). */
-export const BOOKING_SERVICES = ["photos", "drone", "floorPlan", "tour3d", "reel", "video"] as const;
+/** Booking keys ("tour3d" = the Zillow 3D tour, MenuService "zillow3d"). */
+export const BOOKING_SERVICES = ["photos", "drone", "floorPlan", "tour3d", "reel", "socialWalkthrough", "video"] as const;
 export type BookingService = (typeof BOOKING_SERVICES)[number];
 
 /**
- * Add-ons are booking services, plus two extras that aren't shoot services:
- * the social video (prices.socialVideo) and printed flyers (flyerTiers).
+ * Add-ons are booking services, plus extras that aren't shoot services:
+ * twilight and virtual staging (per image), printed flyers (a run of 100 to
+ * 300) and the free social kit.
  */
-export type BookingAddOnKey = Exclude<BookingService, "photos"> | "socialVideo" | "flyers";
-export const BOOKING_ADD_ON_KEYS: readonly BookingAddOnKey[] = ["drone", "floorPlan", "tour3d", "reel", "video", "socialVideo", "flyers"];
-/** Add-ons that don't need the shoot, so they can still be added after it. */
-export const AFTER_SHOOT_ADD_ONS: readonly BookingAddOnKey[] = ["socialVideo", "flyers"];
+export type BookingAddOnKey = Exclude<BookingService, "photos"> | "twilight" | "staging" | "flyers" | "socialKit";
+export const BOOKING_ADD_ON_KEYS: readonly BookingAddOnKey[] = [
+  "socialKit",
+  "drone",
+  "floorPlan",
+  "tour3d",
+  "reel",
+  "socialWalkthrough",
+  "video",
+  "twilight",
+  "staging",
+  "flyers",
+];
+/** Add-ons that don't need the shoot (made from the photos), so they can still be added after it. */
+export const AFTER_SHOOT_ADD_ONS: readonly BookingAddOnKey[] = ["socialKit", "reel", "twilight", "staging", "flyers"];
 
-/** Flyer runs an agent can pick (the agent pages' tiers: 100, 250, 500). */
-export const FLYER_QUANTITIES = [100, 250, 500] as const;
-export const DEFAULT_FLYER_QUANTITY = 100;
-
-/** Each run and its price in this market; a tier priced 0 isn't offered. */
-export function flyerTiers(prices: PortfolioPrices): { quantity: number; price: number }[] {
-  const price: Record<number, number> = { 100: prices.flyers, 250: prices.flyers250, 500: prices.flyers500 };
-  return FLYER_QUANTITIES.map((quantity) => ({ quantity, price: price[quantity] ?? 0 })).filter((t) => t.price > 0);
+/** Old add-on keys still in saved requests: the 2026-12-29 "social video" was the listing reel. */
+export function normalizeAddOnKey(key: unknown): BookingAddOnKey | null {
+  if (key === "socialVideo" || key === "social_video") return "reel";
+  return typeof key === "string" && (BOOKING_ADD_ON_KEYS as readonly string[]).includes(key) ? (key as BookingAddOnKey) : null;
 }
 
-/** The price of a flyer run (an unknown quantity is the 100 run). */
+/** Flyer runs an agent can pick: 100 to 300 in steps of 50. */
+export const FLYER_QUANTITIES = [100, 150, 200, 250, 300] as const;
+export const DEFAULT_FLYER_QUANTITY = 100;
+
+/** A run's price: the first 100 at prices.flyers, each further 50 at prices.flyersPer50 ($99, $124, $149, $174, $199). */
 export function flyersPrice(prices: PortfolioPrices, quantity: number): number {
-  const tiers = flyerTiers(prices);
-  return (tiers.find((t) => t.quantity === normalizeFlyerQuantity(quantity)) ?? tiers[0])?.price ?? 0;
+  if (prices.flyers <= 0) return 0;
+  const q = normalizeFlyerQuantity(quantity);
+  return prices.flyers + ((q - DEFAULT_FLYER_QUANTITY) / 50) * Math.max(0, prices.flyersPer50);
+}
+
+/** Each run and its price in this market; none when flyers aren't offered. */
+export function flyerTiers(prices: PortfolioPrices): { quantity: number; price: number }[] {
+  if (prices.flyers <= 0) return [];
+  return FLYER_QUANTITIES.map((quantity) => ({ quantity, price: flyersPrice(prices, quantity) }));
 }
 
 /** Snaps anything to an offered quantity (default 100). */
@@ -58,27 +85,26 @@ export function normalizeFlyerQuantity(quantity: unknown): number {
   return (FLYER_QUANTITIES as readonly number[]).includes(n) ? n : DEFAULT_FLYER_QUANTITY;
 }
 
-/** Free with every booking, in every market (the launch kit pages promise it). */
-export const SOCIAL_KIT = {
-  key: "socialKit",
-  name: "Social kit",
-  note: "7 posts and 3 stories, captions written",
-} as const;
-
 /** One line under each add-on so agents know what they're getting. */
 export const ADD_ON_NOTES: Record<BookingAddOnKey, string> = {
-  drone: "Aerial photos of the home and lot",
-  floorPlan: "A floor plan of the home for the MLS",
-  tour3d: "Zillow 3D tour, floor plan included",
-  reel: "Short vertical reel of the home, 30 to 45 s",
-  video: "Horizontal walkthrough film of the home",
-  socialVideo: "Vertical 30 to 60 s video of you introducing the home",
-  flyers: "Designed for this listing and printed",
+  socialKit: SOCIAL_KIT.note,
+  drone: SERVICE_NOTES.drone,
+  floorPlan: SERVICE_NOTES.floorPlan,
+  tour3d: SERVICE_NOTES.zillow3d,
+  reel: SERVICE_NOTES.reel,
+  socialWalkthrough: SERVICE_NOTES.socialWalkthrough,
+  video: SERVICE_NOTES.video,
+  twilight: "A dusk sky edited into the front photo, per image",
+  staging: "Furniture added to an empty room, per image",
+  flyers: "Designed for this listing and printed, double-sided",
 };
 
 /** Line-item wording for an add-on (the booking and an add-on requested later read the same). */
 export function addOnLineDescription(key: BookingAddOnKey, name: string, flyerQuantity = DEFAULT_FLYER_QUANTITY): string {
-  return key === "flyers" ? `Printed flyers (${normalizeFlyerQuantity(flyerQuantity)})` : name;
+  if (key === "flyers") return `Printed flyers (${normalizeFlyerQuantity(flyerQuantity)})`;
+  if (key === "twilight" || key === "staging") return `${name} (per image)`;
+  if (key === "socialKit") return `${SOCIAL_KIT.name} (free)`;
+  return name;
 }
 
 /** When in the day suits them. Lukas still confirms the actual time. */
@@ -94,7 +120,7 @@ export type PreferredTime = (typeof PREFERRED_TIMES)[number]["key"];
 export const BOOKING_CALENDAR_DAYS = 60;
 
 export interface BookingPackageOption {
-  /** A markets.pricing_menu package key; "photos" = photos only; in a market without a menu also "listing" / "bundle". */
+  /** A markets.pricing_menu package key; "photos" = photos only. */
   key: string;
   name: string;
   price: number;
@@ -105,19 +131,26 @@ export interface BookingPackageOption {
   featured?: boolean;
   /** What its parts cost à la carte (>= price); "save $X" = partsTotal - price when > 0. */
   partsTotal: number;
+  /** Add-on prices on this package that differ from menu.addOns (Social Package: drone +$99). */
+  addOnPrices?: Partial<Record<BookingAddOnKey, number>>;
 }
 
 export interface BookingAddOnOption {
   key: BookingAddOnKey;
   name: string;
-  /** Flyers: the 100 run's price ("from"); `quantities` has each run's. */
+  /** The market's price (a package may differ: addOnPriceFor). Flyers: the 100 run ("from"); `quantities` has each run's. The social kit: 0 (free). */
   price: number;
   /** What it is (ADD_ON_NOTES). */
   note?: string;
+  /** "per image" for twilight and staging. */
+  unit?: string;
   /** Flyers only: the runs to pick from, each with its price. */
   quantities?: { quantity: number; price: number }[];
   /** The one add-on to nudge ("Popular"); at most one. */
   popular?: boolean;
+  /** The social kit: free and pre-checked; the agent can uncheck it. */
+  free?: boolean;
+  defaultOn?: boolean;
 }
 
 export interface BookingMenu {
@@ -128,7 +161,7 @@ export interface BookingMenu {
   packages: BookingPackageOption[];
   /** Everything offered on top of a package; the page hides add-ons the chosen package already covers. */
   addOns: BookingAddOnOption[];
-  /** Free with every booking (the social kit), shown in every market's flow. */
+  /** Free with every package (the social kit); in the flow it's the pre-checked socialKit add-on. */
   included: { key: string; name: string; note: string }[];
   /** The market's small print ("Homes over 3,000 sq ft: +$50…"). */
   notes: string[];
@@ -143,7 +176,7 @@ export interface BookingQuoteLine {
 }
 
 export interface BookingQuote {
-  /** Priced lines; free inclusions (the social kit) are in `included`, not here. */
+  /** Priced lines; the free social kit is in `included` (when checked), not here. */
   lines: BookingQuoteLine[];
   included: { name: string; note: string }[];
   total: number;
@@ -152,12 +185,12 @@ export interface BookingQuote {
 }
 
 export interface BookingUpsell {
-  /** The bigger package to switch to. */
+  /** The package to switch to (it covers everything picked). */
   packageKey: string;
   name: string;
-  /** Extra dollars over the current quote (>= 0). */
+  /** Dollars over the current quote: > 0 = adds something for that much; < 0 = the same and more for less. Never 0. */
   extra: number;
-  /** Short labels of what it adds ("Drone", "Social reel"). */
+  /** Short labels of what it adds ("Drone", "Listing reel"); may be empty when it only saves. */
   adds: string[];
 }
 
@@ -165,52 +198,19 @@ export function bookingToMenuService(s: BookingService): MenuService {
   return s === "tour3d" ? "zillow3d" : s;
 }
 
-/** The booking keys this market offers: with a menu, every service priced above 0; without one, today's four (3D only where offered). */
-export function offeredBookingServices(prices: PortfolioPrices, menu: PricingMenu | null): BookingService[] {
-  return BOOKING_SERVICES.filter((s) =>
-    menu ? servicePrice(prices, bookingToMenuService(s)) > 0 : s === "photos" || s === "drone" || s === "video" || (s === "tour3d" && prices.zillow3d > 0)
-  );
+const menuToBookingService = (s: MenuService): BookingService => (s === "zillow3d" ? "tour3d" : s);
+
+/** The booking services this market offers: every service priced above 0. */
+export function offeredBookingServices(prices: PortfolioPrices): BookingService[] {
+  return BOOKING_SERVICES.filter((s) => servicePrice(prices, bookingToMenuService(s)) > 0);
 }
 
-/**
- * Line items for what they picked, at this page's prices. Photos + drone +
- * video = the bundle (a 3D tour is its own line on top, never in the bundle);
- * photos + 3D tour = the Listing Package where the market has one.
- */
-export function bookingLineItemsFor(services: BookingService[], prices: PortfolioPrices): BookingQuoteLine[] {
-  // 3D only where the market offers it (zillow3d > 0); elsewhere a stray "tour3d" is ignored.
-  const offers3d = prices.zillow3d > 0;
-  const has = (s: BookingService) => services.includes(s) && (s !== "tour3d" || offers3d);
-  // The bundle never includes 3D (Chris's ~$100 3D would sink it): a 3D tour is its own line on top.
-  if (has("photos") && has("drone") && has("video"))
-    return [
-      ...(has("tour3d") ? [{ description: "Zillow 3D Tour + Floor Plan", amount: prices.zillow3d }] : []),
-      {
-        description: "Photo + Video + Drone Bundle",
-        amount: prices.bundle,
-      },
-    ];
-  const items: BookingQuoteLine[] = [];
-  if (has("photos") && has("tour3d") && prices.listingPackage > 0) {
-    items.push({ description: "Listing Package: Photos, Zillow 3D Tour + Floor Plan", amount: prices.listingPackage });
-  } else {
-    if (has("photos")) items.push({ description: "Interior + Exterior", amount: prices.photo });
-    if (has("tour3d")) items.push({ description: "Zillow 3D Tour + Floor Plan", amount: prices.zillow3d });
-  }
-  if (has("drone")) items.push({ description: "Drone", amount: prices.drone });
-  if (has("video")) items.push({ description: "Walkthrough video", amount: prices.video });
-  return items;
-}
-
-/** Line items for what they picked: the market's packages when it has a menu, else the original bundle logic. */
+/** Line items for picked services with no package chosen (Lukas's own booking form): the cheapest mix of a package and à-la-carte items. */
 export function bookingQuote(services: BookingService[], prices: PortfolioPrices, menu: PricingMenu | null): BookingQuoteLine[] {
-  const offered = offeredBookingServices(prices, menu);
+  const offered = offeredBookingServices(prices);
   const picked = services.filter((s) => offered.includes(s));
-  if (!menu) return bookingLineItemsFor(picked, prices);
   return quoteServices(prices, menu, picked.map(bookingToMenuService))?.lines ?? [];
 }
-
-const menuToBookingService = (s: MenuService): BookingService => (s === "zillow3d" ? "tour3d" : s);
 
 export function buildBookingMenu(input: { area: string; marketKey: string | null; prices: PortfolioPrices; menu: PricingMenu | null }): BookingMenu {
   const { area, marketKey, prices, menu } = input;
@@ -222,47 +222,30 @@ export function buildBookingMenu(input: { area: string; marketKey: string | null
     tagline: "Interior and exterior",
     partsTotal: prices.photo,
   };
-  const packages: BookingPackageOption[] = [photosPackage];
-  if (menu) {
-    for (const pkg of resolveMenu(prices, menu)?.packages ?? []) {
-      if (pkg.includes.length === 1 && pkg.includes[0] === "photos") continue;
-      packages.push({
-        key: pkg.key,
-        name: pkg.name,
-        price: pkg.price,
-        includes: pkg.includes.map(menuToBookingService),
-        partsTotal: pkg.partsTotal,
-        ...(pkg.tagline !== undefined ? { tagline: pkg.tagline } : {}),
-        ...(pkg.featured !== undefined ? { featured: pkg.featured } : {}),
-      });
-    }
-  } else {
-    if (prices.listingPackage > 0 && prices.zillow3d > 0) {
-      packages.push({
-        key: "listing",
-        name: "Listing Package",
-        price: prices.listingPackage,
-        includes: ["photos", "tour3d"],
-        partsTotal: prices.photo + prices.zillow3d,
-      });
-    }
-    if (prices.bundle > 0 && prices.drone > 0 && prices.video > 0) {
-      packages.push({
-        key: "bundle",
-        name: "Photo + Video + Drone",
-        price: prices.bundle,
-        includes: ["photos", "drone", "video"],
-        partsTotal: prices.photo + prices.drone + prices.video,
-        featured: true,
-      });
-    }
+  const packages: BookingPackageOption[] = [];
+  for (const pkg of resolveMenu(prices, menu)?.packages ?? []) {
+    if (pkg.includes.length === 1 && pkg.includes[0] === "photos") continue;
+    const addOnPrices: Partial<Record<BookingAddOnKey, number>> = {};
+    for (const [s, v] of Object.entries(pkg.addOnPrices ?? {})) addOnPrices[menuToBookingService(s as MenuService) as BookingAddOnKey] = v;
+    packages.push({
+      key: pkg.key,
+      name: pkg.name,
+      price: pkg.price,
+      includes: pkg.includes.map(menuToBookingService),
+      partsTotal: pkg.partsTotal,
+      ...(pkg.tagline !== undefined ? { tagline: pkg.tagline } : {}),
+      ...(pkg.featured !== undefined ? { featured: pkg.featured } : {}),
+      ...(Object.keys(addOnPrices).length ? { addOnPrices } : {}),
+    });
   }
-  const sortedPackages = [photosPackage, ...packages.slice(1).sort((a, b) => a.price - b.price)];
+  const sortedPackages = [photosPackage, ...packages.sort((a, b) => a.price - b.price)];
 
-  const offered = offeredBookingServices(prices, menu);
-  const popularKey: BookingAddOnKey | null = offered.includes("tour3d") ? "tour3d" : offered.includes("drone") ? "drone" : null;
-  const addOns: BookingAddOnOption[] = [];
-  for (const key of ["drone", "floorPlan", "tour3d", "reel", "video"] as const) {
+  const offered = offeredBookingServices(prices);
+  const popularKey: BookingAddOnKey | null = offered.includes("drone") ? "drone" : null;
+  const addOns: BookingAddOnOption[] = [
+    { key: "socialKit", name: SOCIAL_KIT.name, price: 0, note: SOCIAL_KIT.note, free: true, defaultOn: true },
+  ];
+  for (const key of ["drone", "floorPlan", "tour3d", "reel", "socialWalkthrough", "video"] as const) {
     if (!offered.includes(key)) continue;
     const menuKey = bookingToMenuService(key);
     addOns.push({
@@ -273,17 +256,10 @@ export function buildBookingMenu(input: { area: string; marketKey: string | null
       ...(key === popularKey ? { popular: true } : {}),
     });
   }
-  if (prices.socialVideo > 0) {
-    addOns.push({ key: "socialVideo", name: "Social video", price: prices.socialVideo, note: ADD_ON_NOTES.socialVideo });
-  }
+  if (prices.twilight > 0) addOns.push({ key: "twilight", name: "Twilight", price: prices.twilight, unit: "per image", note: ADD_ON_NOTES.twilight });
+  if (prices.staging > 0) addOns.push({ key: "staging", name: "Virtual staging", price: prices.staging, unit: "per image", note: ADD_ON_NOTES.staging });
   if (prices.flyers > 0) {
-    addOns.push({
-      key: "flyers",
-      name: "Printed flyers",
-      price: prices.flyers,
-      note: ADD_ON_NOTES.flyers,
-      quantities: flyerTiers(prices),
-    });
+    addOns.push({ key: "flyers", name: "Printed flyers", price: prices.flyers, note: ADD_ON_NOTES.flyers, quantities: flyerTiers(prices) });
   }
 
   return {
@@ -298,52 +274,89 @@ export function buildBookingMenu(input: { area: string; marketKey: string | null
   };
 }
 
+function pickPackage(menu: BookingMenu, packageKey: string): BookingPackageOption | undefined {
+  return menu.packages.find((p) => p.key === packageKey) ?? menu.packages.find((p) => p.key === "photos") ?? menu.packages[0];
+}
+
+/** What an add-on costs on top of this package (the package's own price for it, else the market's); flyers: that run. */
+export function addOnPriceFor(menu: BookingMenu, packageKey: string, key: BookingAddOnKey, flyerQuantity: number = DEFAULT_FLYER_QUANTITY): number {
+  const addOn = menu.addOns.find((a) => a.key === key);
+  if (!addOn) return 0;
+  if (key === "flyers") return flyersPrice(menu.prices, flyerQuantity);
+  if (key === "socialKit") return 0;
+  const pkg = pickPackage(menu, packageKey);
+  if ((BOOKING_SERVICES as readonly string[]).includes(key)) {
+    const s = bookingToMenuService(key as BookingService);
+    return addOnPrice(menu.prices, { addOnPrices: pkg?.addOnPrices as Partial<Record<MenuService, number>> | undefined }, s);
+  }
+  return addOn.price;
+}
+
+/** The add-ons that make sense on this package: everything offered except what it already includes. */
+export function addOnsForPackage(menu: BookingMenu, packageKey: string): BookingAddOnOption[] {
+  const pkg = pickPackage(menu, packageKey);
+  const has = new Set<string>(pkg?.includes ?? []);
+  return menu.addOns.filter((a) => !has.has(a.key));
+}
+
+/**
+ * The price of a pick, exactly as picked (2026-12-29): the chosen package,
+ * then each checked add-on it doesn't already include at its price on that
+ * package (Social Package + drone = $379 + $99). The server bills the same.
+ */
 export function quoteBooking(
   menu: BookingMenu,
   packageKey: string,
   addOns: readonly string[],
   flyerQuantity: number = DEFAULT_FLYER_QUANTITY,
 ): BookingQuote {
-  const included = (menu.included ?? []).map((i) => ({ name: i.name, note: i.note }));
-  const pickedPackage =
-    menu.packages.find((p) => p.key === packageKey) ??
-    menu.packages.find((p) => p.key === "photos") ??
-    menu.packages[0];
-  if (!pickedPackage) return { lines: [], included, total: 0, services: [] };
-
-  const offeredAddOns = new Set(menu.addOns.map((a) => a.key));
-  const picked = new Set<BookingService>(pickedPackage.includes);
-  for (const key of addOns) {
-    if (!offeredAddOns.has(key as BookingAddOnKey)) continue;
-    if ((BOOKING_SERVICES as readonly string[]).includes(key)) picked.add(key as BookingService);
+  const pkg = pickPackage(menu, packageKey);
+  if (!pkg) return { lines: [], included: [], total: 0, services: [] };
+  const picked = new Set<BookingAddOnKey>();
+  for (const raw of addOns) {
+    const key = normalizeAddOnKey(raw);
+    if (key && menu.addOns.some((a) => a.key === key)) picked.add(key);
   }
-  const services = BOOKING_SERVICES.filter((s) => picked.has(s));
-  const lines = bookingQuote(services, menu.prices, menu.menu);
-  if (offeredAddOns.has("socialVideo") && addOns.includes("socialVideo")) {
-    lines.push({ description: addOnLineDescription("socialVideo", "Social video"), amount: menu.prices.socialVideo });
+  const included = picked.has("socialKit") ? [{ name: SOCIAL_KIT.name, note: SOCIAL_KIT.note }] : [];
+  const lines: BookingQuoteLine[] = [
+    pkg.key === "photos" ? { description: "Interior + exterior photos", amount: pkg.price } : packageLine({ name: pkg.name, price: pkg.price, includes: pkg.includes.map(bookingToMenuService) }),
+  ];
+  const services = new Set<BookingService>(pkg.includes);
+  for (const s of BOOKING_SERVICES) {
+    if (s === "photos" || services.has(s) || !picked.has(s as BookingAddOnKey)) continue;
+    services.add(s);
+    lines.push({ description: SERVICE_LABELS[bookingToMenuService(s)], amount: addOnPriceFor(menu, pkg.key, s as BookingAddOnKey) });
   }
-  if (offeredAddOns.has("flyers") && addOns.includes("flyers")) {
-    lines.push({ description: addOnLineDescription("flyers", "Printed flyers", flyerQuantity), amount: flyersPrice(menu.prices, flyerQuantity) });
+  for (const key of ["twilight", "staging", "flyers"] as const) {
+    if (!picked.has(key)) continue;
+    const addOn = menu.addOns.find((a) => a.key === key)!;
+    lines.push({ description: addOnLineDescription(key, addOn.name, flyerQuantity), amount: addOnPriceFor(menu, pkg.key, key, flyerQuantity) });
   }
-  return { lines, included, total: lines.reduce((t, l) => t + l.amount, 0), services };
+  return { lines, included, total: lines.reduce((t, l) => t + l.amount, 0), services: BOOKING_SERVICES.filter((s) => services.has(s)) };
 }
 
 /**
  * What a booking's page offers under "Add-ons" (2026-12-29): the same
  * menu.addOns the carousel offered, minus what the booking already has
  * (its package's services and the add-ons picked or requested). Once shot,
- * only the add-ons that don't need the shoot (social video, flyers).
+ * only the add-ons made from the photos (AFTER_SHOOT_ADD_ONS).
  */
 export function postBookingAddOns(
   menu: BookingMenu,
   booked: { services: readonly string[]; addOns: readonly string[] },
   shot: boolean,
 ): BookingAddOnOption[] {
-  const has = new Set<string>([...booked.services, ...booked.addOns]);
-  if (has.has("tour3d")) has.add("floorPlan");
+  const has = new Set<string>([...booked.services, ...booked.addOns.map((k) => normalizeAddOnKey(k) ?? k)]);
   return menu.addOns.filter((a) => !has.has(a.key) && (!shot || AFTER_SHOOT_ADD_ONS.includes(a.key)));
 }
 
+/**
+ * One package to suggest, only when it's a real upgrade for what's picked: it
+ * covers every service they picked (never a downgrade, so the Social and
+ * Launch packages, different shapes, never upsell into each other) and either
+ * adds something for at most +$150, or costs less for the same and more. Never
+ * a +$0 offer.
+ */
 export function upsellFor(
   menu: BookingMenu,
   packageKey: string,
@@ -351,20 +364,16 @@ export function upsellFor(
   flyerQuantity: number = DEFAULT_FLYER_QUANTITY,
 ): BookingUpsell | null {
   const current = quoteBooking(menu, packageKey, addOns, flyerQuantity);
-  const currentPackage =
-    menu.packages.find((p) => p.key === packageKey) ??
-    menu.packages.find((p) => p.key === "photos") ??
-    menu.packages[0];
+  const currentPackage = pickPackage(menu, packageKey);
   if (!currentPackage) return null;
-  // Extras that aren't shoot services ride along unchanged into any package.
-  const extras = addOns.filter((k) => (AFTER_SHOOT_ADD_ONS as readonly string[]).includes(k));
   let best: { pkg: BookingPackageOption; extra: number; adds: string[] } | null = null;
   for (const pkg of menu.packages) {
     if (pkg.key === currentPackage.key) continue;
+    if (!current.services.every((s) => pkg.includes.includes(s))) continue;
     const added = pkg.includes.filter((s) => !current.services.includes(s));
-    if (added.length === 0 || !current.services.every((s) => pkg.includes.includes(s))) continue;
-    const extra = quoteBooking(menu, pkg.key, extras, flyerQuantity).total - current.total;
-    if (extra < 0 || extra > 150) continue;
+    const extra = quoteBooking(menu, pkg.key, addOns, flyerQuantity).total - current.total;
+    const ok = extra < 0 || (extra > 0 && extra <= 150 && added.length > 0);
+    if (!ok) continue;
     if (!best || extra < best.extra) {
       best = {
         pkg,

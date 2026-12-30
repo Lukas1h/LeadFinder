@@ -1,6 +1,6 @@
 import type { PortfolioPrices } from "@/lib/portfolioPrices";
 import { formatPrice } from "@/lib/portfolioPrices";
-import { resolveMenu, SERVICE_LABELS, type PricingMenu } from "@/lib/pricingMenu";
+import { resolveMenu, SERVICE_LABELS, SERVICE_SHORT_LABELS, SOCIAL_KIT, type PricingMenu } from "@/lib/pricingMenu";
 
 export const PRICING_SHEET_FILENAME = "Hahn Media Pricing Sheet.pdf";
 
@@ -9,7 +9,10 @@ const QR_URL =
   encodeURIComponent("https://lukashahn.art/real-estate");
 
 /**
- * Full HTML document for the sheet. Uses prices.listingPackage (headline when > 0), prices.photo, prices.zillow3d (add-on when > 0), prices.drone (add-on), prices.video, prices.socialEdit (add-on), prices.fullPackage.
+ * Full HTML document for the sheet. With a market menu (lib/pricingMenu.ts)
+ * it renders the packages, photos, the free social kit and the add-ons from
+ * resolveMenu(); without one it lists photos then the same add-ons from the
+ * market's prices, skipping any priced 0 (not offered).
  * `featured` = the "Featured in the Eugene Tour of Homes" line: Oregon markets only, it means nothing
  * out of state (Lukas, 2026-11-26). `phone` = the number in the footer, as printed
  * ("(916) 820-4640"); out-of-state markets use theirs (lib/lukasPhones.ts).
@@ -20,10 +23,14 @@ export function pricingSheetHtml(
 ): string {
   const resolved = resolveMenu(prices, menu);
   if (resolved) return menuSheetHtml(resolved, { featured, phone });
+  const addOns = resolveMenu(prices, { packages: [], notes: [] })?.addOns ?? [];
   const row = (label: string, price: string, sub = false) => `
     <div class="row${sub ? " sub" : ""}">
       <span class="label">${label}</span><span class="leader"></span><span class="price">${price}</span>
     </div>`;
+  const addOnRows = addOns
+    .map((a) => row(esc(a.name), a.unit === "per image" ? `${formatPrice(a.price)} / image` : formatPrice(a.price, true), true))
+    .join("");
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -78,22 +85,8 @@ export function pricingSheetHtml(
   ${featured ? `<div class="featured"><i></i>FEATURED IN THE EUGENE TOUR OF HOMES<i></i></div>` : ""}
   <div class="section">PRICING</div>
   <div class="group">
-    ${
-      prices.listingPackage > 0
-        ? row(`Listing Package <span class="incl">&mdash; Interior &amp; Exterior Photos, Zillow 3D Tour &amp; Floor Plan</span>`, formatPrice(prices.listingPackage)) +
-          row("Photos Only", formatPrice(prices.photo))
-        : row("Interior &amp; Exterior Photography", formatPrice(prices.photo))
-    }
-    ${prices.zillow3d > 0 ? row("Add Zillow 3D Tour + Floor Plan", formatPrice(prices.zillow3d, true), true) : ""}
-    ${row("Add Aerial Drone Photography", formatPrice(prices.drone, true), true)}
-  </div>
-  <div class="group">
-    ${row("Cinematic Walkthrough Video", formatPrice(prices.video))}
-    ${row("Add Social Media Edit", formatPrice(prices.socialEdit, true), true)}
-  </div>
-  <div class="package">
-    ${row("The Full Package", formatPrice(prices.fullPackage))}
-    <p>Photography &amp; walkthrough video, including drone and social media edit.</p>
+    ${row(esc(SERVICE_SHORT_LABELS.photos), formatPrice(prices.photo))}
+    ${addOnRows}
   </div>
   <div class="info">
     <div>Photos delivered in 24 hours.</div>
@@ -125,8 +118,9 @@ function menuSheetHtml(menu: NonNullable<ReturnType<typeof resolveMenu>>, { feat
     </div>${incl ? `<div class="incl">${incl}</div>` : ""}`;
   const pkgs = menu.packages
     .map((p) => {
-      const items = p.includes.filter((s) => !(s === "floorPlan" && p.includes.includes("zillow3d"))).map((s) => esc(SERVICE_LABELS[s]));
-      const incl = items.join(" &middot; ") + (p.partsTotal > p.price ? ` <span class="save">Save ${formatPrice(p.partsTotal - p.price)}</span>` : "");
+      const items = p.includes.map((s) => esc(SERVICE_LABELS[s]));
+      const own = Object.entries(p.addOnPrices ?? {}).map(([s, v]) => `add ${esc(SERVICE_SHORT_LABELS[s as keyof typeof SERVICE_SHORT_LABELS].toLowerCase())} ${formatPrice(v as number, true)}`);
+      const incl = [...items, ...own].join(" &middot; ") + (p.partsTotal > p.price ? ` <span class="save">Save ${formatPrice(p.partsTotal - p.price)}</span>` : "");
       const r = row(esc(p.name), formatPrice(p.price), false, incl);
       return p.featured ? `<div class="package"><div class="badge">MOST BOOKED</div>${r}</div>` : `<div class="pkg">${r}</div>`;
     })
@@ -193,7 +187,7 @@ function menuSheetHtml(menu: NonNullable<ReturnType<typeof resolveMenu>>, { feat
   ${featured ? `<div class="featured"><i></i>FEATURED IN THE EUGENE TOUR OF HOMES<i></i></div>` : ""}
   <div class="section">PACKAGES</div>
   ${pkgs}
-  <div class="photos">${row("Photos only", formatPrice(menu.photos))}</div>
+  <div class="photos">${row("Photos only", formatPrice(menu.photos))}${row(esc(`${SOCIAL_KIT.name}, free with every package`), "Free", true)}</div>
   ${addOns ? `<div class="section">ADD-ONS</div><div class="addons">${addOns}</div>` : ""}
   ${notes ? `<div class="notes">${notes}</div>` : ""}
   ${

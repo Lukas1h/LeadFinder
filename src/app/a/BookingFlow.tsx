@@ -5,7 +5,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, CheckCircle2, Gift, Loader2, X } from "lucide-react";
 import {
+  addOnPriceFor,
+  addOnsForPackage,
   BOOKING_CALENDAR_DAYS,
+  bookingToMenuService,
   DEFAULT_FLYER_QUANTITY,
   PREFERRED_TIMES,
   quoteBooking,
@@ -14,6 +17,7 @@ import {
   type BookingService,
   type PreferredTime,
 } from "@/lib/bookingMenu";
+import { SERVICE_SHORT_LABELS } from "@/lib/pricingMenu";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
@@ -28,14 +32,7 @@ import { cn } from "@/lib/utils";
  * price preview runs quoteBooking client-side, the same code the server bills.
  */
 
-const SERVICE_LABELS: Record<BookingService, string> = {
-  photos: "Photos",
-  drone: "Drone",
-  floorPlan: "Floor plan",
-  tour3d: "Zillow 3D tour",
-  reel: "Social reel",
-  video: "Walkthrough film",
-};
+const serviceLabel = (s: BookingService) => SERVICE_SHORT_LABELS[bookingToMenuService(s)];
 
 const STEPS = 5;
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
@@ -112,8 +109,7 @@ export function BookingFlow({
   }, [step, done]);
 
   const pkg = menu?.packages.find((x) => x.key === packageKey) ?? menu?.packages[0] ?? null;
-  const covered = (key: string, includes: readonly string[]) => includes.includes(key) || (key === "floorPlan" && includes.includes("tour3d"));
-  const visibleAddOns = menu && pkg ? menu.addOns.filter((x) => !covered(x.key, pkg.includes)) : [];
+  const visibleAddOns = menu && pkg ? addOnsForPackage(menu, pkg.key) : [];
   const chosenAddOns = addOns.filter((k) => visibleAddOns.some((x) => x.key === k));
   const quote = menu && pkg ? quoteBooking(menu, pkg.key, chosenAddOns, flyerQuantity) : null;
   const upsell = menu && pkg ? upsellFor(menu, pkg.key, chosenAddOns, flyerQuantity) : null;
@@ -148,9 +144,10 @@ export function BookingFlow({
 
   const choosePackage = (key: string) => {
     const next = menu?.packages.find((x) => x.key === key);
-    if (!next) return;
+    if (!next || !menu) return;
     setPackageKey(key);
-    setAddOns((cur) => cur.filter((k) => !covered(k, next.includes)));
+    const allowed = new Set<string>(addOnsForPackage(menu, next.key).map((x) => x.key));
+    setAddOns((cur) => cur.filter((k) => allowed.has(k)));
   };
 
   const fetchMenu = async () => {
@@ -182,7 +179,9 @@ export function BookingFlow({
       const start = keep ?? m.packages.find((x) => x.featured) ?? m.packages.find((x) => x.key === "photos") ?? m.packages[0];
       if (start) {
         setPackageKey(start.key);
-        setAddOns((cur) => cur.filter((k) => m.addOns.some((x) => x.key === k) && !covered(k, start.includes)));
+        const allowed = new Set<string>(addOnsForPackage(m, start.key).map((x) => x.key));
+        const defaults = m.addOns.filter((x) => x.defaultOn && allowed.has(x.key)).map((x) => x.key);
+        setAddOns((cur) => [...new Set([...cur.filter((k) => allowed.has(k)), ...defaults])]);
       }
       go(1);
     } catch {
@@ -440,7 +439,7 @@ export function BookingFlow({
                     <div className="mt-2.5 flex flex-wrap gap-1">
                       {x.includes.map((s) => (
                         <span key={s} className="rounded-md border bg-muted/50 px-1.5 py-0.5 text-xs text-muted-foreground">
-                          {SERVICE_LABELS[s]}
+                          {serviceLabel(s)}
                         </span>
                       ))}
                     </div>
@@ -448,20 +447,6 @@ export function BookingFlow({
                 );
               })}
             </div>
-            {menu && menu.included.length > 0 && (
-              <div className="mt-3 space-y-1.5 rounded-lg border border-dashed bg-muted/30 p-3.5">
-                <p className="text-xs font-medium text-muted-foreground">Included free with every booking</p>
-                {menu.included.map((i) => (
-                  <div key={i.key} className="flex items-start gap-2 text-sm">
-                    <Gift className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    <span>
-                      <span className="font-medium">{i.name}</span>
-                      <span className="text-muted-foreground"> · {i.note}</span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
             {menu && menu.notes.length > 0 && (
               <ul className="mt-4 space-y-1 text-xs text-muted-foreground">
                 {menu.notes.map((n) => (
@@ -488,8 +473,10 @@ export function BookingFlow({
                     </>
                   ) : (
                     <>
-                      <span className="font-medium">{upsell.adds.join(", ")}</span> comes free with{" "}
-                      <span className="font-medium">{upsell.name}</span>, same price.
+                      Switch to <span className="font-medium">{upsell.name}</span> and save {money(-upsell.extra)}.
+                      {upsell.adds.length > 0 && (
+                        <span className="text-muted-foreground"> Adds {upsell.adds.join(", ")}.</span>
+                      )}
                     </>
                   )}
                 </p>
@@ -505,8 +492,18 @@ export function BookingFlow({
               {visibleAddOns.map((x) => {
                 const on = chosenAddOns.includes(x.key);
                 const qtys = x.key === "flyers" ? (x.quantities ?? []) : [];
+                const amount = menu && pkg ? addOnPriceFor(menu, pkg.key, x.key, flyerQuantity) : x.price;
+                const fromAmount = menu && pkg ? addOnPriceFor(menu, pkg.key, x.key, DEFAULT_FLYER_QUANTITY) : x.price;
                 const price =
-                  x.key === "flyers" ? (on ? `+${money(qtys.find((t) => t.quantity === flyerQuantity)?.price ?? x.price)}` : `from ${money(x.price)}`) : `+${money(x.price)}`;
+                  x.free || x.key === "socialKit"
+                    ? "Free"
+                    : x.key === "flyers"
+                      ? on
+                        ? `+${money(amount)}`
+                        : `from ${money(fromAmount)}`
+                      : x.unit
+                        ? `+${money(amount)} ${x.unit}`
+                        : `+${money(amount)}`;
                 return (
                   <div
                     key={x.key}

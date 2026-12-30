@@ -1,21 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentDashboards,
   agents,
   bookingLineItems,
   bookingMedia,
+  bookingRequests,
   bookings,
   listings,
 } from "@/db/schema";
 import { loadBookingAddOns } from "@/lib/agentDashboard";
 import {
-  BOOKING_ADD_ON_KEYS,
   addOnLineDescription,
+  addOnPriceFor,
   flyersPrice,
+  normalizeAddOnKey,
   normalizeFlyerQuantity,
-  type BookingAddOnKey,
 } from "@/lib/bookingMenu";
 import { notifyAddOnRequested } from "@/lib/push";
 
@@ -51,16 +52,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
   if (typeof bookingId !== "string" || !UUID_RE.test(bookingId)) {
     return NextResponse.json({ error: "bookingId is required" }, { status: 400 });
   }
-  const key = rawKey === "social_video" ? "socialVideo" : rawKey;
-  if (typeof key !== "string" || !(BOOKING_ADD_ON_KEYS as readonly string[]).includes(key)) {
+  const addOnKey = normalizeAddOnKey(rawKey);
+  if (!addOnKey) {
     return NextResponse.json({ error: "Unknown add-on" }, { status: 400 });
   }
-  const addOnKey = key as BookingAddOnKey;
 
   const [booking] = await db
     .select({
       id: bookings.id,
       stage: bookings.stage,
+      createdAt: bookings.createdAt,
       paidAt: bookings.paidAt,
       address: bookings.address,
       city: bookings.city,
@@ -77,18 +78,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
 
   const addOnData = await loadBookingAddOns(booking, dashboard.agentId);
   const addOn = addOnData.menu.addOns.find((a) => a.key === addOnKey);
-  const alreadyRequested = addOnData.requested.has(addOnKey);
+  const alreadyRequested =
+    addOnData.requested.has(addOnKey) || (addOnKey === "socialKit" && addOnData.included.length > 0);
   const isOffered = addOnData.offered.some((a) => a.key === addOnKey);
   if (!addOn || (!isOffered && !alreadyRequested)) {
     return NextResponse.json({ error: "That add-on isn't available for this booking." }, { status: 400 });
   }
 
   const flyerQuantity = normalizeFlyerQuantity(quantity);
-  const price = addOnKey === "flyers" ? flyersPrice(addOnData.menu.prices, flyerQuantity) : addOn.price;
+  const price =
+    addOnKey === "flyers"
+      ? flyersPrice(addOnData.menu.prices, flyerQuantity)
+      : addOnPriceFor(addOnData.menu, addOnData.packageKey, addOnKey, flyerQuantity);
   const label = addOnLineDescription(addOnKey, addOn.name, flyerQuantity);
   const description = `${label} (add-on)`;
 
-  const mediaKind = addOnKey === "socialVideo" ? "video" : addOnKey === "flyers" ? "flyer" : null;
+  const mediaKind = addOnKey === "reel" ? "video" : addOnKey === "flyers" ? "flyer" : null;
   if (mediaKind && !alreadyRequested) {
     await db.insert(bookingMedia).values({
       bookingId,
@@ -104,23 +109,43 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     });
   }
 
-  // Never touch a paid (completed) booking's line items — only the request
-  // row above records it for Lukas to bill separately.
-  const paid = booking.stage === "completed" || booking.paidAt != null;
-  // Already requested = already billed: a repeat (another flyer run) doesn't add a second line.
-  if (!paid && !alreadyRequested) {
-    const existingItems = await db
-      .select({ id: bookingLineItems.id })
-      .from(bookingLineItems)
-      .where(
-        and(
-          eq(bookingLineItems.bookingId, bookingId),
-          eq(bookingLineItems.description, description),
-        ),
-      )
-      .limit(1);
-    if (existingItems.length === 0) {
-      await db.insert(bookingLineItems).values({ bookingId, description, amount: price });
+  if (addOnKey === "socialKit") {
+    if (!alreadyRequested) {
+      const [request] = await db
+        .select({ id: bookingRequests.id, addOns: bookingRequests.addOns })
+        .from(bookingRequests)
+        .where(eq(bookingRequests.bookingId, bookingId))
+        .orderBy(desc(bookingRequests.createdAt))
+        .limit(1);
+      if (request) {
+        const existing = request.addOns ?? [];
+        if (!existing.includes("socialKit")) {
+          await db
+            .update(bookingRequests)
+            .set({ addOns: [...existing, "socialKit"] })
+            .where(eq(bookingRequests.id, request.id));
+        }
+      }
+    }
+  } else {
+    // Never touch a paid (completed) booking's line items — only the request
+    // row above records it for Lukas to bill separately.
+    const paid = booking.stage === "completed" || booking.paidAt != null;
+    // Already requested = already billed: a repeat (another flyer run) doesn't add a second line.
+    if (!paid && !alreadyRequested) {
+      const existingItems = await db
+        .select({ id: bookingLineItems.id })
+        .from(bookingLineItems)
+        .where(
+          and(
+            eq(bookingLineItems.bookingId, bookingId),
+            eq(bookingLineItems.description, description),
+          ),
+        )
+        .limit(1);
+      if (existingItems.length === 0) {
+        await db.insert(bookingLineItems).values({ bookingId, description, amount: price });
+      }
     }
   }
 

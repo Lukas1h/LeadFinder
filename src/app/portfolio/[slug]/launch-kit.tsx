@@ -5,7 +5,7 @@ import { formatPrice, resolvePortfolioPrices } from "@/lib/portfolioPrices";
 import { inArea } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { templateForLinkArea } from "@/lib/pageFacts";
-import { resolveMenu, type MenuService } from "@/lib/pricingMenu";
+import { resolveMenu, SERVICE_SHORT_LABELS, SOCIAL_KIT, type MenuService } from "@/lib/pricingMenu";
 import { INSTAGRAM_URL } from "@/lib/siteUrls";
 import { notoSerif, outfit, SaveContact, serif } from "./view";
 import { KitGallery } from "./launch-kit-gallery";
@@ -42,14 +42,7 @@ const LISTING_REEL = {
 };
 
 /** What the featured package includes, in the card's wording (every MENU_SERVICES key). */
-const KIT_INCLUDES: Record<MenuService, string> = {
-  photos: "Listing photos",
-  drone: "Drone",
-  floorPlan: "Floor plan",
-  zillow3d: "Zillow 3D tour",
-  reel: "Social reel",
-  video: "Walkthrough video",
-};
+const KIT_INCLUDES: Record<MenuService, string> = { ...SERVICE_SHORT_LABELS };
 
 const label = "text-[11px] font-medium uppercase tracking-[0.3em]";
 const btnDark =
@@ -96,12 +89,10 @@ export async function LaunchKitView({
     ...c.prices,
   });
   const menu = resolveMenu(prices, market?.pricingMenu);
-  const featured = menu?.featured ?? null;
-  const headline = featured
-    ? { name: featured.name, price: featured.price, includes: featured.includes.map((s) => KIT_INCLUDES[s]) }
-    : prices.listingPackage > 0
-      ? { name: "Listing Package", price: prices.listingPackage, includes: [KIT_INCLUDES.photos, KIT_INCLUDES.zillow3d, KIT_INCLUDES.floorPlan] }
-      : { name: "Listing Photos", price: prices.photo, includes: [KIT_INCLUDES.photos] };
+  const headlinePkg = menu?.featured ?? menu?.packages[0] ?? null;
+  const headline = headlinePkg
+    ? { name: headlinePkg.name, price: headlinePkg.price, includes: headlinePkg.includes.map((s) => KIT_INCLUDES[s]) }
+    : { name: "Photos", price: prices.photo, includes: [KIT_INCLUDES.photos] };
   const PHONE = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website: false, market, markets: mk });
   const bookHref = `/book?p=${encodeURIComponent(slug)}`;
   const vcardHref = `${apiBase}/vcard`;
@@ -244,10 +235,16 @@ export async function LaunchKitView({
             <p className={`${label} text-[#181A1C]/60`}>{headline.name}</p>
             <p className={`${serif} mt-2 text-[56px] font-bold leading-none tracking-[-0.02em]`}>{formatPrice(headline.price)}</p>
             <p className="mt-3 text-[14px] text-[#181A1C]/70">{headline.includes.join(" · ")}</p>
-            <p className="mt-1.5 text-[15px] font-semibold">Social kit included, free</p>
+            <p className="mt-1.5 text-[15px] font-semibold">
+              {SOCIAL_KIT.name}: {SOCIAL_KIT.note}. Free.
+            </p>
             <div className="mt-6 space-y-1.5 border-t border-[#181A1C]/12 pt-5 text-[14px] text-[#181A1C]/70">
-              {prices.socialVideo > 0 && <p>Social video +{formatPrice(prices.socialVideo)}</p>}
-              <p>Printed flyers from {formatPrice(prices.flyers)}</p>
+              {prices.reel > 0 && (
+                <p>
+                  {SERVICE_SHORT_LABELS.reel} +{formatPrice(prices.reel)}
+                </p>
+              )}
+              {prices.flyers > 0 && <p>Printed flyers from {formatPrice(prices.flyers)}</p>}
             </div>
             <div className="mt-7 flex flex-col gap-3">
               <a href={bookHref} data-track="book_shoot" data-track-detail="pricing" className={btnDark}>Book a shoot</a>

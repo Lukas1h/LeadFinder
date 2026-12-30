@@ -1,7 +1,11 @@
-// Tests for src/lib/pricingMenu.ts (market packages). Run: npx tsx scripts/pricing-menu.test.mts
+// Tests for the package system (src/lib/pricingMenu.ts, src/lib/bookingMenu.ts) against
+// the 2026-12-29 spec, using the exact market data that goes in the db
+// (scripts/lib/packageSystem.ts). Run: npx tsx scripts/pricing-menu.test.mts
 import assert from "node:assert/strict";
-import { resolvePortfolioPrices } from "../src/lib/portfolioPrices";
-import { cleanPricingMenu, headlinePrice, quoteServices, resolveMenu } from "../src/lib/pricingMenu";
+import { resolveMarketPortfolioPrices } from "../src/lib/portfolioPrices";
+import { cleanPricingMenu, headlinePrice, priceMenuText, quoteServices, resolveMenu, videoPackagePrice } from "../src/lib/pricingMenu";
+import { addOnPriceFor, addOnsForPackage, buildBookingMenu, flyerTiers, normalizeAddOnKey, postBookingAddOns, quoteBooking, upsellFor } from "../src/lib/bookingMenu";
+import { MARKET_PRICING, STANDARD_PRICES } from "./lib/packageSystem";
 
 let passed = 0;
 const t = (name: string, fn: () => void) => {
@@ -10,64 +14,152 @@ const t = (name: string, fn: () => void) => {
   console.log(`ok - ${name}`);
 };
 
-// Portland as set 2026-12-10.
-const pdx = resolvePortfolioPrices({ photo: 299, drone: 125, floorPlans: 75, zillow3d: 150, reel: 249, video: 495, staging: 25, twilight: 25, bundle: 849 });
-const pdxMenu = cleanPricingMenu({
-  packages: [
-    { key: "listing", name: "Listing Package", price: 399, includes: ["photos", "drone", "floorPlan"], featured: true },
-    { key: "showcase", name: "Showcase", price: 499, includes: ["photos", "drone", "zillow3d"] },
-    { key: "social", name: "Social", price: 599, includes: ["photos", "drone", "floorPlan", "reel"] },
-    { key: "signature", name: "Signature", price: 849, includes: ["photos", "drone", "floorPlan", "video"] },
-  ],
-  notes: ["Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft"],
-});
-// Coast: no video / reel / 3D.
-const coast = resolvePortfolioPrices({ photo: 279, video: 0, bundle: 0 });
-const coastMenu = cleanPricingMenu({
-  packages: [
-    { name: "Photos + Drone", price: 349, includes: ["drone"], featured: true },
-    { name: "Listing Package", price: 399, includes: ["drone", "floorPlan"] },
-    { name: "Film Package", price: 799, includes: ["drone", "video"] },
-  ],
+const market = (key: string) => {
+  const m = MARKET_PRICING[key];
+  const prices = resolveMarketPortfolioPrices(STANDARD_PRICES, m.prices);
+  const menu = cleanPricingMenu(m.menu);
+  return { prices, menu, booking: buildBookingMenu({ area: key, marketKey: key, prices, menu }) };
+};
+const ladder = (key: string) => market(key).booking.packages.map((p) => `${p.name} $${p.price}`);
+const addOnPrices = (key: string) =>
+  Object.fromEntries(market(key).booking.addOns.map((a) => [a.key, a.price]));
+
+t("ladders per market (spec rungs, prices, hidden rungs)", () => {
+  assert.deepEqual(ladder("local"), ["Photos $300", "Social Package $379", "Launch Package $399", "Signature $650"]);
+  assert.deepEqual(ladder("regional"), ladder("local"));
+  assert.deepEqual(ladder("portland"), ["Photos $299", "Social Package $379", "Launch Package $399", "Showcase $499", "Signature $849"]);
+  assert.deepEqual(ladder("sacramento"), ["Photos $259", "Photos + Drone $329", "Launch Package $359", "Social Package $379"]);
+  assert.deepEqual(ladder("inland_empire"), ladder("sacramento"));
+  assert.deepEqual(ladder("central_coast"), ["Photos $279", "Photos + Drone $349", "Launch Package $399", "Social Package $379"].sort((a, b) => +a.split("$")[1] - +b.split("$")[1]));
 });
 
-t("cleanPricingMenu: photos always in, keys slugged, empty → null, one featured", () => {
-  assert.deepEqual(coastMenu!.packages[0].includes, ["photos", "drone"]);
-  assert.equal(coastMenu!.packages[0].key, "photos-drone");
-  assert.equal(cleanPricingMenu({ packages: [], notes: [" "] }), null);
-  assert.equal(cleanPricingMenu(null), null);
-  const two = cleanPricingMenu({ packages: [{ name: "A", price: 1, featured: true }, { name: "B", price: 2, featured: true }] })!;
-  assert.deepEqual(two.packages.map((p) => !!p.featured), [true, false]);
-  assert.equal(cleanPricingMenu({ packages: [{ name: "Zero", price: 0 }] }), null);
+t("Social Package everywhere: $379, photos + floor plan + listing reel, no drone", () => {
+  for (const key of Object.keys(MARKET_PRICING)) {
+    const s = market(key).booking.packages.find((p) => p.key === "social")!;
+    assert.equal(s.price, 379, key);
+    assert.deepEqual(s.includes, ["photos", "floorPlan", "reel"], key);
+  }
 });
 
-t("resolveMenu: drops packages needing an unoffered service, parts total, add-ons", () => {
-  const r = resolveMenu(coast, coastMenu)!;
-  assert.deepEqual(r.packages.map((p) => p.name), ["Photos + Drone", "Listing Package"]);
-  assert.equal(r.featured!.name, "Photos + Drone");
-  assert.equal(r.packages[0].partsTotal, 379);
-  assert.deepEqual(r.addOns.map((a) => a.key), ["drone", "floorPlan", "staging", "twilight"]);
-  const p = resolveMenu(pdx, pdxMenu)!;
-  assert.equal(p.packages.find((x) => x.key === "showcase")!.partsTotal, 574); // 3D covers the floor plan
-  assert.equal(resolveMenu(pdx, null), null);
+t("featured: Photos + Drone in Sacramento / SoCal / Coast, Launch in Portland and Local", () => {
+  for (const key of ["sacramento", "inland_empire", "central_coast"]) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Photos + Drone");
+  for (const key of ["portland", "local"]) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Launch Package");
+  assert.equal(headlinePrice(market("sacramento").prices, market("sacramento").menu), 329);
 });
 
-t("quoteServices: packages, upgrades, à la carte", () => {
-  const q = (picked: Parameters<typeof quoteServices>[2]) => quoteServices(pdx, pdxMenu, picked);
-  assert.equal(q(["photos"])!.total, 299);
-  assert.equal(q(["photos", "drone"])!.packageKey, "listing"); // $399 beats $424
-  assert.equal(q(["photos", "drone"])!.total, 399);
-  assert.equal(q(["photos", "drone", "floorPlan", "zillow3d"])!.packageKey, "showcase");
-  assert.equal(q(["photos", "zillow3d"])!.total, 449);
-  assert.equal(q(["video"])!.total, 495);
-  assert.equal(q(["photos", "drone", "floorPlan", "video"])!.total, 849);
-  assert.equal(quoteServices(coast, coastMenu, ["video"]), null); // not offered
-  assert.equal(quoteServices(coast, coastMenu, ["photos", "drone"])!.total, 349);
+t("add-ons per market", () => {
+  assert.deepEqual(addOnPrices("local"), { socialKit: 0, drone: 100, floorPlan: 50, tour3d: 50, reel: 99, video: 400, twilight: 25, staging: 25, flyers: 99 });
+  assert.deepEqual(addOnPrices("portland"), { socialKit: 0, drone: 125, floorPlan: 75, tour3d: 50, reel: 99, socialWalkthrough: 249, video: 495, twilight: 25, staging: 25, flyers: 99 });
+  for (const key of ["sacramento", "inland_empire", "central_coast"])
+    assert.deepEqual(addOnPrices(key), { socialKit: 0, drone: 70, floorPlan: 50, tour3d: 50, reel: 99, twilight: 25, staging: 25, flyers: 99 }, key);
 });
 
-t("headlinePrice: featured package, else old listingPackage", () => {
-  assert.equal(headlinePrice(pdx, pdxMenu), 399);
-  assert.equal(headlinePrice(pdx, null), 0);
+t("names: listing reel vs social walkthrough vs film", () => {
+  const pdx = market("portland").booking.addOns;
+  const reel = pdx.find((a) => a.key === "reel")!;
+  const walk = pdx.find((a) => a.key === "socialWalkthrough")!;
+  assert.equal(reel.name, "Listing reel");
+  assert.match(reel.note!, /made from your listing photos/);
+  assert.doesNotMatch(reel.note!, /on camera|introduc/);
+  assert.equal(walk.name, "Social walkthrough");
+  assert.match(walk.note!, /shot on site/);
+  assert.equal(pdx.find((a) => a.key === "video")!.name, "Cinematic walkthrough film");
 });
 
-console.log(`${passed} passed`);
+t("drone on the Social Package is +$99; elsewhere the market gap; not offered when included", () => {
+  for (const key of Object.keys(MARKET_PRICING)) assert.equal(addOnPriceFor(market(key).booking, "social", "drone"), 99, key);
+  assert.equal(addOnPriceFor(market("sacramento").booking, "photos", "drone"), 70);
+  assert.equal(addOnPriceFor(market("portland").booking, "photos", "drone"), 125);
+  assert.ok(!addOnsForPackage(market("portland").booking, "listing").some((a) => a.key === "drone" || a.key === "floorPlan"));
+  assert.ok(!addOnsForPackage(market("portland").booking, "social").some((a) => a.key === "reel" || a.key === "floorPlan"));
+  const q = quoteBooking(market("sacramento").booking, "social", ["drone", "socialKit"]);
+  assert.equal(q.total, 379 + 99);
+  assert.deepEqual(q.included.map((i) => i.name), ["Social kit"]);
+});
+
+t("social kit: free, pre-checked, uncheckable, never a priced line", () => {
+  const b = market("sacramento").booking;
+  const kit = b.addOns.find((a) => a.key === "socialKit")!;
+  assert.equal(kit.price, 0);
+  assert.ok(kit.free && kit.defaultOn);
+  assert.equal(quoteBooking(b, "photos", ["socialKit"]).lines.length, 1);
+  assert.deepEqual(quoteBooking(b, "photos", []).included, []);
+});
+
+t("flyers: $99 for 100, +$25 per 50", () => {
+  assert.deepEqual(flyerTiers(market("local").prices), [
+    { quantity: 100, price: 99 },
+    { quantity: 150, price: 124 },
+    { quantity: 200, price: 149 },
+    { quantity: 250, price: 174 },
+    { quantity: 300, price: 199 },
+  ]);
+  const q = quoteBooking(market("portland").booking, "photos", ["flyers"], 250);
+  assert.deepEqual(q.lines.at(-1), { description: "Printed flyers (250)", amount: 174 });
+});
+
+t("Zillow 3D +$50, twilight and staging $25 in every market", () => {
+  for (const key of Object.keys(MARKET_PRICING)) {
+    const b = market(key).booking;
+    assert.equal(addOnPriceFor(b, "photos", "tour3d"), 50, key);
+    assert.equal(addOnPriceFor(b, "photos", "twilight"), 25, key);
+    assert.equal(addOnPriceFor(b, "photos", "staging"), 25, key);
+  }
+});
+
+t("no $0 anywhere except the social kit", () => {
+  for (const key of Object.keys(MARKET_PRICING)) {
+    const b = market(key).booking;
+    for (const p of b.packages) assert.ok(p.price > 0, `${key} ${p.key}`);
+    for (const a of b.addOns) if (a.key !== "socialKit") assert.ok(a.price > 0, `${key} ${a.key}`);
+  }
+});
+
+t("upsell: only real upgrades, never +$0, Social and Launch never into each other", () => {
+  for (const key of Object.keys(MARKET_PRICING)) {
+    const b = market(key).booking;
+    for (const p of b.packages) {
+      for (const extras of [[], ["drone"], ["reel"], ["floorPlan"], ["drone", "floorPlan"], ["video"]]) {
+        const u = upsellFor(b, p.key, [...extras, "socialKit"]);
+        if (!u) continue;
+        assert.notEqual(u.extra, 0, `${key} ${p.key}`);
+        const target = b.packages.find((x) => x.key === u.packageKey)!;
+        const current = quoteBooking(b, p.key, [...extras]);
+        for (const s of current.services) assert.ok(target.includes.includes(s), `${key}: ${p.key}+${extras} → ${u.packageKey} drops ${s}`);
+      }
+      if (p.key === "social") assert.notEqual(upsellFor(b, "social", [])?.packageKey, "listing", key);
+      if (p.key === "listing") assert.notEqual(upsellFor(b, "listing", [])?.packageKey, "social", key);
+    }
+  }
+  // Photos + drone + floor plan à la carte in Portland ($499) → Launch saves $100.
+  const u = upsellFor(market("portland").booking, "photos", ["drone", "floorPlan"]);
+  assert.deepEqual([u?.packageKey, u?.extra], ["listing", -100]);
+});
+
+t("post-booking add-ons: old socialVideo key reads as the listing reel", () => {
+  assert.equal(normalizeAddOnKey("socialVideo"), "reel");
+  const left = postBookingAddOns(market("local").booking, { services: ["photos"], addOns: ["socialVideo"] }, true);
+  assert.deepEqual(left.map((a) => a.key), ["socialKit", "twilight", "staging", "flyers"]);
+});
+
+t("quoteServices (Lukas's form) still finds the cheapest package", () => {
+  const { prices, menu } = market("portland");
+  const q = quoteServices(prices, menu, ["photos", "drone", "floorPlan"])!;
+  assert.equal(q.packageKey, "listing");
+  assert.equal(q.total, 399);
+});
+
+t("{{priceMenu}} and {{bundlePrice}} come from the same ladder", () => {
+  const { prices, menu } = market("sacramento");
+  const text = priceMenuText(prices, menu);
+  assert.match(text, /- Photos: \$259/);
+  assert.match(text, /- Photos \+ Drone: \$329/);
+  assert.match(text, /- Launch Package: \$359/);
+  assert.match(text, /- Social Package: \$379 \(photos, floor plan, listing reel\)/);
+  assert.match(text, /free social kit: 7 posts, 3 stories, captions written/);
+  assert.doesNotMatch(text, /\$299|\$650|walkthrough film/);
+  assert.equal(videoPackagePrice(prices, menu), 0);
+  assert.equal(videoPackagePrice(market("local").prices, market("local").menu), 650);
+});
+
+console.log(`\n${passed} passed`);

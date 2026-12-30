@@ -36,11 +36,14 @@ import { resolveMenu, servicePrice, type PricingMenu } from "@/lib/pricingMenu";
 import { DASHBOARD_BOOKING_DAYS_AHEAD, bookingFormDays, bookingToMenuService, type BookingService } from "@/lib/bookingRequests";
 import {
   buildBookingMenu,
+  normalizeAddOnKey,
   postBookingAddOns,
+  SOCIAL_KIT,
   type BookingAddOnKey,
   type BookingAddOnOption,
   type BookingMenu,
 } from "@/lib/bookingMenu";
+import { todayScheduleDate, toScheduleDateTime } from "@/lib/schedule";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -358,6 +361,7 @@ function thumbUrlFor(galleryToken: string | null, photoName: string | undefined)
 export type BookingAddOnBookingRow = {
   id: string;
   stage: BookingStage;
+  createdAt: Date;
   address: string | null;
   city: string | null;
   state: string | null;
@@ -374,6 +378,7 @@ export interface BookingAddOnSelection {
   offered: BookingAddOnOption[];
   requested: Set<BookingAddOnKey>;
   addOns: DashboardAddOn[];
+  included: { name: string; note: string }[];
 }
 
 /**
@@ -404,6 +409,7 @@ export function selectBookingAddOns(
   menu: BookingMenu,
   input: {
     stage: BookingStage;
+    createdAt: Date;
     request: BookingAddOnRequestFacts | null;
     lineItems: readonly BookingAddOnLineItemFacts[];
     mediaRows: readonly BookingAddOnMediaFacts[];
@@ -419,7 +425,7 @@ export function selectBookingAddOns(
   const lineDescriptions = new Set(input.lineItems.map((item) => item.description));
   const requested = new Set<BookingAddOnKey>();
   for (const addOn of menu.addOns) {
-    if (addOn.key === "socialVideo") {
+    if (addOn.key === "reel") {
       if (hasRequestedMedia("video")) requested.add(addOn.key);
     } else if (addOn.key === "flyers") {
       if (hasRequestedMedia("flyer")) requested.add(addOn.key);
@@ -428,12 +434,24 @@ export function selectBookingAddOns(
     }
   }
 
+  const requestAddOns = input.request
+    ? [
+        ...new Set(
+          (input.request.addOns ?? [])
+            .map((raw) => normalizeAddOnKey(raw))
+            .filter((key): key is BookingAddOnKey => key !== null),
+        ),
+      ]
+    : null;
+  const bookedBeforeToday = toScheduleDateTime(input.createdAt).date < todayScheduleDate();
+  const showSocialKit = !input.request || bookedBeforeToday || requestAddOns!.includes("socialKit");
+
   let services: string[];
   let addOns: string[];
   if (input.request) {
     const pkg = menu.packages.find((p) => p.key === input.request!.packageKey);
     services = pkg ? [...pkg.includes] : ["photos"];
-    addOns = input.request.addOns ?? [];
+    addOns = [...(requestAddOns ?? [])];
   } else {
     const lineServices = new Set<string>();
     const lineAddOns = new Set<string>();
@@ -452,14 +470,20 @@ export function selectBookingAddOns(
         lineServices.add("tour3d");
         lineServices.add("floorPlan");
       }
-      if (lc.includes("reel")) lineServices.add("reel");
-      if (lc.includes("social video")) lineAddOns.add("socialVideo");
+      const isReel =
+        lc.includes("listing reel") || lc.includes("social video") || lc.includes("social reel") || lc.includes("reel");
+      if (isReel) lineServices.add("reel");
       else if (lc.includes("video") || lc.includes("film")) lineServices.add("video");
+      if (lc.includes("social walkthrough")) lineAddOns.add("socialWalkthrough");
+      if (lc.includes("twilight")) lineAddOns.add("twilight");
+      if (lc.includes("staging")) lineAddOns.add("staging");
+      if (lc.includes("social kit")) lineAddOns.add("socialKit");
       if (lc.includes("flyer")) lineAddOns.add("flyers");
     }
     services = [...lineServices];
     addOns = [...lineAddOns];
   }
+  if (showSocialKit && !addOns.includes("socialKit")) addOns.push("socialKit");
 
   const shot = input.stage !== "tentative" && input.stage !== "scheduled";
   const offered = postBookingAddOns(menu, { services, addOns }, shot);
@@ -473,8 +497,15 @@ export function selectBookingAddOns(
       note: a.note ?? null,
       quantities: a.quantities ?? null,
       requested: requested.has(a.key),
+      free: a.free === true,
+      unit: a.unit ?? null,
     }));
-  return { offered, requested, addOns: addOnsList };
+  return {
+    offered,
+    requested,
+    addOns: addOnsList,
+    included: showSocialKit ? [{ name: SOCIAL_KIT.name, note: SOCIAL_KIT.note }] : [],
+  };
 }
 
 /** Loads the booking's menu and the add-ons it offers, with their requested state. */
@@ -485,7 +516,7 @@ export async function loadBookingAddOns(
     lineItems?: readonly BookingAddOnLineItemFacts[];
     mediaRows?: readonly BookingAddOnMediaFacts[];
   },
-): Promise<BookingAddOnSelection & { menu: BookingMenu; preferredDates: string[] }> {
+): Promise<BookingAddOnSelection & { menu: BookingMenu; packageKey: string; preferredDates: string[] }> {
   const lineItemsPromise: Promise<readonly BookingAddOnLineItemFacts[]> = preloaded?.lineItems
     ? Promise.resolve(preloaded.lineItems)
     : db
@@ -513,7 +544,8 @@ export async function loadBookingAddOns(
   return {
     menu,
     preferredDates: request?.preferredDates ?? [],
-    ...selectBookingAddOns(menu, { stage: row.stage, request, lineItems, mediaRows }),
+    packageKey: request?.packageKey ?? "photos",
+    ...selectBookingAddOns(menu, { stage: row.stage, createdAt: row.createdAt, request, lineItems, mediaRows }),
   };
 }
 
@@ -643,7 +675,7 @@ export async function loadDashboardBooking(token: string, bookingId: string): Pr
     kit,
     invoice,
     addOns: addOnData.addOns,
-    included: addOnData.menu.included.map(({ name, note }) => ({ name, note })),
+    included: addOnData.included,
     shotAt: row.shotAt ? row.shotAt.toISOString() : null,
     preferredDates: addOnData.preferredDates,
   };

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Check, Plus } from "lucide-react";
 import type { DashboardAddOn } from "@/lib/agentDashboardTypes";
 import { DEFAULT_FLYER_QUANTITY } from "@/lib/bookingMenu";
+import { formatPrice } from "@/lib/portfolioPrices";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +28,11 @@ function AddOnTile({ token, bookingId, addOn }: { token: string; bookingId: stri
   );
   // Flyers: each run has its own price (bookingMenu flyerTiers).
   const price = quantities.find((t) => t.quantity === qty)?.price ?? addOn.price;
+  const priceLabel = addOn.free
+    ? "Free"
+    : addOn.unit
+      ? `${formatPrice(price, true)} ${addOn.unit}`
+      : formatPrice(price, true);
   async function request() {
     setState("sending");
     const res = await fetch(`/api/a/${token}/addons`, {
@@ -45,7 +51,9 @@ function AddOnTile({ token, bookingId, addOn }: { token: string; bookingId: stri
             <div className="text-sm font-medium">{addOn.label}</div>
             {addOn.note && <p className="mt-0.5 text-xs text-muted-foreground">{addOn.note}</p>}
           </div>
-          <div className="shrink-0 text-sm font-semibold tabular-nums">${price.toLocaleString("en-US")}</div>
+          <div className={cn("shrink-0 text-sm font-semibold tabular-nums", addOn.free && "text-emerald-700")}>
+            {priceLabel}
+          </div>
         </div>
         {quantities.length > 0 && state !== "done" && (
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="How many flyers">
@@ -60,7 +68,7 @@ function AddOnTile({ token, bookingId, addOn }: { token: string; bookingId: stri
                   qty === t.quantity ? "border-foreground bg-foreground text-background" : "hover:bg-accent/50",
                 )}
               >
-                {t.quantity}
+                {t.quantity} · {formatPrice(t.price)}
               </button>
             ))}
           </div>

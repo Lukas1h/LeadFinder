@@ -198,7 +198,7 @@ export async function notifyStagingRequest(address: string | null, count: number
   });
 }
 
-/** An agent requested an add-on (social video or printed flyers) from their dashboard. */
+/** An agent requested an add-on (listing reel, printed flyers, …) from their dashboard. */
 export async function notifyAddOnRequested(agentName: string, address: string, label: string): Promise<void> {
   await broadcast({
     kind: "needs-attention",

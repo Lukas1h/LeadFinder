@@ -64,10 +64,14 @@ export interface DashboardAddOn {
   price: number;
   /** One line on what it is. */
   note: string | null;
-  /** Flyers only: the runs to pick from with their prices (100 / 250 / 500). */
+  /** Flyers only: the runs to pick from with their prices (100 to 300). */
   quantities: { quantity: number; price: number }[] | null;
   /** Already requested from this page for this booking. */
   requested: boolean;
+  /** Free with every booking (the social kit): shown as "Free", never "$0". */
+  free: boolean;
+  /** "per image" for twilight and virtual staging. */
+  unit: string | null;
 }
 
 export interface DashboardBookingSummary {
@@ -100,7 +104,7 @@ export interface DashboardBookingDetail extends DashboardBookingSummary {
   /** Invoice: line-item total in whole dollars, whether paid, the Square pay URL (null when hidden or none). */
   invoice: { items: { description: string; amount: number }[]; total: number; paid: boolean; payUrl: string | null; invoiceUrl: string | null } | null;
   addOns: DashboardAddOn[];
-  /** Free with every booking (bookingMenu SOCIAL_KIT): shown on the page so the flow and the page match. */
+  /** The booking's free social kit (bookingMenu SOCIAL_KIT), when it has it. */
   included: { name: string; note: string }[];
   /** The days they asked for when booking online (booking_requests.preferred_dates, "YYYY-MM-DD"); empty otherwise. */
   preferredDates: string[];

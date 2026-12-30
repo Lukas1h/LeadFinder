@@ -85,8 +85,9 @@ export default async function BookingPage({ params }: Params) {
                 <li key={i.name} className="flex items-start gap-2 text-sm">
                   <Gift className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                   <span>
-                    <span className="font-medium">Included free:</span> {i.name}
+                    <span className="font-medium">{i.name}</span>
                     <span className="text-muted-foreground"> · {i.note}</span>
+                    <span className="font-medium"> · Free</span>
                   </span>
                 </li>
               ))}
