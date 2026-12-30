@@ -570,6 +570,7 @@ type PackageDraft = {
   tagline: string;
   includes: MenuService[];
   featured: boolean;
+  quoted: boolean;
   addOnPrices: Partial<Record<MenuService, string>>;
 };
 
@@ -588,6 +589,7 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
         tagline: p.tagline ?? "",
         includes: p.includes,
         featured: !!p.featured,
+        quoted: !!p.quoted,
         addOnPrices: Object.fromEntries(Object.entries(p.addOnPrices ?? {}).map(([k, v]) => [k, String(v)])) as Partial<
           Record<MenuService, string>
         >,
@@ -630,6 +632,7 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
                   includes: p.includes,
                   ...(p.tagline.trim() ? { tagline: p.tagline.trim() } : {}),
                   ...(p.featured ? { featured: true } : {}),
+                  ...(p.quoted ? { quoted: true } : {}),
                   ...(Object.keys(addOnPrices).length ? { addOnPrices } : {}),
                 };
               }),
@@ -700,6 +703,15 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
                       Unfeature
                     </Button>
                   )}
+                  <label className="flex items-center gap-1.5">
+                    <input
+                      type="radio"
+                      name="quoted-package"
+                      checked={p.quoted}
+                      onChange={() => setF((prev) => ({ ...prev, packages: prev.packages.map((q, j) => ({ ...q, quoted: j === i })) }))}
+                    />
+                    Quoted in texts
+                  </label>
                   <Button size="icon" variant="ghost" className="size-7" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">
                     <ArrowUp className="size-3.5" />
                   </Button>
@@ -735,7 +747,7 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
                   ...prev,
                   packages: [
                     ...prev.packages,
-                    { key: "", name: "", price: "", tagline: "", includes: ["photos"], featured: false, addOnPrices: {} },
+                    { key: "", name: "", price: "", tagline: "", includes: ["photos"], featured: false, quoted: false, addOnPrices: {} },
                   ],
                 }))
               }
@@ -764,6 +776,7 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
               >
                 <span className="font-medium">{p.name}</span>
                 {p.featured && <Badge variant="outline">Featured</Badge>}
+                {p.quoted && <Badge variant="outline">Quoted in texts</Badge>}
                 <span className="flex-1 min-w-0 text-muted-foreground">{p.includes.map((s) => SERVICE_SHORT_LABELS[s]).join(", ")}</span>
                 {missing.length > 0 ? (
                   <span className="text-xs text-muted-foreground">needs {missing.map((s) => SERVICE_SHORT_LABELS[s]).join(", ")}</span>

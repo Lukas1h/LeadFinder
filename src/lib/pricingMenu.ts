@@ -27,8 +27,10 @@ export interface MarketPackage {
   includes: MenuService[];
   /** Optional one-liner under the name ("For most listings"). */
   tagline?: string;
-  /** The highlighted one ("Most booked"); at most one per market. */
+  /** The highlighted one ("Most booked") on menus and price cards; at most one per market. Doesn't set the texted price. */
   featured?: boolean;
+  /** The one outreach quotes ({{packagePrice}}, the launch-kit card): the cheap entry offer, kept apart from featured (2026-12-29). At most one per market. */
+  quoted?: boolean;
   /** Add-on prices on this package that differ from the market's à-la-carte price (Social Package: drone +$99). */
   addOnPrices?: Partial<Record<MenuService, number>>;
 }
@@ -117,12 +119,13 @@ export function addOnPrice(prices: PortfolioPrices, pkg: Pick<MarketPackage, "ad
 
 const isService = (s: unknown): s is MenuService => typeof s === "string" && (MENU_SERVICES as readonly string[]).includes(s);
 
-/** Keeps only well-formed packages (photos always included, services deduped, in MENU_SERVICES order), at most one featured. Null/empty in = null out. */
+/** Keeps only well-formed packages (photos always included, services deduped, in MENU_SERVICES order), at most one featured and one quoted. Null/empty in = null out. */
 export function cleanPricingMenu(raw: unknown): PricingMenu | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as { packages?: unknown; notes?: unknown };
   const seen = new Set<string>();
   let featuredTaken = false;
+  let quotedTaken = false;
   const packages: MarketPackage[] = [];
   for (const p of Array.isArray(r.packages) ? r.packages : []) {
     if (!p || typeof p !== "object") continue;
@@ -138,6 +141,8 @@ export function cleanPricingMenu(raw: unknown): PricingMenu | null {
     const tagline = typeof o.tagline === "string" && o.tagline.trim() ? o.tagline.trim() : undefined;
     const featured = o.featured === true && !featuredTaken;
     if (featured) featuredTaken = true;
+    const quoted = o.quoted === true && !quotedTaken;
+    if (quoted) quotedTaken = true;
     const addOnPrices: Partial<Record<MenuService, number>> = {};
     if (o.addOnPrices && typeof o.addOnPrices === "object") {
       for (const [k, v] of Object.entries(o.addOnPrices as Record<string, unknown>)) {
@@ -151,6 +156,7 @@ export function cleanPricingMenu(raw: unknown): PricingMenu | null {
       includes: MENU_SERVICES.filter((s) => inc.has(s)),
       ...(tagline ? { tagline } : {}),
       ...(featured ? { featured } : {}),
+      ...(quoted ? { quoted } : {}),
       ...(Object.keys(addOnPrices).length ? { addOnPrices } : {}),
     });
   }
@@ -176,6 +182,8 @@ export interface ResolvedMenu {
   packages: (MarketPackage & { /** What the parts cost à la carte, for "save $X". */ partsTotal: number })[];
   /** The featured package, else null. */
   featured: (MarketPackage & { partsTotal: number }) | null;
+  /** The package outreach quotes: the quoted one, else the featured one, else the cheapest; null with no packages. */
+  quoted: (MarketPackage & { partsTotal: number }) | null;
   /** Add-ons on top of photos or a package (offered services other than photos, then staging/twilight per image). */
   addOns: MenuAddOn[];
   /** Free with every package: the social kit. */
@@ -200,6 +208,7 @@ export function resolveMenu(prices: PortfolioPrices, menu: PricingMenu | null | 
     photos: prices.photo,
     packages,
     featured: packages.find((p) => p.featured) ?? null,
+    quoted: packages.find((p) => p.quoted) ?? packages.find((p) => p.featured) ?? packages[0] ?? null,
     addOns,
     included: [{ ...SOCIAL_KIT }],
     notes: menu.notes,
@@ -250,10 +259,9 @@ export function packageLine(p: Pick<MarketPackage, "name" | "price" | "includes"
   return { description: `${p.name}: ${p.includes.map((s) => SERVICE_SHORT_LABELS[s]).join(", ")}`, amount: p.price };
 }
 
-/** {{packagePrice}}: the featured package's price, else the cheapest package's; no menu = the photos price. */
+/** {{packagePrice}}: the quoted package's price (ResolvedMenu.quoted), not the featured one's; no menu = the photos price. */
 export function headlinePrice(prices: PortfolioPrices, menu: PricingMenu | null | undefined): number {
-  const r = resolveMenu(prices, menu);
-  return r?.featured?.price ?? r?.packages[0]?.price ?? prices.photo;
+  return resolveMenu(prices, menu)?.quoted?.price ?? prices.photo;
 }
 
 /** {{bundlePrice}}: the cheapest package with the walkthrough film (Signature), 0 when the market has none. */

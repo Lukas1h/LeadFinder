@@ -28,7 +28,7 @@ t("ladders per market (spec rungs, prices, hidden rungs)", () => {
   assert.deepEqual(ladder("local"), ["Photos $300", "Social Package $379", "Launch Package $399", "Signature $650"]);
   assert.deepEqual(ladder("regional"), ladder("local"));
   assert.deepEqual(ladder("portland"), ["Photos $299", "Social Package $379", "Launch Package $399", "Showcase $499", "Signature $849"]);
-  assert.deepEqual(ladder("sacramento"), ["Photos $259", "Photos + Drone $329", "Launch Package $359", "Social Package $379"]);
+  assert.deepEqual(ladder("sacramento"), ["Photos $259", "Photos + Drone $329", "Launch Package $379", "Social Package $379"]);
   assert.deepEqual(ladder("inland_empire"), ladder("sacramento"));
   assert.deepEqual(ladder("central_coast"), ["Photos $279", "Photos + Drone $349", "Launch Package $399", "Social Package $379"].sort((a, b) => +a.split("$")[1] - +b.split("$")[1]));
 });
@@ -41,10 +41,24 @@ t("Social Package everywhere: $379, photos + floor plan + listing reel, no drone
   }
 });
 
-t("featured: Photos + Drone in Sacramento / SoCal / Coast, Launch in Portland and Local", () => {
-  for (const key of ["sacramento", "inland_empire", "central_coast"]) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Photos + Drone");
-  for (const key of ["portland", "local"]) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Launch Package");
-  assert.equal(headlinePrice(market("sacramento").prices, market("sacramento").menu), 329);
+t("featured: Social in Portland / Sacramento / SoCal / Coast, Launch in Local and Regional", () => {
+  for (const key of ["portland", "sacramento", "inland_empire", "central_coast"]) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Social Package", key);
+  for (const key of ["local", "regional"]) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Launch Package", key);
+});
+
+t("{{packagePrice}} quotes the cheap entry package, not the featured one", () => {
+  const quotes = Object.fromEntries(Object.keys(MARKET_PRICING).map((key) => [key, headlinePrice(market(key).prices, market(key).menu)]));
+  assert.deepEqual(quotes, { local: 399, regional: 399, portland: 399, sacramento: 329, inland_empire: 329, central_coast: 349 });
+});
+
+t("Launch + listing reel = Social + drone in Sacramento and SoCal ($478)", () => {
+  for (const key of ["sacramento", "inland_empire"]) {
+    const b = market(key).booking;
+    const launch = b.packages.find((p) => p.key === "listing")!;
+    const social = b.packages.find((p) => p.key === "social")!;
+    assert.equal(launch.price + addOnPriceFor(b, launch.key, "reel"), 478, key);
+    assert.equal(social.price + addOnPriceFor(b, social.key, "drone"), 478, key);
+  }
 });
 
 t("add-ons per market", () => {
@@ -154,7 +168,7 @@ t("{{priceMenu}} and {{bundlePrice}} come from the same ladder", () => {
   const text = priceMenuText(prices, menu);
   assert.match(text, /- Photos: \$259/);
   assert.match(text, /- Photos \+ Drone: \$329/);
-  assert.match(text, /- Launch Package: \$359/);
+  assert.match(text, /- Launch Package: \$379/);
   assert.match(text, /- Social Package: \$379 \(photos, floor plan, listing reel\)/);
   assert.match(text, /free social kit: 7 posts, 3 stories, captions written/);
   assert.doesNotMatch(text, /\$299|\$650|walkthrough film/);

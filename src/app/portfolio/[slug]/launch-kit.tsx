@@ -89,7 +89,7 @@ export async function LaunchKitView({
     ...c.prices,
   });
   const menu = resolveMenu(prices, market?.pricingMenu);
-  const headlinePkg = menu?.featured ?? menu?.packages[0] ?? null;
+  const headlinePkg = menu?.quoted ?? null;
   const headline = headlinePkg
     ? { name: headlinePkg.name, price: headlinePkg.price, includes: headlinePkg.includes.map((s) => KIT_INCLUDES[s]) }
     : { name: "Photos", price: prices.photo, includes: [KIT_INCLUDES.photos] };

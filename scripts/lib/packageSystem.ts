@@ -22,15 +22,18 @@ export const STANDARD_PRICES: PortfolioPrices = {
 
 const SIZE_NOTE = "Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft.";
 
-const social = { key: "social", name: "Social Package", price: 379, includes: ["photos", "floorPlan", "reel"], addOnPrices: { drone: 99 } } as const;
-const launch = (price: number, featured = false) => ({ key: "listing", name: "Launch Package", price, includes: ["photos", "drone", "floorPlan"], ...(featured ? { featured } : {}) }) as const;
-const photosDrone = (price: number) => ({ key: "photos-drone", name: "Photos + Drone", price, includes: ["photos", "drone"], featured: true }) as const;
+// featured = the "Most booked" highlight on menus and cards; quoted = the price outreach
+// texts quote ({{packagePrice}}). Kept apart (2026-12-29): Social is featured in the
+// subcontracted markets while texts keep quoting the cheap entry package.
+const social = (featured = false) => ({ key: "social", name: "Social Package", price: 379, includes: ["photos", "floorPlan", "reel"], addOnPrices: { drone: 99 }, ...(featured ? { featured } : {}) }) as const;
+const launch = (price: number, flags: { featured?: true; quoted?: true } = {}) => ({ key: "listing", name: "Launch Package", price, includes: ["photos", "drone", "floorPlan"], ...flags }) as const;
+const photosDrone = (price: number) => ({ key: "photos-drone", name: "Photos + Drone", price, includes: ["photos", "drone"], quoted: true }) as const;
 const signature = (price: number) => ({ key: "signature", name: "Signature", price, includes: ["photos", "drone", "floorPlan", "video"] }) as const;
 
 /** Lukas's own markets (Local, and Regional, which has always priced like Local). */
-const ownMenu = { packages: [launch(399, true), social, signature(650)], notes: [] };
-/** Sacramento and Southern California: no video shooter yet, so no Signature or walkthrough film. */
-const californiaMenu = { packages: [photosDrone(329), launch(359), social], notes: [SIZE_NOTE] };
+const ownMenu = { packages: [launch(399, { featured: true, quoted: true }), social(), signature(650)], notes: [] };
+/** Sacramento and Southern California: no video shooter yet, so no Signature or walkthrough film. Launch $379 = Social + drone ($379 + $99) minus the reel ($99). */
+const californiaMenu = { packages: [photosDrone(329), launch(379), social(true)], notes: [SIZE_NOTE] };
 const californiaPrices = { photo: 259, drone: 70, video: 0 };
 
 export const MARKET_PRICING: Record<string, { prices: Partial<PortfolioPrices>; menu: PricingMenu }> = {
@@ -40,8 +43,8 @@ export const MARKET_PRICING: Record<string, { prices: Partial<PortfolioPrices>; 
     prices: { photo: 299, drone: 125, floorPlans: 75, socialWalkthrough: 249, video: 495 },
     menu: {
       packages: [
-        launch(399, true),
-        social,
+        launch(399, { quoted: true }),
+        social(true),
         { key: "showcase", name: "Showcase", price: 499, includes: ["photos", "drone", "zillow3d"] },
         signature(849),
       ],
@@ -52,6 +55,6 @@ export const MARKET_PRICING: Record<string, { prices: Partial<PortfolioPrices>; 
   inland_empire: { prices: californiaPrices, menu: californiaMenu as unknown as PricingMenu },
   central_coast: {
     prices: { photo: 279, drone: 70, video: 0 },
-    menu: { packages: [photosDrone(349), launch(399), social], notes: [SIZE_NOTE] } as unknown as PricingMenu,
+    menu: { packages: [photosDrone(349), launch(399), social(true)], notes: [SIZE_NOTE] } as unknown as PricingMenu,
   },
 };

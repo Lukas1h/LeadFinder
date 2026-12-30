@@ -32,7 +32,7 @@ export const VARIABLES = {
   area: { type: "string", description: "Where-I-work phrase", example: "in the Portland area" },
   areaWholeState: { type: "string", description: "Area phrase incl. 'as well as most of the state' where true", example: "in the Eugene area as well as most of the state" },
   state: { type: "string", description: "State name", example: "Oregon" },
-  packagePrice: { type: "money", description: "Market featured package price (lib/pricingMenu.ts headlinePrice)", example: 399 },
+  packagePrice: { type: "money", description: "Market quoted package price, the cheap entry offer, not the featured one (lib/pricingMenu.ts headlinePrice)", example: 399 },
   photoPrice: { type: "money", description: "Market photos-only price", example: 249 },
   zillow3dPrice: { type: "money", description: "Market Zillow 3D tour add-on price", example: 50 },
   videoPrice: { type: "money", description: "Market video price", example: 400 },

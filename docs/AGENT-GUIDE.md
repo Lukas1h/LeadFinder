@@ -447,7 +447,9 @@ standard template:
   `flyers500`, `socialVideo`) are ignored if still in a row.
 - `markets.pricing_menu` (`src/lib/pricingMenu.ts`): the packages (name,
   price, `includes` from photos / drone / floorPlan / zillow3d / reel /
-  socialWalkthrough / video, optional tagline, at most one `featured`, and
+  socialWalkthrough / video, optional tagline, at most one `featured` (the "Most booked" highlight on
+  menus, cards, the sheet and the booking flow's first pick), at most one
+  `quoted` (the package outreach quotes, see `{{packagePrice}}`), and
   `addOnPrices` for an add-on priced differently on that package — the Social
   Package's drone +$99) and small-print `notes`. Edited in the Packages
   section of `/markets/<key>`. Every market has one since 2026-12-29.
@@ -462,9 +464,9 @@ checked by `npx tsx scripts/pricing-menu.test.mts`):
 | | Local / Regional | Portland | Sacramento / Southern California | Coast |
 |---|---|---|---|---|
 | Photos | $300 | $299 | $259 | $279 |
-| Photos + Drone | — | — | $329 (featured) | $349 (featured) |
-| Launch Package (photos, drone, floor plan) | $399 (featured) | $399 (featured) | $359 | $399 |
-| Social Package (photos, floor plan, listing reel; no drone) | $379 | $379 | $379 | $379 |
+| Photos + Drone | — | — | $329 (quoted) | $349 (quoted) |
+| Launch Package (photos, drone, floor plan) | $399 (featured, quoted) | $399 (quoted) | $379 | $399 |
+| Social Package (photos, floor plan, listing reel; no drone) | $379 | $379 (featured) | $379 (featured) | $379 (featured) |
 | Signature (photos, drone, floor plan, walkthrough film) | $650 | $849 | hidden | hidden |
 | Showcase (photos, drone, Zillow 3D) | — | $499 | — | — |
 | Drone add-on | +$100 | +$125 | +$70 | +$70 |
@@ -484,6 +486,12 @@ flow a pre-checked $0 add-on (`socialKit`) the agent can uncheck (unchecked =
 offered again as a free add-on on the booking's page). Regional isn't in the
 spec; it has always priced like Local and got Local's ladder.
 
+Featured vs quoted (Lukas, 2026-12-29): in the subcontracted markets the Social
+Package is featured, but texts keep quoting the cheap entry offer (Sacramento
+$329, not $379), so `featured` never sets a texted price. Sacramento /
+Southern California Launch is $379 so Launch + listing reel equals Social +
+drone ($478, the same four things).
+
 Booking pricing is **as picked** (`quoteBooking`): the chosen package plus
 each checked add-on at its price on that package, so the tiles, the price bar
 and the line items agree. `upsellFor` suggests one package only when it covers
@@ -497,7 +505,9 @@ package mix.
 Template placeholders from the send's market (`marketMessageContext` in
 `src/lib/areaPhrase.ts`, the 6th argument of `renderMessageBody`):
 `{{photoPrice}}`, `{{dronePrice}}`, `{{videoPrice}}`, `{{zillow3dPrice}}`,
-`{{packagePrice}}` (the featured package), `{{bundlePrice}}` (the Signature
+`{{packagePrice}}` (the `quoted` package, else the featured, else the
+cheapest: Local/Regional/Portland $399, Sacramento/SoCal $329, Coast $349),
+`{{bundlePrice}}` (the Signature
 package; $0 where there's none, so don't use it outside Local/Portland) and
 `{{priceMenu}}` (`priceMenuText`: the whole ladder, the free social kit and
 the add-ons as plain-text lines). The **Samples + portfolio link** email uses
@@ -2416,8 +2426,8 @@ next listing comes up (usually 1–4 weeks after first contact).
   quality. MLS-ready photos/drone/video, printed flyers and a **free social
   kit** (7 posts, 3 stories, captions written; Pending/Sold posts sent the day
   the listing changes) from one booking; listing reel +$99, flyers from the
-  market's `flyers` price. The price card shows the featured package (else the
-  cheapest, else Photos) with its `includes` under the price in
+  market's `flyers` price. The price card shows the quoted package (the one
+  `{{packagePrice}}` texts, `ResolvedMenu.quoted`; else Photos) with its `includes` under the price in
   `SERVICE_SHORT_LABELS` wording ("Photos · Drone · Floor plan"), then the
   social kit line ("Social kit: 7 posts, 3 stories, captions written. Free."). A phone mockup of an
   Instagram feed pins centred
