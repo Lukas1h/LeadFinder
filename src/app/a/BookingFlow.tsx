@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, CheckCircle2, Gift, Loader2, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, Loader2, X } from "lucide-react";
 import {
   addOnPriceFor,
   addOnRows,
@@ -632,7 +632,7 @@ export function BookingFlow({
                           </div>
                           {x.note && <p className="mt-0.5 text-xs text-muted-foreground">{x.note}</p>}
                         </div>
-                        <span className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">{price}</span>
+                        <span className={cn("text-sm whitespace-nowrap tabular-nums", price === "Free" ? "font-medium text-emerald-700" : "text-muted-foreground")}>{price}</span>
                         <Switch
                           checked={on}
                           onCheckedChange={(v) => setAddOns((cur) => (v ? [...cur.filter((k) => k !== x.key), x.key] : cur.filter((k) => k !== x.key)))}
@@ -890,23 +890,36 @@ export function BookingFlow({
           </summary>
           <ul className="space-y-1.5 px-5 pb-4 text-sm sm:px-7">
             {quote.lines.map((l, i) => (
-              <li key={i} className="flex justify-between gap-3">
-                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                  <Check className="size-3.5 shrink-0" />
-                  <span className="truncate">{l.description}</span>
-                </span>
-                <span className="tabular-nums">{money(l.amount)}</span>
-              </li>
+              <Fragment key={i}>
+                <li className="flex justify-between gap-3">
+                  <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                    <Check className="size-3.5 shrink-0" />
+                    <span className="truncate">{l.description}</span>
+                  </span>
+                  <span className="tabular-nums">{money(l.amount)}</span>
+                </li>
+                {i === 0 &&
+                  quote.included.map((x) => (
+                    <li key={x.name} className="flex justify-between gap-3">
+                      <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                        <Check className="size-3.5 shrink-0" />
+                        <span className="truncate">{x.name}</span>
+                      </span>
+                      <span className="text-emerald-700">Free</span>
+                    </li>
+                  ))}
+              </Fragment>
             ))}
-            {quote.included.map((l) => (
-              <li key={l.name} className="flex justify-between gap-3">
-                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                  <Gift className="size-3.5 shrink-0" />
-                  <span className="truncate">{l.name}</span>
-                </span>
-                <span className="text-emerald-700">Free</span>
-              </li>
-            ))}
+            {quote.lines.length === 0 &&
+              quote.included.map((x) => (
+                <li key={x.name} className="flex justify-between gap-3">
+                  <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                    <Check className="size-3.5 shrink-0" />
+                    <span className="truncate">{x.name}</span>
+                  </span>
+                  <span className="text-emerald-700">Free</span>
+                </li>
+              ))}
             <li className="flex justify-between gap-3 border-t pt-1.5 font-medium">
               <span>Total</span>
               <span className="tabular-nums">{money(quote.total)}</span>
@@ -961,16 +974,28 @@ function AutoPackages({ menu, current, onPick }: { menu: BookingMenu; current: s
                 {rows.map((s) => {
                   const has = x.includes.includes(s);
                   return (
-                    <li key={s} className={cn("flex items-center gap-2", has ? "text-foreground" : "text-muted-foreground/60 line-through")}>
-                      {has ? <Check className="size-3.5 shrink-0 text-emerald-600" /> : <span className="w-3.5 shrink-0 text-center no-underline">–</span>}
-                      {serviceLabel(s)}
-                    </li>
+                    <Fragment key={s}>
+                      <li className={cn("flex items-center gap-2", has ? "text-foreground" : "text-muted-foreground/60 line-through")}>
+                        {has ? <Check className="size-3.5 shrink-0 text-emerald-600" /> : <span className="w-3.5 shrink-0 text-center no-underline">–</span>}
+                        {serviceLabel(s)}
+                      </li>
+                      {s === "photos" && (
+                        <li className="flex items-center gap-2 text-foreground">
+                          <Check className="size-3.5 shrink-0 text-emerald-600" />
+                          Social kit
+                          <span className="text-xs font-medium text-emerald-700">Free</span>
+                        </li>
+                      )}
+                    </Fragment>
                   );
                 })}
-                <li className="flex items-center gap-2 text-muted-foreground">
-                  <Gift className="size-3.5 shrink-0" />
-                  Social kit (free)
-                </li>
+                {!rows.includes("photos") && (
+                  <li className="flex items-center gap-2 text-foreground">
+                    <Check className="size-3.5 shrink-0 text-emerald-600" />
+                    Social kit
+                    <span className="text-xs font-medium text-emerald-700">Free</span>
+                  </li>
+                )}
               </ul>
             </button>
           );
@@ -1124,6 +1149,21 @@ function AutoAddOns({
         {note?.text ?? ""}
       </p>
 
+      {social && (
+        <label className="mt-3 flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border bg-background p-3.5">
+          <Check className="size-4 shrink-0 text-emerald-600" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium">Social kit</span>
+              <span className="text-xs font-medium text-emerald-700">Free with every package</span>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">{social.note}</p>
+          </div>
+          <span className="text-sm font-medium whitespace-nowrap text-emerald-700">Free</span>
+          <Switch checked={pick.socialKit} onCheckedChange={(v) => onPick({ ...pick, socialKit: v })} />
+        </label>
+      )}
+
       {flyers && pick.flyers === 0 && (
         <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-dashed bg-muted/40 p-3.5">
           <p className="text-sm">
@@ -1133,17 +1173,6 @@ function AutoAddOns({
             Add
           </Button>
         </div>
-      )}
-
-      {social && (
-        <label className="mt-3 flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border bg-background p-3.5">
-          <Gift className="size-4 shrink-0 text-emerald-600" />
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium">Social kit, free with every package</div>
-            <p className="mt-0.5 text-xs text-muted-foreground">{social.note}</p>
-          </div>
-          <Switch checked={pick.socialKit} onCheckedChange={(v) => onPick({ ...pick, socialKit: v })} />
-        </label>
       )}
 
       {main.length > 0 && (
@@ -1190,23 +1219,36 @@ function AutoPriceBar({ menu, pick, quote }: { menu: BookingMenu; pick: BookingP
       </summary>
       <ul className="space-y-1.5 px-5 pb-4 text-sm sm:px-7">
         {quote.lines.map((l, i) => (
-          <li key={i} className="flex justify-between gap-3">
-            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-              <Check className="size-3.5 shrink-0" />
-              <span className="truncate">{l.description}</span>
-            </span>
-            <span className="tabular-nums">{money(l.amount)}</span>
-          </li>
+          <Fragment key={i}>
+            <li className="flex justify-between gap-3">
+              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                <Check className="size-3.5 shrink-0" />
+                <span className="truncate">{l.description}</span>
+              </span>
+              <span className="tabular-nums">{money(l.amount)}</span>
+            </li>
+            {i === 0 &&
+              quote.included.map((x) => (
+                <li key={x.name} className="flex justify-between gap-3">
+                  <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                    <Check className="size-3.5 shrink-0" />
+                    <span className="truncate">{x.name}</span>
+                  </span>
+                  <span className="text-emerald-700">Free</span>
+                </li>
+              ))}
+          </Fragment>
         ))}
-        {quote.included.map((l) => (
-          <li key={l.name} className="flex justify-between gap-3">
-            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-              <Gift className="size-3.5 shrink-0" />
-              <span className="truncate">{l.name}</span>
-            </span>
-            <span className="text-emerald-700">Free</span>
-          </li>
-        ))}
+        {quote.lines.length === 0 &&
+          quote.included.map((x) => (
+            <li key={x.name} className="flex justify-between gap-3">
+              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                <Check className="size-3.5 shrink-0" />
+                <span className="truncate">{x.name}</span>
+              </span>
+              <span className="text-emerald-700">Free</span>
+            </li>
+          ))}
         {quote.savings > 0 && (
           <li className="flex justify-between gap-3 pl-5 text-xs text-muted-foreground">
             <span>Package savings vs. à la carte</span>

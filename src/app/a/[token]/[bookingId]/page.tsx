@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { after } from "next/server";
 import type { Metadata } from "next";
-import { CalendarDays, CheckCircle2, Clock, Download, ExternalLink, FileText, Gift, Image as ImageIcon, Sparkles } from "lucide-react";
+import { CalendarDays, CheckCircle2, Clock, Download, ExternalLink, FileText, Image as ImageIcon, Sparkles } from "lucide-react";
 import { loadDashboardBooking, touchDashboardView } from "@/lib/agentDashboard";
 import type { DashboardBookingDetail } from "@/lib/agentDashboardTypes";
 import { Badge } from "../Badge";
@@ -83,11 +83,11 @@ export default async function BookingPage({ params }: Params) {
             <ul className="space-y-1.5">
               {b.included.map((i) => (
                 <li key={i.name} className="flex items-start gap-2 text-sm">
-                  <Gift className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />
                   <span>
                     <span className="font-medium">{i.name}</span>
                     <span className="text-muted-foreground"> · {i.note}</span>
-                    <span className="font-medium"> · Free</span>
+                    <span className="font-medium text-emerald-700"> · Free</span>
                   </span>
                 </li>
               ))}

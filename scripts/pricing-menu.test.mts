@@ -28,6 +28,7 @@ import {
   type BookingAddOnKey,
   type BookingService,
 } from "../src/lib/bookingMenu";
+import { pricingOverview } from "../src/lib/pricingOverview";
 import { MARKET_PRICING, STANDARD_PRICES } from "./lib/packageSystem";
 
 let passed = 0;
@@ -490,6 +491,67 @@ t("validator: California clean; the other markets' known problems unchanged", ()
   };
   for (const [key, problems] of Object.entries(known)) assert.deepEqual(validateMarket(key), problems, key);
   console.log("validator known problems:", JSON.stringify(known));
+});
+
+t("pricingOverview: California packages, checklist, hero and add-ons", () => {
+  for (const key of CA_MARKETS) {
+    const overview = pricingOverview(market(key).booking);
+    assert.deepEqual(
+      overview.packages.map((p) => `${p.name} $${p.price}`),
+      ["Photos $249", "Listing Kit $299", "Complete Kit $379"],
+      key
+    );
+    assert.equal(overview.hero.key, "listing-kit", key);
+    assert.equal(overview.hero.name, "Listing Kit", key);
+    assert.ok(overview.packages.includes(overview.hero), key);
+    const keys = overview.packages[0].checklist.map((c) => c.key);
+    assert.equal(keys[1], "socialKit", key);
+    assert.equal(keys[0], "photos", key);
+    assert.deepEqual(keys, ["photos", "socialKit", "floorPlan", "reel", "drone"], key);
+    for (const p of overview.packages) assert.deepEqual(p.checklist.map((c) => c.key), keys, `${key} ${p.key}`);
+    const photos = overview.packages.find((p) => p.key === "photos")!;
+    assert.equal(photos.checklist.find((c) => c.key === "floorPlan")!.has, false, key);
+    assert.equal(photos.checklist.find((c) => c.key === "socialKit")!.has, true, key);
+    assert.equal(photos.checklist.find((c) => c.key === "socialKit")!.free, true, key);
+    assert.equal(photos.checklist.find((c) => c.key === "socialKit")!.label, "Social kit", key);
+    assert.deepEqual(overview.addOns.map((a) => a.key), ["flyers", "floorPlan", "twilight", "staging", "reel"], key);
+    assert.deepEqual(
+      overview.addOns.map((a) => a.name.toLowerCase()),
+      ["printed flyers", "floor plan", "virtual twilight", "virtual staging", "listing reel"],
+      key
+    );
+    assert.deepEqual(overview.more.map((a) => a.key), ["drone", "tour3d"], key);
+    assert.deepEqual(overview.more.map((a) => a.name), ["Aerial drone photos", "Zillow 3D tour"], key);
+    const flyers = overview.addOns.find((a) => a.key === "flyers")!;
+    assert.ok(flyers.priceText.startsWith("from "), key);
+    assert.equal(flyers.popular, true, key);
+    assert.equal(overview.addOns.find((a) => a.key === "twilight")!.priceText, "+$25 / image", key);
+    for (const a of [...overview.addOns, ...overview.more]) {
+      assert.notEqual(a.key, "showcase", key);
+      assert.notEqual(a.key, "socialKit", key);
+    }
+    assert.equal(overview.kit.name, "Social kit", key);
+    assert.deepEqual(overview.notes, market(key).booking.notes, key);
+  }
+});
+
+t("pricingOverview: Portland hero is the featured Social Package and drone notes its Social Package price", () => {
+  const booking = market("portland").booking;
+  const overview = pricingOverview(booking);
+  assert.equal(overview.hero.key, "social", "portland");
+  assert.equal(overview.hero.name, "Social Package", "portland");
+  assert.equal(overview.hero.featured, true, "portland");
+  assert.equal(overview.packages.length, booking.packages.length, "portland");
+  const drone = overview.addOns.find((a) => a.key === "drone")!;
+  assert.ok(drone.packageNote?.includes("Social Package"), `portland drone note: ${drone.packageNote}`);
+});
+
+t("pricingOverview: a market with no menu has Photos as hero and one package", () => {
+  const prices = resolveMarketPortfolioPrices(STANDARD_PRICES, {});
+  const booking = buildBookingMenu({ area: "local", marketKey: "local", prices, menu: null });
+  const overview = pricingOverview(booking);
+  assert.equal(overview.hero.key, "photos");
+  assert.equal(overview.packages.length, 1);
 });
 
 console.log(`\n${passed} passed`);

@@ -513,8 +513,23 @@ floor plan included, $45 less."), the add-ons step has a Photos | Listing Kit
 (à la carte minus billed), and the old upsell banner is a flyers nudge there.
 Package cards (booking and agent pages) list the same rows in the same order
 (`packageChecklist` / `checklistServices`, `CHECKLIST_ORDER`), missing ones
-greyed. The launch-kit card says "Printed flyers from $99" and "Add drone:
-Complete Kit $379" instead of the reel line. `pricing_menu` config per market
+greyed, with the social kit as the second row (right after Photos) in the
+same green-check style as the other included items plus a "Free" label (2026-12-30;
+never a grey gift icon pinned to the bottom). The booking flow's add-on step
+puts the kit row first, price bars list it right after the package line.
+
+**Agent-page pricing overview (2026-12-30, both designs, all markets with a
+menu).** `src/lib/pricingOverview.ts` (`pricingOverview(buildBookingMenu(...))`,
+so the page shows exactly the booking flow's packages, prices and add-ons,
+Zillow Showcase price hidden) feeds `src/app/portfolio/[slug]/pricing-overview.tsx`
+(`variant` "kit" for launch-kit pages, "classic" for `view.tsx` and area pages):
+the **featured** package as the hero (else the cheapest above Photos) with its
+items, savings and the social kit line; then "Compare packages", one dense row
+per package (Photos first) with the identical checklist inline, missing items
+struck; then add-ons in the market's order (two columns from `sm`), "Also
+available" for quiet ones, small print. Lukas's brief: overwhelm with value,
+but stay about 1–1.5 phone screens. Markets without a menu keep the old
+photos card and price rows on classic pages. `pricing_menu` config per market
 (edited in `/markets/<key>` Packages): `autoSwitch`, `addOnOrder`, `emphasis`
 (push / normal / quiet). Markets without `autoSwitch` keep the as-picked flow
 below unchanged (drone stays "Popular" there, twilight is still "Twilight"
@@ -2485,10 +2500,11 @@ next listing comes up (usually 1–4 weeks after first contact).
   quality. MLS-ready photos/drone/video, printed flyers and a **free social
   kit** (7 posts, 3 stories, captions written; Pending/Sold posts sent the day
   the listing changes) from one booking; listing reel +$99, flyers from the
-  market's `flyers` price. The price card shows the quoted package (the one
-  `{{packagePrice}}` texts, `ResolvedMenu.quoted`; else Photos) with its `includes` under the price in
-  `SERVICE_SHORT_LABELS` wording ("Photos · Drone · Floor plan"), then the
-  social kit line ("Social kit: 7 posts, 3 stories, captions written. Free."). A phone mockup of an
+  market's `flyers` price. The pricing section is the shared pricing overview (see
+  "Agent-page pricing overview" above): featured package as the hero, every
+  package compared, all add-ons. Since 2026-12-30 the hero is the featured
+  package, not the quoted one, so in Portland/Coast it's the Social Package
+  while texts still quote the Launch Package (visible in the compare rows). A phone mockup of an
   Instagram feed pins centred
   and the page scroll drives the feed (CSS scroll-driven animation, JS
   fallback; viewport height locked once in JS because iOS 26 Safari changes

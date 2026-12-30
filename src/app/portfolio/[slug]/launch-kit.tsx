@@ -1,15 +1,17 @@
 import type { PortfolioContent } from "@/db/schema";
 import { resolveLukasPhone } from "@/lib/lukasPhones";
 import { AGENT_PAGE_PHOTOS } from "@/lib/agentPage";
-import { formatPrice, resolvePortfolioPrices } from "@/lib/portfolioPrices";
+import { resolvePortfolioPrices } from "@/lib/portfolioPrices";
 import { inArea } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { templateForLinkArea } from "@/lib/pageFacts";
-import { resolveMenu, SERVICE_SHORT_LABELS, SOCIAL_KIT, type MenuService } from "@/lib/pricingMenu";
+import { buildBookingMenu } from "@/lib/bookingMenu";
+import { pricingOverview } from "@/lib/pricingOverview";
 import { INSTAGRAM_URL } from "@/lib/siteUrls";
 import { notoSerif, outfit, SaveContact, serif } from "./view";
 import { KitGallery } from "./launch-kit-gallery";
 import { Reviews, TrustStrip } from "./trust";
+import { PricingOverview } from "./pricing-overview";
 import { KitPhone, KitReelIcon, type KitPhoneAgent } from "./launch-kit-phone";
 
 /** The agent this page is for, for the sample posts (page.tsx kitAgent). */
@@ -40,9 +42,6 @@ const LISTING_REEL = {
   mp4: "https://tlsowjhy8o8pcgzv.public.blob.vercel-storage.com/agent-page/video/listing-reel-720.mp4",
   poster: "https://tlsowjhy8o8pcgzv.public.blob.vercel-storage.com/agent-page/video/listing-reel-poster.jpg",
 };
-
-/** What the featured package includes, in the card's wording (every MENU_SERVICES key). */
-const KIT_INCLUDES: Record<MenuService, string> = { ...SERVICE_SHORT_LABELS };
 
 const label = "text-[11px] font-medium uppercase tracking-[0.3em]";
 const btnDark =
@@ -88,22 +87,7 @@ export async function LaunchKitView({
     ...market?.prices,
     ...c.prices,
   });
-  const menu = resolveMenu(prices, market?.pricingMenu);
-  const headlinePkg = menu?.quoted ?? null;
-  const headline = headlinePkg
-    ? { name: headlinePkg.name, price: headlinePkg.price, includes: headlinePkg.includes.map((s) => KIT_INCLUDES[s]) }
-    : { name: "Photos", price: prices.photo, includes: [KIT_INCLUDES.photos] };
-  // autoSwitch markets (2026-12-29): the lines under the headline follow the add-on order; the drone is
-  // offered as the cheapest package that has the headline's items plus drone ("Add drone: Complete Kit $379").
-  const autoLines: string[] = [];
-  if (menu?.autoSwitch) {
-    const want = new Set<MenuService>([...(headlinePkg?.includes ?? ["photos"]), "drone"]);
-    const droneKit = menu.packages.find((p) => p.key !== headlinePkg?.key && [...want].every((s) => p.includes.includes(s)));
-    for (const a of menu.addOns) {
-      if (a.key === "flyers") autoLines.push(`Printed flyers from ${formatPrice(a.price)}`);
-      else if (a.key === "drone" && droneKit) autoLines.push(`Add drone: ${droneKit.name} ${formatPrice(droneKit.price)}`);
-    }
-  }
+  const overview = pricingOverview(buildBookingMenu({ area, marketKey: market?.key ?? null, prices, menu: market?.pricingMenu ?? null }));
   const PHONE = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website: false, market, markets: mk });
   const bookHref = `/book?p=${encodeURIComponent(slug)}`;
   const vcardHref = `${apiBase}/vcard`;
@@ -242,32 +226,9 @@ export async function LaunchKitView({
 
         {/* Pricing */}
         <section id="pricing" data-section="pricing" className="px-4 pb-[clamp(44px,7vw,80px)]">
-          <div className="mx-auto max-w-[440px] border border-[#181A1C] px-6 py-8 text-center">
-            <p className={`${label} text-[#181A1C]/60`}>{headline.name}</p>
-            <p className={`${serif} mt-2 text-[56px] font-bold leading-none tracking-[-0.02em]`}>{formatPrice(headline.price)}</p>
-            <p className="mt-3 text-[14px] text-[#181A1C]/70">{headline.includes.join(" · ")}</p>
-            <p className="mt-1.5 text-[15px] font-semibold">
-              {SOCIAL_KIT.name}: {SOCIAL_KIT.note}. Free.
-            </p>
-            {menu?.autoSwitch ? (
-              autoLines.length > 0 && (
-                <div className="mt-6 space-y-1.5 border-t border-[#181A1C]/12 pt-5 text-[14px] text-[#181A1C]/70">
-                  {autoLines.map((t) => (
-                    <p key={t}>{t}</p>
-                  ))}
-                </div>
-              )
-            ) : (
-              <div className="mt-6 space-y-1.5 border-t border-[#181A1C]/12 pt-5 text-[14px] text-[#181A1C]/70">
-                {prices.reel > 0 && (
-                  <p>
-                    {SERVICE_SHORT_LABELS.reel} +{formatPrice(prices.reel)}
-                  </p>
-                )}
-                {prices.flyers > 0 && <p>Printed flyers from {formatPrice(prices.flyers)}</p>}
-              </div>
-            )}
-            <div className="mt-7 flex flex-col gap-3">
+          <div className="mx-auto max-w-[560px]">
+            <PricingOverview overview={overview} variant="kit" />
+            <div className="mt-6 flex flex-col gap-3">
               <a href={bookHref} data-track="book_shoot" data-track-detail="pricing" className={btnDark}>Book a shoot</a>
               <a href={vcardHref} data-track="save_contact" data-track-detail="pricing" className={btnLight}>Save my contact</a>
             </div>
