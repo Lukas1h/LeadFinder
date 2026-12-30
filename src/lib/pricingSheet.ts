@@ -122,11 +122,11 @@ function menuSheetHtml(menu: NonNullable<ReturnType<typeof resolveMenu>>, { feat
       const own = Object.entries(p.addOnPrices ?? {}).map(([s, v]) => `add ${esc(SERVICE_SHORT_LABELS[s as keyof typeof SERVICE_SHORT_LABELS].toLowerCase())} ${formatPrice(v as number, true)}`);
       const incl = [...items, ...own].join(" &middot; ") + (p.partsTotal > p.price ? ` <span class="save">Save ${formatPrice(p.partsTotal - p.price)}</span>` : "");
       const r = row(esc(p.name), formatPrice(p.price), false, incl);
-      return p.featured ? `<div class="package"><div class="badge">MOST BOOKED</div>${r}</div>` : `<div class="pkg">${r}</div>`;
+      return p.featured ? `<div class="package"><div class="badge">${menu.autoSwitch ? "BEST VALUE" : "MOST BOOKED"}</div>${r}</div>` : `<div class="pkg">${r}</div>`;
     })
     .join("");
   const addOns = menu.addOns
-    .map((a) => row(esc(a.name), a.unit === "per image" ? `${formatPrice(a.price)} / image` : formatPrice(a.price, true), true))
+    .map((a) => row(esc(a.name), a.unit === "per image" ? `${formatPrice(a.price)} / image` : a.key === "flyers" ? `${formatPrice(a.price)} / 100` : formatPrice(a.price, true), true))
     .join("");
   const notes = menu.notes.map((n) => `<p>${esc(n)}</p>`).join("");
   // Room above the footer (top: 878px): 4 packages + 7 add-ons + a note still fit the info boxes; more drops them.

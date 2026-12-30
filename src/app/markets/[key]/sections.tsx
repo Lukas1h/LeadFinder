@@ -17,7 +17,19 @@ import { MARKET_STATUSES, MARKET_STATUS_LABELS, type MarketStatus } from "@/lib/
 import type { MarketSubRegion } from "@/db/schema";
 import { cn } from "@/lib/utils";
 import type { PortfolioPrices } from "@/lib/portfolioPrices";
-import { MENU_SERVICES, SERVICE_LABELS, SERVICE_SHORT_LABELS, offersService, resolveMenu, type MenuService, type PricingMenu } from "@/lib/pricingMenu";
+import {
+  ADD_ON_CONFIG_KEYS,
+  MENU_SERVICES,
+  SERVICE_LABELS,
+  SERVICE_SHORT_LABELS,
+  TWILIGHT_NAME,
+  offersService,
+  resolveMenu,
+  type AddOnConfigKey,
+  type AddOnEmphasis,
+  type MenuService,
+  type PricingMenu,
+} from "@/lib/pricingMenu";
 import { resetMarketPrice, updateLine, updateMarketDetail, updateMarketPricingMenu, type LinePatch, type MarketPatch } from "../actions";
 import type { EffectivePrice, LineRow, MarketRecord, PricingTemplateRow } from "../data";
 import { Field, PRICE_FIELDS, PRICE_HINT } from "../fields";
@@ -574,6 +586,24 @@ type PackageDraft = {
   addOnPrices: Partial<Record<MenuService, string>>;
 };
 
+const ADD_ON_LABELS: Record<AddOnConfigKey, string> = {
+  drone: SERVICE_SHORT_LABELS.drone,
+  floorPlan: SERVICE_SHORT_LABELS.floorPlan,
+  zillow3d: SERVICE_SHORT_LABELS.zillow3d,
+  reel: SERVICE_SHORT_LABELS.reel,
+  socialWalkthrough: SERVICE_SHORT_LABELS.socialWalkthrough,
+  video: SERVICE_SHORT_LABELS.video,
+  twilight: TWILIGHT_NAME,
+  staging: "Virtual staging",
+  flyers: "Printed flyers",
+};
+
+/** The saved add-on order, then every other config key in the standard order. */
+const fullAddOnOrder = (saved: readonly AddOnConfigKey[] | undefined): AddOnConfigKey[] => [
+  ...(saved ?? []),
+  ...ADD_ON_CONFIG_KEYS.filter((k) => !(saved ?? []).includes(k)),
+];
+
 export function PackagesSection({ market: m, prices }: { market: MarketRecord; prices: EffectivePrice[] }) {
   const menu = m.pricingMenu;
   const eff = Object.fromEntries(prices.map((p) => [p.key, p.value])) as unknown as PortfolioPrices;
@@ -596,8 +626,29 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
       })
     ),
     notes: (menu?.notes ?? []).join("\n"),
+    autoSwitch: menu?.autoSwitch === true,
+    addOnOrder: fullAddOnOrder(menu?.addOnOrder),
+    emphasis: { ...(menu?.emphasis ?? {}) } as Partial<Record<AddOnConfigKey, AddOnEmphasis>>,
   });
   const [f, setF] = useState(init);
+  const moveAddOn = (i: number, d: -1 | 1) =>
+    setF((prev) => {
+      const next = [...prev.addOnOrder];
+      const j = i + d;
+      if (j < 0 || j >= next.length) return prev;
+      [next[i], next[j]] = [next[j], next[i]];
+      return { ...prev, addOnOrder: next };
+    });
+  const setEmphasis = (k: AddOnConfigKey, v: AddOnEmphasis) =>
+    setF((prev) => {
+      const emphasis: Partial<Record<AddOnConfigKey, AddOnEmphasis>> = {};
+      for (const [key, val] of Object.entries(prev.emphasis) as [AddOnConfigKey, AddOnEmphasis][]) {
+        // At most one push: pushing one turns any other push back to normal.
+        if (key !== k && !(v === "push" && val === "push")) emphasis[key] = val;
+      }
+      if (v !== "normal") emphasis[k] = v;
+      return { ...prev, emphasis };
+    });
   const setPkg = (i: number, patch: Partial<PackageDraft>) =>
     setF((prev) => ({ ...prev, packages: prev.packages.map((p, j) => (j === i ? { ...p, ...patch } : p)) }));
   const move = (i: number, d: -1 | 1) =>
@@ -637,6 +688,10 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
                 };
               }),
               notes: f.notes.split("\n").map((x) => x.trim()).filter(Boolean),
+              // Add-on order and emphasis only matter with auto-switch; kept when already saved, so turning it off doesn't lose them.
+              ...(f.autoSwitch ? { autoSwitch: true } : {}),
+              ...(f.autoSwitch || menu?.addOnOrder ? { addOnOrder: f.addOnOrder } : {}),
+              ...((f.autoSwitch || menu?.emphasis) && Object.keys(f.emphasis).length ? { emphasis: f.emphasis } : {}),
             };
             return updateMarketPricingMenu(m.key, next);
           }}
@@ -758,6 +813,44 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
           <Field label="Notes (one per line)">
             <Textarea rows={3} value={f.notes} onChange={(e) => setF((prev) => ({ ...prev, notes: e.target.value }))} />
           </Field>
+          <label className="flex items-center gap-1.5 text-sm">
+            <input type="checkbox" checked={f.autoSwitch} onChange={(e) => setF((prev) => ({ ...prev, autoSwitch: e.target.checked }))} />
+            Auto-switch to the cheapest package
+          </label>
+          {f.autoSwitch && (
+            <Field label="Add-on order and emphasis (push = Popular badge, at most one; quiet = Also available)">
+              <Card className="p-0 gap-0">
+                {f.addOnOrder.map((k, i) => (
+                  <div key={k} className="flex items-center gap-2 px-3 py-1.5 border-b last:border-0 text-sm">
+                    <span className="flex-1 min-w-0">{ADD_ON_LABELS[k]}</span>
+                    <select
+                      className="h-7 rounded-md border bg-background px-1.5 text-sm"
+                      value={f.emphasis[k] ?? "normal"}
+                      onChange={(e) => setEmphasis(k, e.target.value as AddOnEmphasis)}
+                      aria-label={`${ADD_ON_LABELS[k]} emphasis`}
+                    >
+                      <option value="push">Push</option>
+                      <option value="normal">Normal</option>
+                      <option value="quiet">Quiet</option>
+                    </select>
+                    <Button size="icon" variant="ghost" className="size-7" disabled={i === 0} onClick={() => moveAddOn(i, -1)} aria-label="Move up">
+                      <ArrowUp className="size-3.5" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-7"
+                      disabled={i === f.addOnOrder.length - 1}
+                      onClick={() => moveAddOn(i, 1)}
+                      aria-label="Move down"
+                    >
+                      <ArrowDown className="size-3.5" />
+                    </Button>
+                  </div>
+                ))}
+              </Card>
+            </Field>
+          )}
           <p className="text-xs text-muted-foreground">No packages and no notes = the standard photos + bundle layout. {PRICE_HINT}</p>
         </EditDialog>
       }
@@ -787,6 +880,14 @@ export function PackagesSection({ market: m, prices }: { market: MarketRecord; p
               </div>
             );
           })}
+          {menu.autoSwitch && (
+            <p className="px-4 py-2 border-b text-xs text-muted-foreground">
+              Auto-switch on · add-ons:{" "}
+              {fullAddOnOrder(menu.addOnOrder)
+                .map((k) => `${ADD_ON_LABELS[k]}${menu.emphasis?.[k] === "push" ? " (push)" : menu.emphasis?.[k] === "quiet" ? " (quiet)" : ""}`)
+                .join(", ")}
+            </p>
+          )}
           {menu.notes.length > 0 && (
             <ul className="px-4 py-2 text-xs text-muted-foreground flex flex-col gap-0.5">
               {menu.notes.map((n, i) => (

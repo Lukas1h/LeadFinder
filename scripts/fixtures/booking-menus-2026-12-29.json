@@ -1,0 +1,823 @@
+{
+  "local": {
+    "area": "local",
+    "marketKey": "local",
+    "packages": [
+      {
+        "key": "photos",
+        "name": "Photos",
+        "price": 300,
+        "includes": [
+          "photos"
+        ],
+        "tagline": "Interior and exterior",
+        "partsTotal": 300
+      },
+      {
+        "key": "social",
+        "name": "Social Package",
+        "price": 379,
+        "includes": [
+          "photos",
+          "floorPlan",
+          "reel"
+        ],
+        "partsTotal": 449,
+        "addOnPrices": {
+          "drone": 99
+        }
+      },
+      {
+        "key": "listing",
+        "name": "Launch Package",
+        "price": 399,
+        "includes": [
+          "photos",
+          "drone",
+          "floorPlan"
+        ],
+        "partsTotal": 450,
+        "featured": true
+      },
+      {
+        "key": "signature",
+        "name": "Signature",
+        "price": 650,
+        "includes": [
+          "photos",
+          "drone",
+          "floorPlan",
+          "video"
+        ],
+        "partsTotal": 850
+      }
+    ],
+    "addOns": [
+      {
+        "key": "socialKit",
+        "name": "Social kit",
+        "price": 0,
+        "note": "7 posts, 3 stories, captions written",
+        "free": true,
+        "defaultOn": true
+      },
+      {
+        "key": "drone",
+        "name": "Aerial drone photos",
+        "price": 100,
+        "note": "Aerial photos of the home and lot",
+        "popular": true
+      },
+      {
+        "key": "floorPlan",
+        "name": "Floor plan",
+        "price": 50,
+        "note": "A floor plan of the home for the MLS"
+      },
+      {
+        "key": "tour3d",
+        "name": "Zillow 3D tour",
+        "price": 50,
+        "note": "A Zillow 3D tour of the home"
+      },
+      {
+        "key": "reel",
+        "name": "Listing reel",
+        "price": 99,
+        "note": "A vertical social video made from your listing photos"
+      },
+      {
+        "key": "video",
+        "name": "Cinematic walkthrough film",
+        "price": 400,
+        "note": "A cinematic horizontal walkthrough film of the home"
+      },
+      {
+        "key": "twilight",
+        "name": "Twilight",
+        "price": 25,
+        "unit": "per image",
+        "note": "A dusk sky edited into the front photo, per image"
+      },
+      {
+        "key": "staging",
+        "name": "Virtual staging",
+        "price": 25,
+        "unit": "per image",
+        "note": "Furniture added to an empty room, per image"
+      },
+      {
+        "key": "flyers",
+        "name": "Printed flyers",
+        "price": 99,
+        "note": "Designed for this listing and printed, double-sided",
+        "quantities": [
+          {
+            "quantity": 100,
+            "price": 99
+          },
+          {
+            "quantity": 150,
+            "price": 124
+          },
+          {
+            "quantity": 200,
+            "price": 149
+          },
+          {
+            "quantity": 250,
+            "price": 174
+          },
+          {
+            "quantity": 300,
+            "price": 199
+          }
+        ]
+      }
+    ],
+    "included": [
+      {
+        "key": "socialKit",
+        "name": "Social kit",
+        "note": "7 posts, 3 stories, captions written"
+      }
+    ],
+    "notes": [],
+    "prices": {
+      "photo": 300,
+      "drone": 100,
+      "floorPlans": 50,
+      "zillow3d": 50,
+      "reel": 99,
+      "socialWalkthrough": 0,
+      "video": 400,
+      "staging": 25,
+      "twilight": 25,
+      "flyers": 99,
+      "flyersPer50": 25
+    },
+    "menu": {
+      "packages": [
+        {
+          "key": "listing",
+          "name": "Launch Package",
+          "price": 399,
+          "includes": [
+            "photos",
+            "drone",
+            "floorPlan"
+          ],
+          "featured": true,
+          "quoted": true
+        },
+        {
+          "key": "social",
+          "name": "Social Package",
+          "price": 379,
+          "includes": [
+            "photos",
+            "floorPlan",
+            "reel"
+          ],
+          "addOnPrices": {
+            "drone": 99
+          }
+        },
+        {
+          "key": "signature",
+          "name": "Signature",
+          "price": 650,
+          "includes": [
+            "photos",
+            "drone",
+            "floorPlan",
+            "video"
+          ]
+        }
+      ],
+      "notes": []
+    }
+  },
+  "regional": {
+    "area": "regional",
+    "marketKey": "regional",
+    "packages": [
+      {
+        "key": "photos",
+        "name": "Photos",
+        "price": 300,
+        "includes": [
+          "photos"
+        ],
+        "tagline": "Interior and exterior",
+        "partsTotal": 300
+      },
+      {
+        "key": "social",
+        "name": "Social Package",
+        "price": 379,
+        "includes": [
+          "photos",
+          "floorPlan",
+          "reel"
+        ],
+        "partsTotal": 449,
+        "addOnPrices": {
+          "drone": 99
+        }
+      },
+      {
+        "key": "listing",
+        "name": "Launch Package",
+        "price": 399,
+        "includes": [
+          "photos",
+          "drone",
+          "floorPlan"
+        ],
+        "partsTotal": 450,
+        "featured": true
+      },
+      {
+        "key": "signature",
+        "name": "Signature",
+        "price": 650,
+        "includes": [
+          "photos",
+          "drone",
+          "floorPlan",
+          "video"
+        ],
+        "partsTotal": 850
+      }
+    ],
+    "addOns": [
+      {
+        "key": "socialKit",
+        "name": "Social kit",
+        "price": 0,
+        "note": "7 posts, 3 stories, captions written",
+        "free": true,
+        "defaultOn": true
+      },
+      {
+        "key": "drone",
+        "name": "Aerial drone photos",
+        "price": 100,
+        "note": "Aerial photos of the home and lot",
+        "popular": true
+      },
+      {
+        "key": "floorPlan",
+        "name": "Floor plan",
+        "price": 50,
+        "note": "A floor plan of the home for the MLS"
+      },
+      {
+        "key": "tour3d",
+        "name": "Zillow 3D tour",
+        "price": 50,
+        "note": "A Zillow 3D tour of the home"
+      },
+      {
+        "key": "reel",
+        "name": "Listing reel",
+        "price": 99,
+        "note": "A vertical social video made from your listing photos"
+      },
+      {
+        "key": "video",
+        "name": "Cinematic walkthrough film",
+        "price": 400,
+        "note": "A cinematic horizontal walkthrough film of the home"
+      },
+      {
+        "key": "twilight",
+        "name": "Twilight",
+        "price": 25,
+        "unit": "per image",
+        "note": "A dusk sky edited into the front photo, per image"
+      },
+      {
+        "key": "staging",
+        "name": "Virtual staging",
+        "price": 25,
+        "unit": "per image",
+        "note": "Furniture added to an empty room, per image"
+      },
+      {
+        "key": "flyers",
+        "name": "Printed flyers",
+        "price": 99,
+        "note": "Designed for this listing and printed, double-sided",
+        "quantities": [
+          {
+            "quantity": 100,
+            "price": 99
+          },
+          {
+            "quantity": 150,
+            "price": 124
+          },
+          {
+            "quantity": 200,
+            "price": 149
+          },
+          {
+            "quantity": 250,
+            "price": 174
+          },
+          {
+            "quantity": 300,
+            "price": 199
+          }
+        ]
+      }
+    ],
+    "included": [
+      {
+        "key": "socialKit",
+        "name": "Social kit",
+        "note": "7 posts, 3 stories, captions written"
+      }
+    ],
+    "notes": [],
+    "prices": {
+      "photo": 300,
+      "drone": 100,
+      "floorPlans": 50,
+      "zillow3d": 50,
+      "reel": 99,
+      "socialWalkthrough": 0,
+      "video": 400,
+      "staging": 25,
+      "twilight": 25,
+      "flyers": 99,
+      "flyersPer50": 25
+    },
+    "menu": {
+      "packages": [
+        {
+          "key": "listing",
+          "name": "Launch Package",
+          "price": 399,
+          "includes": [
+            "photos",
+            "drone",
+            "floorPlan"
+          ],
+          "featured": true,
+          "quoted": true
+        },
+        {
+          "key": "social",
+          "name": "Social Package",
+          "price": 379,
+          "includes": [
+            "photos",
+            "floorPlan",
+            "reel"
+          ],
+          "addOnPrices": {
+            "drone": 99
+          }
+        },
+        {
+          "key": "signature",
+          "name": "Signature",
+          "price": 650,
+          "includes": [
+            "photos",
+            "drone",
+            "floorPlan",
+            "video"
+          ]
+        }
+      ],
+      "notes": []
+    }
+  },
+  "portland": {
+    "area": "portland",
+    "marketKey": "portland",
+    "packages": [
+      {
+        "key": "photos",
+        "name": "Photos",
+        "price": 299,
+        "includes": [
+          "photos"
+        ],
+        "tagline": "Interior and exterior",
+        "partsTotal": 299
+      },
+      {
+        "key": "social",
+        "name": "Social Package",
+        "price": 379,
+        "includes": [
+          "photos",
+          "floorPlan",
+          "reel"
+        ],
+        "partsTotal": 473,
+        "featured": true,
+        "addOnPrices": {
+          "drone": 99
+        }
+      },
+      {
+        "key": "listing",
+        "name": "Launch Package",
+        "price": 399,
+        "includes": [
+          "photos",
+          "drone",
+          "floorPlan"
+        ],
+        "partsTotal": 499
+      },
+      {
+        "key": "showcase",
+        "name": "Showcase",
+        "price": 499,
+        "includes": [
+          "photos",
+          "drone",
+          "tour3d"
+        ],
+        "partsTotal": 474
+      },
+      {
+        "key": "signature",
+        "name": "Signature",
+        "price": 849,
+        "includes": [
+          "photos",
+          "drone",
+          "floorPlan",
+          "video"
+        ],
+        "partsTotal": 994
+      }
+    ],
+    "addOns": [
+      {
+        "key": "socialKit",
+        "name": "Social kit",
+        "price": 0,
+        "note": "7 posts, 3 stories, captions written",
+        "free": true,
+        "defaultOn": true
+      },
+      {
+        "key": "drone",
+        "name": "Aerial drone photos",
+        "price": 125,
+        "note": "Aerial photos of the home and lot",
+        "popular": true
+      },
+      {
+        "key": "floorPlan",
+        "name": "Floor plan",
+        "price": 75,
+        "note": "A floor plan of the home for the MLS"
+      },
+      {
+        "key": "tour3d",
+        "name": "Zillow 3D tour",
+        "price": 50,
+        "note": "A Zillow 3D tour of the home"
+      },
+      {
+        "key": "reel",
+        "name": "Listing reel",
+        "price": 99,
+        "note": "A vertical social video made from your listing photos"
+      },
+      {
+        "key": "socialWalkthrough",
+        "name": "Social walkthrough",
+        "price": 249,
+        "note": "A short vertical video shot on site, walking through the home"
+      },
+      {
+        "key": "video",
+        "name": "Cinematic walkthrough film",
+        "price": 495,
+        "note": "A cinematic horizontal walkthrough film of the home"
+      },
+      {
+        "key": "twilight",
+        "name": "Twilight",
+        "price": 25,
+        "unit": "per image",
+        "note": "A dusk sky edited into the front photo, per image"
+      },
+      {
+        "key": "staging",
+        "name": "Virtual staging",
+        "price": 25,
+        "unit": "per image",
+        "note": "Furniture added to an empty room, per image"
+      },
+      {
+        "key": "flyers",
+        "name": "Printed flyers",
+        "price": 99,
+        "note": "Designed for this listing and printed, double-sided",
+        "quantities": [
+          {
+            "quantity": 100,
+            "price": 99
+          },
+          {
+            "quantity": 150,
+            "price": 124
+          },
+          {
+            "quantity": 200,
+            "price": 149
+          },
+          {
+            "quantity": 250,
+            "price": 174
+          },
+          {
+            "quantity": 300,
+            "price": 199
+          }
+        ]
+      }
+    ],
+    "included": [
+      {
+        "key": "socialKit",
+        "name": "Social kit",
+        "note": "7 posts, 3 stories, captions written"
+      }
+    ],
+    "notes": [
+      "Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft."
+    ],
+    "prices": {
+      "photo": 299,
+      "drone": 125,
+      "floorPlans": 75,
+      "zillow3d": 50,
+      "reel": 99,
+      "socialWalkthrough": 249,
+      "video": 495,
+      "staging": 25,
+      "twilight": 25,
+      "flyers": 99,
+      "flyersPer50": 25
+    },
+    "menu": {
+      "packages": [
+        {
+          "key": "listing",
+          "name": "Launch Package",
+          "price": 399,
+          "includes": [
+            "photos",
+            "drone",
+            "floorPlan"
+          ],
+          "quoted": true
+        },
+        {
+          "key": "social",
+          "name": "Social Package",
+          "price": 379,
+          "includes": [
+            "photos",
+            "floorPlan",
+            "reel"
+          ],
+          "featured": true,
+          "addOnPrices": {
+            "drone": 99
+          }
+        },
+        {
+          "key": "showcase",
+          "name": "Showcase",
+          "price": 499,
+          "includes": [
+            "photos",
+            "drone",
+            "zillow3d"
+          ]
+        },
+        {
+          "key": "signature",
+          "name": "Signature",
+          "price": 849,
+          "includes": [
+            "photos",
+            "drone",
+            "floorPlan",
+            "video"
+          ]
+        }
+      ],
+      "notes": [
+        "Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft."
+      ]
+    }
+  },
+  "central_coast": {
+    "area": "central_coast",
+    "marketKey": "central_coast",
+    "packages": [
+      {
+        "key": "photos",
+        "name": "Photos",
+        "price": 279,
+        "includes": [
+          "photos"
+        ],
+        "tagline": "Interior and exterior",
+        "partsTotal": 279
+      },
+      {
+        "key": "photos-drone",
+        "name": "Photos + Drone",
+        "price": 349,
+        "includes": [
+          "photos",
+          "drone"
+        ],
+        "partsTotal": 349
+      },
+      {
+        "key": "social",
+        "name": "Social Package",
+        "price": 379,
+        "includes": [
+          "photos",
+          "floorPlan",
+          "reel"
+        ],
+        "partsTotal": 428,
+        "featured": true,
+        "addOnPrices": {
+          "drone": 99
+        }
+      },
+      {
+        "key": "listing",
+        "name": "Launch Package",
+        "price": 399,
+        "includes": [
+          "photos",
+          "drone",
+          "floorPlan"
+        ],
+        "partsTotal": 399
+      }
+    ],
+    "addOns": [
+      {
+        "key": "socialKit",
+        "name": "Social kit",
+        "price": 0,
+        "note": "7 posts, 3 stories, captions written",
+        "free": true,
+        "defaultOn": true
+      },
+      {
+        "key": "drone",
+        "name": "Aerial drone photos",
+        "price": 70,
+        "note": "Aerial photos of the home and lot",
+        "popular": true
+      },
+      {
+        "key": "floorPlan",
+        "name": "Floor plan",
+        "price": 50,
+        "note": "A floor plan of the home for the MLS"
+      },
+      {
+        "key": "tour3d",
+        "name": "Zillow 3D tour",
+        "price": 50,
+        "note": "A Zillow 3D tour of the home"
+      },
+      {
+        "key": "reel",
+        "name": "Listing reel",
+        "price": 99,
+        "note": "A vertical social video made from your listing photos"
+      },
+      {
+        "key": "twilight",
+        "name": "Twilight",
+        "price": 25,
+        "unit": "per image",
+        "note": "A dusk sky edited into the front photo, per image"
+      },
+      {
+        "key": "staging",
+        "name": "Virtual staging",
+        "price": 25,
+        "unit": "per image",
+        "note": "Furniture added to an empty room, per image"
+      },
+      {
+        "key": "flyers",
+        "name": "Printed flyers",
+        "price": 99,
+        "note": "Designed for this listing and printed, double-sided",
+        "quantities": [
+          {
+            "quantity": 100,
+            "price": 99
+          },
+          {
+            "quantity": 150,
+            "price": 124
+          },
+          {
+            "quantity": 200,
+            "price": 149
+          },
+          {
+            "quantity": 250,
+            "price": 174
+          },
+          {
+            "quantity": 300,
+            "price": 199
+          }
+        ]
+      }
+    ],
+    "included": [
+      {
+        "key": "socialKit",
+        "name": "Social kit",
+        "note": "7 posts, 3 stories, captions written"
+      }
+    ],
+    "notes": [
+      "Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft."
+    ],
+    "prices": {
+      "photo": 279,
+      "drone": 70,
+      "floorPlans": 50,
+      "zillow3d": 50,
+      "reel": 99,
+      "socialWalkthrough": 0,
+      "video": 0,
+      "staging": 25,
+      "twilight": 25,
+      "flyers": 99,
+      "flyersPer50": 25
+    },
+    "menu": {
+      "packages": [
+        {
+          "key": "photos-drone",
+          "name": "Photos + Drone",
+          "price": 349,
+          "includes": [
+            "photos",
+            "drone"
+          ],
+          "quoted": true
+        },
+        {
+          "key": "listing",
+          "name": "Launch Package",
+          "price": 399,
+          "includes": [
+            "photos",
+            "drone",
+            "floorPlan"
+          ]
+        },
+        {
+          "key": "social",
+          "name": "Social Package",
+          "price": 379,
+          "includes": [
+            "photos",
+            "floorPlan",
+            "reel"
+          ],
+          "featured": true,
+          "addOnPrices": {
+            "drone": 99
+          }
+        }
+      ],
+      "notes": [
+        "Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft."
+      ]
+    }
+  }
+}

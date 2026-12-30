@@ -80,6 +80,8 @@ export async function POST(req: NextRequest) {
       packageKey: str(body.packageKey) || null,
       addOns: arr(body.addOns, 10),
       flyerQuantity: num(body.flyerQuantity),
+      twilightCount: num(body.twilightCount),
+      stagingCount: num(body.stagingCount),
       preferredTime: str(body.preferredTime) || null,
       email: str(body.email) || null,
       date: str(body.date) || null,

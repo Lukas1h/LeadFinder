@@ -1,7 +1,9 @@
 // The package system Lukas approved on 2026-12-29 (docs/AGENT-GUIDE.md "Packages and add-ons"):
 // every market's prices and packages as they go in the database. Read by
 // scripts/package-system-2026-12-29.mts (writes them) and scripts/pricing-menu.test.mts
-// (checks the rendered ladders against the spec).
+// (checks the rendered ladders against the spec). Sacramento and Southern California
+// get the autoSwitch ladder (Photos → Listing Kit → Complete Kit) with add-on order
+// and emphasis; the other markets keep their original package shapes.
 import type { PortfolioPrices } from "../../src/lib/portfolioPrices";
 import type { PricingMenu } from "../../src/lib/pricingMenu";
 
@@ -18,6 +20,7 @@ export const STANDARD_PRICES: PortfolioPrices = {
   twilight: 25,
   flyers: 99,
   flyersPer50: 25,
+  showcase: 0,
 };
 
 const SIZE_NOTE = "Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft.";
@@ -32,9 +35,30 @@ const signature = (price: number) => ({ key: "signature", name: "Signature", pri
 
 /** Lukas's own markets (Local, and Regional, which has always priced like Local). */
 const ownMenu = { packages: [launch(399, { featured: true, quoted: true }), social(), signature(650)], notes: [] };
-/** Sacramento and Southern California: no video shooter yet, so no Signature or walkthrough film. Launch $379 = Social + drone ($379 + $99) minus the reel ($99). */
-const californiaMenu = { packages: [photosDrone(329), launch(379), social(true)], notes: [SIZE_NOTE] };
-const californiaPrices = { photo: 259, drone: 70, video: 0 };
+/** Sacramento and Southern California: derived pricing (Photos → Listing Kit → Complete Kit), no video shooter yet, so no Signature or walkthrough film. */
+const californiaMenu = {
+  packages: [
+    { key: "listing-kit", name: "Listing Kit", price: 299, includes: ["photos", "floorPlan", "reel"], featured: true, quoted: true },
+    { key: "complete-kit", name: "Complete Kit", price: 379, includes: ["photos", "drone", "floorPlan", "reel"] },
+  ],
+  notes: [SIZE_NOTE],
+  autoSwitch: true,
+  addOnOrder: ["flyers", "floorPlan", "twilight", "staging", "reel", "drone", "zillow3d"],
+  emphasis: { flyers: "push", drone: "quiet", zillow3d: "quiet" },
+};
+const californiaPrices = {
+  photo: 249,
+  drone: 95,
+  floorPlans: 25,
+  zillow3d: 49,
+  reel: 95,
+  twilight: 25,
+  staging: 25,
+  flyers: 99,
+  flyersPer50: 25,
+  video: 0,
+  showcase: 149,
+};
 
 export const MARKET_PRICING: Record<string, { prices: Partial<PortfolioPrices>; menu: PricingMenu }> = {
   local: { prices: {}, menu: ownMenu as unknown as PricingMenu },

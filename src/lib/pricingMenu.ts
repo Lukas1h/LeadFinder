@@ -16,6 +16,15 @@ import { formatPrice, type PortfolioPrices } from "@/lib/portfolioPrices";
 export const MENU_SERVICES = ["photos", "drone", "floorPlan", "zillow3d", "reel", "socialWalkthrough", "video"] as const;
 export type MenuService = (typeof MENU_SERVICES)[number];
 
+/** Per add-on emphasis on an autoSwitch menu. */
+export type AddOnEmphasis = "push" | "normal" | "quiet";
+
+/** The add-on keys a market can order and emphasise (shoot services plus extras). */
+export const ADD_ON_CONFIG_KEYS = ["drone", "floorPlan", "zillow3d", "reel", "socialWalkthrough", "video", "twilight", "staging", "flyers"] as const;
+export type AddOnConfigKey = (typeof ADD_ON_CONFIG_KEYS)[number];
+
+const isAddOnConfigKey = (k: unknown): k is AddOnConfigKey => typeof k === "string" && (ADD_ON_CONFIG_KEYS as readonly string[]).includes(k);
+
 export interface MarketPackage {
   /** Stable id ("launch"); lowercase letters, digits and dashes. */
   key: string;
@@ -39,6 +48,12 @@ export interface PricingMenu {
   packages: MarketPackage[];
   /** Small print under the prices ("Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft"). */
   notes: string[];
+  /** Bill the cheapest package for what's picked (the booking flow's derived pricing, 2026-12-29 California); absent/false = as picked (quoteBooking/upsellFor). */
+  autoSwitch?: boolean;
+  /** Display order of add-ons; offered add-ons not listed follow in the standard order. */
+  addOnOrder?: AddOnConfigKey[];
+  /** Per add-on emphasis: push = the Popular badge (at most one), quiet = the "Also available" group. */
+  emphasis?: Partial<Record<AddOnConfigKey, AddOnEmphasis>>;
 }
 
 /**
@@ -122,7 +137,7 @@ const isService = (s: unknown): s is MenuService => typeof s === "string" && (ME
 /** Keeps only well-formed packages (photos always included, services deduped, in MENU_SERVICES order), at most one featured and one quoted. Null/empty in = null out. */
 export function cleanPricingMenu(raw: unknown): PricingMenu | null {
   if (!raw || typeof raw !== "object") return null;
-  const r = raw as { packages?: unknown; notes?: unknown };
+  const r = raw as { packages?: unknown; notes?: unknown; autoSwitch?: unknown; addOnOrder?: unknown; emphasis?: unknown };
   const seen = new Set<string>();
   let featuredTaken = false;
   let quotedTaken = false;
@@ -161,17 +176,58 @@ export function cleanPricingMenu(raw: unknown): PricingMenu | null {
     });
   }
   const notes = (Array.isArray(r.notes) ? r.notes : []).filter((n): n is string => typeof n === "string" && n.trim() !== "").map((n) => n.trim());
-  if (packages.length === 0 && notes.length === 0) return null;
-  return { packages, notes };
+  const autoSwitch = r.autoSwitch === true;
+  const addOnOrder: AddOnConfigKey[] = [];
+  for (const k of Array.isArray(r.addOnOrder) ? r.addOnOrder : []) {
+    if (isAddOnConfigKey(k) && !addOnOrder.includes(k)) addOnOrder.push(k);
+  }
+  const emphasis: Partial<Record<AddOnConfigKey, AddOnEmphasis>> = {};
+  let pushTaken = false;
+  if (r.emphasis && typeof r.emphasis === "object") {
+    for (const [k, v] of Object.entries(r.emphasis as Record<string, unknown>)) {
+      if (!isAddOnConfigKey(k) || (v !== "push" && v !== "normal" && v !== "quiet")) continue;
+      if (v === "push") {
+        if (pushTaken) continue;
+        pushTaken = true;
+      }
+      emphasis[k] = v;
+    }
+  }
+  const hasEmphasis = Object.keys(emphasis).length > 0;
+  if (packages.length === 0 && notes.length === 0 && !autoSwitch && addOnOrder.length === 0 && !hasEmphasis) return null;
+  return {
+    packages,
+    notes,
+    ...(autoSwitch ? { autoSwitch: true } : {}),
+    ...(addOnOrder.length ? { addOnOrder } : {}),
+    ...(hasEmphasis ? { emphasis } : {}),
+  };
 }
+
+/** The order every package card lists its checklist rows in (same everywhere). */
+export const CHECKLIST_ORDER: MenuService[] = ["photos", "floorPlan", "reel", "drone", "zillow3d", "socialWalkthrough", "video"];
+
+/** The checklist rows for the packages: the union of their includes (plus photos), in CHECKLIST_ORDER. */
+export function checklistServices(packages: Pick<MarketPackage, "includes">[]): MenuService[] {
+  const has = new Set<MenuService>(["photos"]);
+  for (const p of packages) for (const s of p.includes) has.add(s);
+  return CHECKLIST_ORDER.filter((s) => has.has(s));
+}
+
+/** Twilight's name on autoSwitch menus (older markets keep "Twilight"). */
+export const TWILIGHT_NAME = "Virtual twilight";
 
 /** One add-on row. */
 export interface MenuAddOn {
-  key: MenuService | "staging" | "twilight";
+  key: MenuService | "staging" | "twilight" | "flyers";
   name: string;
   price: number;
-  /** "per image" for staging and twilight. */
+  /** "per image" for staging and twilight; "for 100" for flyers. */
   unit?: string;
+  /** The one pushed add-on ("Popular"); autoSwitch menus only. */
+  popular?: true;
+  /** Quiet add-ons ("Also available"); autoSwitch menus only. */
+  group?: "more";
 }
 
 /** Everything a page or sheet needs to draw the market's pricing. */
@@ -189,10 +245,13 @@ export interface ResolvedMenu {
   /** Free with every package: the social kit. */
   included: { key: string; name: string; note: string }[];
   notes: string[];
+  /** Set on derived-pricing menus (2026-12-29 California). */
+  autoSwitch?: true;
 }
 
 export function resolveMenu(prices: PortfolioPrices, menu: PricingMenu | null | undefined): ResolvedMenu | null {
   if (!menu) return null;
+  const autoSwitch = menu.autoSwitch === true;
   const packages = menu.packages
     .filter((p) => p.includes.every((s) => offersService(prices, s)))
     .map((p) => ({ ...p, partsTotal: p.includes.reduce((t, s) => t + servicePrice(prices, s), 0) }))
@@ -202,8 +261,34 @@ export function resolveMenu(prices: PortfolioPrices, menu: PricingMenu | null | 
     name: SERVICE_LABELS[s],
     price: servicePrice(prices, s),
   }));
-  if (prices.twilight > 0) addOns.push({ key: "twilight", name: "Twilight", price: prices.twilight, unit: "per image" });
+  if (prices.twilight > 0) addOns.push({ key: "twilight", name: autoSwitch ? TWILIGHT_NAME : "Twilight", price: prices.twilight, unit: "per image" });
   if (prices.staging > 0) addOns.push({ key: "staging", name: "Virtual staging", price: prices.staging, unit: "per image" });
+  if (autoSwitch) {
+    if (prices.flyers > 0) addOns.push({ key: "flyers", name: "Printed flyers", price: prices.flyers, unit: "for 100" });
+    const byKey = new Map<MenuAddOn["key"], MenuAddOn>(addOns.map((a) => [a.key, a]));
+    const placed = new Set<MenuAddOn["key"]>();
+    const ordered: MenuAddOn[] = [];
+    for (const k of menu.addOnOrder ?? []) {
+      const a = byKey.get(k);
+      if (a && !placed.has(k)) {
+        ordered.push(a);
+        placed.add(k);
+      }
+    }
+    for (const a of addOns) if (!placed.has(a.key)) ordered.push(a);
+    addOns.length = 0;
+    addOns.push(...ordered);
+    let pushed = false;
+    for (const a of addOns) {
+      const emphasis = menu.emphasis?.[a.key as AddOnConfigKey];
+      if (emphasis === "push" && !pushed) {
+        a.popular = true;
+        pushed = true;
+      } else if (emphasis === "quiet") {
+        a.group = "more";
+      }
+    }
+  }
   return {
     photos: prices.photo,
     packages,
@@ -212,6 +297,7 @@ export function resolveMenu(prices: PortfolioPrices, menu: PricingMenu | null | 
     addOns,
     included: [{ ...SOCIAL_KIT }],
     notes: menu.notes,
+    ...(autoSwitch ? { autoSwitch: true } : {}),
   };
 }
 
@@ -289,12 +375,13 @@ export function priceMenuText(prices: PortfolioPrices, menu: PricingMenu | null 
   }
   const out = [lines.join("\n"), `Every package includes a free ${lower(SOCIAL_KIT.name)}: ${SOCIAL_KIT.note}.`];
   const addOns = (r?.addOns ?? []).map((a) => {
-    const name = a.key === "staging" || a.key === "twilight" ? lower(a.name) : lower(SERVICE_SHORT_LABELS[a.key]);
+    if (a.key === "flyers") return `printed flyers from ${formatPrice(a.price)} for 100`;
+    const name = a.key === "staging" || a.key === "twilight" ? lower(a.name) : lower(SERVICE_SHORT_LABELS[a.key as MenuService]);
     const onPackages = a.key === "staging" || a.key === "twilight" ? [] : (r?.packages ?? []).filter((p) => !p.includes.includes(a.key as MenuService) && addOnPrice(prices, p, a.key as MenuService) !== a.price);
     const special = onPackages.map((p) => ` (${formatPrice(addOnPrice(prices, p, a.key as MenuService), true)} on the ${p.name})`).join("");
     return `${name} ${formatPrice(a.price, true)}${a.unit ? ` ${a.unit}` : ""}${special}`;
   });
-  if (prices.flyers > 0) addOns.push(`printed flyers from ${formatPrice(prices.flyers)} for 100`);
+  if (!r?.autoSwitch && prices.flyers > 0) addOns.push(`printed flyers from ${formatPrice(prices.flyers)} for 100`);
   if (addOns.length) out.push(`Add-ons: ${addOns.join(", ")}.`);
   return out.join("\n\n");
 }

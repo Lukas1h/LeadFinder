@@ -30,6 +30,12 @@ export interface PortfolioPrices {
   flyers: number;
   /** Printed flyers: each further 50 (lib/bookingMenu.ts flyersPrice). */
   flyersPer50: number;
+  /**
+   * Zillow Showcase add-on (3D tour + interactive floor plan, for Showcase
+   * listings). Stored for the 360 workflow; 0 = not offered. No surface reads
+   * it yet, so it isn't in PORTFOLIO_PRICE_ITEMS and isn't rendered anywhere.
+   */
+  showcase: number;
 }
 
 // The standard prices = Local's ladder (2026-12-29). Markets override in
@@ -46,6 +52,7 @@ export const DEFAULT_PORTFOLIO_PRICES: PortfolioPrices = {
   twilight: 25,
   flyers: 99,
   flyersPer50: 25,
+  showcase: 0,
 };
 
 /** Editor labels, in display order. */

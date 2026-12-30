@@ -18,11 +18,14 @@ import {
   BOOKING_CALENDAR_DAYS,
   BOOKING_SERVICES,
   PREFERRED_TIMES,
+  SOCIAL_KIT,
   addOnLineDescription,
+  bestQuote,
   bookingQuote,
   buildBookingMenu,
   normalizeFlyerQuantity,
   offeredBookingServices,
+  pickFromBooking,
   quoteBooking,
   type BookingService,
 } from "@/lib/bookingMenu";
@@ -188,6 +191,9 @@ export interface BookingRequestInput {
   addOns?: string[];
   /** How many printed flyers when "flyers" is picked (see normalizeFlyerQuantity). */
   flyerQuantity?: number | null;
+  /** Virtual twilight / staging images when picked (autoSwitch menus; default 1). */
+  twilightCount?: number | null;
+  stagingCount?: number | null;
   preferredTime?: string | null;
   email?: string | null;
   /** A single preferred date ("YYYY-MM-DD"); when set it replaces dates. */
@@ -239,6 +245,8 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
   const hasPackage = packageKey != null;
   const addOns = Array.isArray(input.addOns) ? input.addOns.filter((s): s is string => typeof s === "string") : [];
   const flyerQuantity = normalizeFlyerQuantity(input.flyerQuantity);
+  const twilightCount = input.twilightCount ?? null;
+  const stagingCount = input.stagingCount ?? null;
   const address = (input.address ?? "").trim().slice(0, 300);
   const name = normalizeName((input.name ?? "").trim().slice(0, 120));
   const phoneDigits = (input.phone ?? "").replace(/\D/g, "").replace(/^1(\d{10})$/, "$1");
@@ -317,21 +325,42 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
   let effectivePackageKey: string | null = null;
   if (hasPackage && packageKey) {
     const menu = buildBookingMenu({ area: pricing.area, marketKey: pricing.marketKey, prices, menu: pricingMenu });
-    const quote = quoteBooking(menu, packageKey, addOns, flyerQuantity);
-    services = quote.services;
-    if (services.length === 0) return { ok: false, error: "Pick what you need." };
-    items = quote.lines;
-    const pkg = menu.packages.find((p) => p.key === packageKey) ?? menu.packages.find((p) => p.key === "photos") ?? menu.packages[0];
-    pickedPackageName = pkg?.name ?? "Photos";
-    effectivePackageKey = pkg?.key ?? packageKey;
     const offeredAddOns = new Set<string>(menu.addOns.map((a) => a.key));
     pickedAddOnKeys = [...new Set(addOns)].filter((k) => offeredAddOns.has(k));
-    pickedAddOnNames = pickedAddOnKeys
-      .map((key) => {
-        const addOn = menu.addOns.find((a) => a.key === key);
-        return addOn ? addOnLineDescription(addOn.key, addOn.name, flyerQuantity) : null;
-      })
-      .filter((n): n is string => Boolean(n));
+    if (menu.autoSwitch) {
+      // Derived pricing (2026-12-29 California): the server bills the cheapest
+      // package for what's picked; the client's package key is only an input.
+      const pick = pickFromBooking(menu, packageKey, addOns, {
+        flyerQuantity,
+        twilight: twilightCount,
+        staging: stagingCount,
+      });
+      const quote = bestQuote(menu, pick);
+      services = quote.services;
+      if (services.length === 0) return { ok: false, error: "Pick what you need." };
+      items = quote.lines;
+      // À la carte reads "Photos + Floor plan" from the lines, not "Photos + floor plan + Floor plan".
+      pickedPackageName = quote.packageKey === "photos" ? "Photos" : quote.packageName;
+      effectivePackageKey = quote.packageKey;
+      pickedAddOnNames = [
+        ...quote.lines.slice(1).map((l) => l.description),
+        ...(pick.socialKit && offeredAddOns.has("socialKit") ? [addOnLineDescription("socialKit", SOCIAL_KIT.name)] : []),
+      ];
+    } else {
+      const quote = quoteBooking(menu, packageKey, addOns, flyerQuantity);
+      services = quote.services;
+      if (services.length === 0) return { ok: false, error: "Pick what you need." };
+      items = quote.lines;
+      const pkg = menu.packages.find((p) => p.key === packageKey) ?? menu.packages.find((p) => p.key === "photos") ?? menu.packages[0];
+      pickedPackageName = pkg?.name ?? "Photos";
+      effectivePackageKey = pkg?.key ?? packageKey;
+      pickedAddOnNames = pickedAddOnKeys
+        .map((key) => {
+          const addOn = menu.addOns.find((a) => a.key === key);
+          return addOn ? addOnLineDescription(addOn.key, addOn.name, flyerQuantity) : null;
+        })
+        .filter((n): n is string => Boolean(n));
+    }
   } else {
     // Only what this market offers (price > 0); anything else is dropped.
     const offered = offeredBookingServices(prices);

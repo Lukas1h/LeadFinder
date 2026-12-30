@@ -35,6 +35,7 @@ import { pageFacts } from "@/lib/pageFacts";
 import { resolveMenu, servicePrice, type PricingMenu } from "@/lib/pricingMenu";
 import { DASHBOARD_BOOKING_DAYS_AHEAD, bookingFormDays, bookingToMenuService, type BookingService } from "@/lib/bookingRequests";
 import {
+  LEGACY_PACKAGE_INCLUDES,
   buildBookingMenu,
   normalizeAddOnKey,
   postBookingAddOns,
@@ -449,8 +450,10 @@ export function selectBookingAddOns(
   let services: string[];
   let addOns: string[];
   if (input.request) {
-    const pkg = menu.packages.find((p) => p.key === input.request!.packageKey);
-    services = pkg ? [...pkg.includes] : ["photos"];
+    const packageKey = input.request.packageKey;
+    const pkg = menu.packages.find((p) => p.key === packageKey);
+    const legacy = packageKey ? LEGACY_PACKAGE_INCLUDES[packageKey] : undefined;
+    services = pkg ? [...pkg.includes] : legacy ? [...legacy] : ["photos"];
     addOns = [...(requestAddOns ?? [])];
   } else {
     const lineServices = new Set<string>();

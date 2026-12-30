@@ -461,21 +461,75 @@ The ladder, same shape everywhere (written by
 `scripts/package-system-2026-12-29.mts` from `scripts/lib/packageSystem.ts`,
 checked by `npx tsx scripts/pricing-menu.test.mts`):
 
-| | Local / Regional | Portland | Sacramento / Southern California | Coast |
-|---|---|---|---|---|
-| Photos | $300 | $299 | $259 | $279 |
-| Photos + Drone | — | — | $329 (quoted) | $349 (quoted) |
-| Launch Package (photos, drone, floor plan) | $399 (featured, quoted) | $399 (quoted) | $379 | $399 |
-| Social Package (photos, floor plan, listing reel; no drone) | $379 | $379 (featured) | $379 (featured) | $379 (featured) |
-| Signature (photos, drone, floor plan, walkthrough film) | $650 | $849 | hidden | hidden |
-| Showcase (photos, drone, Zillow 3D) | — | $499 | — | — |
-| Drone add-on | +$100 | +$125 | +$70 | +$70 |
-| Floor plan | +$50 | +$75 | +$50 | +$50 |
-| Walkthrough film | +$400 | +$495 | — | — |
-| Social walkthrough | — | +$249 | — | — |
+| | Local / Regional | Portland | Coast |
+|---|---|---|---|
+| Photos | $300 | $299 | $279 |
+| Photos + Drone | — | — | $349 (quoted) |
+| Launch Package (photos, drone, floor plan) | $399 (featured, quoted) | $399 (quoted) | $399 |
+| Social Package (photos, floor plan, listing reel; no drone) | $379 | $379 (featured) | $379 (featured) |
+| Signature (photos, drone, floor plan, walkthrough film) | $650 | $849 | hidden |
+| Showcase (photos, drone, Zillow 3D) | — | $499 | — |
+| Drone add-on | +$100 | +$125 | +$70 |
+| Floor plan | +$50 | +$75 | +$50 |
+| Walkthrough film | +$400 | +$495 | — |
+| Social walkthrough | — | +$249 | — |
 
-Everywhere: drone on the Social Package +$99, Zillow 3D tour +$50, listing reel
-+$99, twilight and virtual staging $25 per image, printed flyers $99 for 100
+**Sacramento and Southern California (`inland_empire`) since 2026-12-29: three
+packages, priced by auto-switch.** Photos $249 (`photos`), **Listing Kit** $299
+(`listing-kit`: photos, floor plan, listing reel; featured "Best value" and
+quoted, so `{{packagePrice}}` = $299 there) and **Complete Kit** $379
+(`complete-kit`: photos, drone, floor plan, listing reel). Add-ons in this
+order (`pricing_menu.addOnOrder`): printed flyers $99 for 100 (+$25 per 50,
+the Popular one: `emphasis.flyers = "push"`), floor plan $25, virtual twilight
+$25 per image, virtual staging $25 per image (both with a 1–5 count, billed
+per image: "Virtual twilight (3 images)" $75), listing reel $95, then "Also
+available" (`emphasis: "quiet"`, no badge): drone $95, Zillow 3D tour $49.
+`markets.prices.showcase` = $149 (Zillow Showcase) is stored only: nothing
+renders or sells it until the 360 workflow exists, and the booking menu sent
+to the page drops it. Photos + Drone, Launch and Social are gone there; the
+old keys (`photos-drone`, `listing`, `social`) on saved booking requests map
+to what they contained (`LEGACY_PACKAGE_INCLUDES`), never to photos only, and
+their line items keep the price they were booked at.
+
+**Auto-switch (`pricing_menu.autoSwitch: true`, on only for those two
+markets).** The package is calculated, not picked: the booking flow keeps a
+`BookingPick` (services + twilight/staging counts + flyer run + social kit)
+and `bestQuote` (`src/lib/bookingMenu.ts`, built on `quoteServices`) bills the
+cheapest way to get it; the server re-derives the same from the submitted
+package key + add-ons, so the client's numbers are only a preview. Every
+combination: Photos $249; + floor plan $274; + reel → Listing Kit $299 (floor
+plan included); + drone $344; + floor plan + reel → Listing Kit $299; + floor
+plan + drone $369; + reel + drone → Complete Kit $379; all three → Complete Kit
+$379 (save $85). Removing: Listing Kit − reel → $274; Complete Kit − drone →
+Listing Kit $299; Complete Kit − reel → $369; removing the floor plan from
+either kit doesn't lower the price, so that switch is locked ("Included.
+Removing it wouldn't lower your price"). Add-on rows never move or vanish;
+each shows the real change to the total (`addOnRows`: "+$25 · completes
+Listing Kit", "+$50 · Listing Kit, floor plan included", "Included"); quiet
+rows show only the number (drone on the Listing Kit reads +$80). A switch
+puts a note under the tapped row (`switchNote`: "Switched to Listing Kit:
+floor plan included, $45 less."), the add-ons step has a Photos | Listing Kit
+| Complete Kit strip (`packageStrip`), the price bar shows "You save $X"
+(à la carte minus billed), and the old upsell banner is a flyers nudge there.
+Package cards (booking and agent pages) list the same rows in the same order
+(`packageChecklist` / `checklistServices`, `CHECKLIST_ORDER`), missing ones
+greyed. The launch-kit card says "Printed flyers from $99" and "Add drone:
+Complete Kit $379" instead of the reel line. `pricing_menu` config per market
+(edited in `/markets/<key>` Packages): `autoSwitch`, `addOnOrder`, `emphasis`
+(push / normal / quiet). Markets without `autoSwitch` keep the as-picked flow
+below unchanged (drone stays "Popular" there, twilight is still "Twilight"
+billed once).
+
+Validator: `validateMarket` in `scripts/pricing-menu.test.mts` runs on every
+market (package cheaper than its parts, reachable from its own contents, no
+removal that raises the price, Showcase above 3D + floor plan). California is
+clean; the known problems elsewhere are pinned so a new one fails the test:
+Portland's Showcase ($499) costs more than its parts ($474) and Launch + 3D
+($449) beats it; Coast's Photos + Drone and Launch equal their parts.
+
+Everywhere else (not Sacramento / Southern California): drone on the Social
+Package +$99, Zillow 3D tour +$50, listing reel +$99, twilight and virtual
+staging $25 per image, printed flyers $99 for 100
 then +$25 per 50 (100/150/200/250/300 = $99/$124/$149/$174/$199;
 `flyersPrice`), "Homes over 3,000 sq ft: +$50 per additional 1,000 sq ft." in
 Portland, Sacramento, Southern California and Coast. An add-on a package
@@ -486,13 +540,17 @@ flow a pre-checked $0 add-on (`socialKit`) the agent can uncheck (unchecked =
 offered again as a free add-on on the booking's page). Regional isn't in the
 spec; it has always priced like Local and got Local's ladder.
 
-Featured vs quoted (Lukas, 2026-12-29): in the subcontracted markets the Social
-Package is featured, but texts keep quoting the cheap entry offer (Sacramento
-$329, not $379), so `featured` never sets a texted price. Sacramento /
-Southern California Launch is $379 so Launch + listing reel equals Social +
-drone ($478, the same four things).
+Featured vs quoted (Lukas, 2026-12-29): in Portland and Coast the Social
+Package is featured, but texts keep quoting the cheap entry offer, so
+`featured` never sets a texted price. In Sacramento / Southern California both
+flags point at the Listing Kit. (Before the three-package switch the same day,
+Sacramento / Southern California had Photos + Drone $329 quoted, Launch $379
+and Social $379 featured, drone +$70, photos $259.) Live texts were audited
+before the switch: no enabled template, variant or part uses
+`{{packagePrice}}`, `{{dronePrice}}` or `{{photoPrice}}`; the Samples email's
+`{{priceMenu}}` renders the new ladder.
 
-Booking pricing is **as picked** (`quoteBooking`): the chosen package plus
+Outside the auto-switch markets, booking pricing is **as picked** (`quoteBooking`): the chosen package plus
 each checked add-on at its price on that package, so the tiles, the price bar
 and the line items agree. `upsellFor` suggests one package only when it covers
 everything picked: adding something for at most +$150, or the same and more
@@ -506,7 +564,8 @@ Template placeholders from the send's market (`marketMessageContext` in
 `src/lib/areaPhrase.ts`, the 6th argument of `renderMessageBody`):
 `{{photoPrice}}`, `{{dronePrice}}`, `{{videoPrice}}`, `{{zillow3dPrice}}`,
 `{{packagePrice}}` (the `quoted` package, else the featured, else the
-cheapest: Local/Regional/Portland $399, Sacramento/SoCal $329, Coast $349),
+cheapest: Local/Regional/Portland $399, Sacramento/SoCal $299 (Listing Kit,
+no drone; was $329 Photos + Drone until 2026-12-29), Coast $349),
 `{{bundlePrice}}` (the Signature
 package; $0 where there's none, so don't use it outside Local/Portland) and
 `{{priceMenu}}` (`priceMenuText`: the whole ladder, the free social kit and

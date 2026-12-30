@@ -16,7 +16,7 @@ import { flyerTiers } from "@/lib/bookingMenu";
 import { inArea, type ShooterMarket } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { templateForLinkArea } from "@/lib/pageFacts";
-import { resolveMenu, SERVICE_LABELS, SOCIAL_KIT, type ResolvedMenu } from "@/lib/pricingMenu";
+import { checklistServices, resolveMenu, SERVICE_LABELS, SERVICE_SHORT_LABELS, SOCIAL_KIT, type ResolvedMenu } from "@/lib/pricingMenu";
 import { INSTAGRAM_URL } from "@/lib/siteUrls";
 
 // Same brand pairing as the main site and the client gallery: Noto Serif for
@@ -179,7 +179,18 @@ export async function AgentPageView({
         <section id="pricing" data-section="pricing" className="px-4 pt-[clamp(44px,6vw,64px)]">
           <div className="mx-auto max-w-[672px]">
             <h2 className={`${serif} text-center text-[clamp(30px,4vw,40px)] font-bold tracking-[-0.02em]`}>Pricing</h2>
-            {menu ? (
+            {menu?.autoSwitch ? (
+              <>
+                <AutoMenuPricing menu={menu} />
+                {menu.notes.length > 0 && (
+                  <div className="mt-4 space-y-1 px-1 text-xs leading-snug text-[#181A1C]/60">
+                    {menu.notes.map((n) => (
+                      <p key={n}>{n}</p>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : menu ? (
               <>
                 <MenuPricing menu={menu} />
                 <div className="mt-6 border-t border-[#181A1C]/15">
@@ -704,6 +715,107 @@ function MenuPricing({ menu }: { menu: ResolvedMenu }) {
           </div>
         </>
       )}
+    </>
+  );
+}
+
+/**
+ * Pricing for an autoSwitch market (2026-12-29 California): the package cards
+ * as a comparison table (the same checklist rows on each, missing ones greyed
+ * and struck, the social kit free), then the add-ons in the market's order,
+ * split "Most listings add" / "Also available". Same layout as the booking flow.
+ */
+function AutoMenuPricing({ menu }: { menu: ResolvedMenu }) {
+  const perks = ["Edited by hand, not AI", "Next morning turnaround"];
+  const rows = checklistServices(menu.packages);
+  const hasPhotosOnly = menu.packages.some((p) => p.includes.length === 1);
+  const main = menu.addOns.filter((a) => a.group !== "more");
+  const more = menu.addOns.filter((a) => a.group === "more");
+  const addOnPriceText = (a: ResolvedMenu["addOns"][number]) =>
+    a.key === "flyers" ? `from ${formatPrice(a.price)}` : a.unit === "per image" ? `${formatPrice(a.price, true)} per image` : formatPrice(a.price, true);
+  const addOnList = (title: string, list: ResolvedMenu["addOns"], quiet: boolean) =>
+    list.length > 0 && (
+      <>
+        <p className="mt-6 text-xs font-semibold uppercase tracking-[0.16em] text-[#181A1C]/62">{title}</p>
+        <div className="mt-1 border-t border-[#181A1C]/15">
+          {list.map((a) => (
+            <div key={a.key} className="flex items-baseline justify-between gap-4 border-b border-[#181A1C]/15 px-1 py-3.5">
+              <p className={`text-[16px] ${quiet ? "" : "font-semibold"}`}>
+                {a.name}
+                {a.popular && !quiet && (
+                  <span className="ml-2 bg-[#F9F4F1] px-1.5 py-0.5 align-middle text-[10px] font-bold uppercase tracking-[0.14em] text-[#995000]">Popular</span>
+                )}
+              </p>
+              <p className={`whitespace-nowrap ${quiet ? "text-[16px] text-[#181A1C]/70" : "font-[family-name:var(--font-portfolio-serif)] text-[20px] font-bold leading-none"}`}>
+                {addOnPriceText(a)}
+              </p>
+            </div>
+          ))}
+        </div>
+      </>
+    );
+  return (
+    <>
+      <ul className="mt-4 flex flex-wrap justify-center gap-x-6 gap-y-1 text-[clamp(15px,1.8vw,17px)] font-semibold text-[#995000]">
+        {perks.map((p) => (
+          <li key={p} className="flex items-center gap-2">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#D67F1F]" aria-hidden />
+            {p}
+          </li>
+        ))}
+      </ul>
+      <div className={`mt-[clamp(28px,4vw,40px)] grid gap-x-3 gap-y-6 ${menu.packages.length >= 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+        {menu.packages.map((p) => (
+          <div
+            key={p.key}
+            className={`relative flex flex-col px-4 pb-5 ${p.featured ? "border-2 border-[#D67F1F] pt-7" : "border border-[#181A1C]/15 pt-5"}`}
+          >
+            {p.featured && (
+              <span className="absolute -top-3.5 left-4 bg-[#D67F1F] px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-white">Best value</span>
+            )}
+            <p className="text-[clamp(18px,2.1vw,21px)] font-semibold leading-tight">{p.name}</p>
+            <p
+              className={`mt-2 font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[clamp(30px,3.6vw,34px)] font-bold leading-none ${p.featured ? "text-[#D67F1F]" : ""}`}
+            >
+              {formatPrice(p.price)}
+            </p>
+            {p.partsTotal > p.price && (
+              <p className="mt-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-[#995000]">Save {formatPrice(p.partsTotal - p.price)} vs. à la carte</p>
+            )}
+            <ul className="mt-3 space-y-1 text-[15px] leading-snug">
+              {rows.map((s) => {
+                const has = p.includes.includes(s);
+                return (
+                  <li key={s} className={`flex gap-2 ${has ? "text-[#181A1C]/85" : "text-[#181A1C]/35 line-through"}`}>
+                    <span className={`w-3 shrink-0 text-center ${has ? "text-[#D67F1F]" : ""}`} aria-hidden>
+                      {has ? "✓" : "–"}
+                    </span>
+                    <span>
+                      {SERVICE_SHORT_LABELS[s]}
+                      {!has && <span className="sr-only"> (not included)</span>}
+                    </span>
+                  </li>
+                );
+              })}
+              <li className="flex gap-2 text-[#181A1C]/70">
+                <span className="w-3 shrink-0 text-center" aria-hidden>
+                  &#127873;
+                </span>
+                {SOCIAL_KIT.name} (free)
+              </li>
+            </ul>
+          </div>
+        ))}
+      </div>
+      {!hasPhotosOnly && (
+        <div className="mt-5 flex items-baseline justify-between gap-4 border-b border-[#181A1C]/15 px-1 pb-4">
+          <p className="text-[16px] font-semibold">Photos only</p>
+          <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[22px] font-bold leading-none">{formatPrice(menu.photos)}</p>
+        </div>
+      )}
+      {addOnList("Most listings add", main, false)}
+      {addOnList("Also available", more, true)}
+      <p className="mt-5 px-1 text-sm text-[#181A1C]/70">Pick à la carte and we&apos;ll always bill the lowest package price.</p>
     </>
   );
 }

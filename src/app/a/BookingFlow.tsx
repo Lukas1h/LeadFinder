@@ -6,14 +6,29 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, CheckCircle2, Gift, Loader2, X } from "lucide-react";
 import {
   addOnPriceFor,
+  addOnRows,
   addOnsForPackage,
+  bestQuote,
   BOOKING_CALENDAR_DAYS,
   bookingToMenuService,
   DEFAULT_FLYER_QUANTITY,
+  emptyPick,
+  normalizePick,
+  offeredBookingServices,
+  packageChecklist,
+  packagePick,
+  packageStrip,
+  PER_IMAGE_COUNTS,
   PREFERRED_TIMES,
   quoteBooking,
+  switchNote,
+  togglePick,
   upsellFor,
+  type AddOnRow,
+  type BookingAddOnKey,
+  type BookingAddOnOption,
   type BookingMenu,
+  type BookingPick,
   type BookingService,
   type PreferredTime,
 } from "@/lib/bookingMenu";
@@ -84,6 +99,10 @@ export function BookingFlow({
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ address?: string; name?: string; phone?: string; email?: string }>({});
   const [done, setDone] = useState<Done | null>(null);
+  // autoSwitch markets (2026-12-29 California): what they want, package-free; the cheapest package is derived.
+  const [pick, setPick] = useState<BookingPick | null>(null);
+  const [switchMsg, setSwitchMsg] = useState<{ key: string; text: string } | null>(null);
+  const switchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
 
   const cardRef = useRef<HTMLDivElement>(null);
@@ -114,6 +133,29 @@ export function BookingFlow({
   const quote = menu && pkg ? quoteBooking(menu, pkg.key, chosenAddOns, flyerQuantity) : null;
   const upsell = menu && pkg ? upsellFor(menu, pkg.key, chosenAddOns, flyerQuantity) : null;
   const shownArea = menu?.area || area;
+  const auto = menu?.autoSwitch === true && pick !== null;
+  const dq = auto && menu && pick ? bestQuote(menu, pick) : null;
+
+  const showSwitch = (key: string, text: string | null) => {
+    if (switchTimer.current) clearTimeout(switchTimer.current);
+    setSwitchMsg(text ? { key, text } : null);
+    if (text) switchTimer.current = setTimeout(() => setSwitchMsg(null), 4000);
+  };
+  useEffect(() => () => {
+    if (switchTimer.current) clearTimeout(switchTimer.current);
+  }, []);
+
+  const toggleAuto = (key: BookingAddOnKey, on: boolean) => {
+    if (!menu || !pick) return;
+    const after = togglePick(pick, key, on);
+    showSwitch(key, switchNote(menu, pick, after));
+    setPick(normalizePick(menu, after));
+  };
+  const choosePick = (key: string) => {
+    if (!menu || !pick) return;
+    showSwitch(key, null);
+    setPick(normalizePick(menu, packagePick(menu, pick, key)));
+  };
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -174,6 +216,26 @@ export function BookingFlow({
       const m = data.menu;
       setMenu(m);
       setMenuFor(typed);
+      if (m.autoSwitch) {
+        // Keep what they picked that this market offers, else start on the featured package.
+        const has = new Set<string>(m.addOns.map((x) => x.key));
+        const offered = new Set(offeredBookingServices(m.prices));
+        const base = emptyPick(m);
+        const next: BookingPick = pick
+          ? {
+              services: pick.services.filter((s) => s === "photos" || offered.has(s)),
+              twilight: has.has("twilight") ? pick.twilight : 0,
+              staging: has.has("staging") ? pick.staging : 0,
+              flyers: has.has("flyers") ? pick.flyers : 0,
+              socialKit: base.socialKit && pick.socialKit,
+            }
+          : packagePick(m, base, (m.packages.find((x) => x.featured) ?? m.packages[0])?.key ?? "photos");
+        setPick(normalizePick(m, next));
+        setSwitchMsg(null);
+        go(1);
+        return;
+      }
+      setPick(null);
       // Keep their pick when the new market sells it, else the featured one.
       const keep = m.packages.find((x) => x.key === packageKey);
       const start = keep ?? m.packages.find((x) => x.featured) ?? m.packages.find((x) => x.key === "photos") ?? m.packages[0];
@@ -198,6 +260,22 @@ export function BookingFlow({
    */
   const submit = async (form: HTMLFormElement) => {
     if (submitting || !pkg) return;
+    const autoBody =
+      auto && dq && pick
+        ? {
+            packageKey: dq.packageKey,
+            addOns: [
+              ...pick.services.filter((s) => s !== "photos"),
+              ...(pick.twilight > 0 ? ["twilight"] : []),
+              ...(pick.staging > 0 ? ["staging"] : []),
+              ...(pick.flyers > 0 ? ["flyers"] : []),
+              ...(pick.socialKit ? ["socialKit"] : []),
+            ],
+            flyerQuantity: pick.flyers || DEFAULT_FLYER_QUANTITY,
+            twilightCount: pick.twilight,
+            stagingCount: pick.staging,
+          }
+        : null;
     const formData = new FormData(form);
     const value = (key: string) => String(formData.get(key) ?? "").trim();
     const typedAddress = agent ? address.trim() : value("address").slice(0, 300);
@@ -236,6 +314,7 @@ export function BookingFlow({
           addOns: chosenAddOns,
           dates: flexible ? [] : dates,
           flyerQuantity,
+          ...autoBody,
           preferredTime: time,
           name: typedName,
           phone: typedPhone,
@@ -253,7 +332,7 @@ export function BookingFlow({
         setDone({
           firstName: data.firstName,
           items: data.items ?? [],
-          included: quote?.included ?? [],
+          included: (dq ?? quote)?.included ?? [],
           bookingId: data.bookingId,
           address: typedAddress,
           when: flexible || dates.length === 0 ? "Flexible" : `${days} · ${timeOption.key === "any" ? "any time" : timeOption.label.toLowerCase()}`,
@@ -367,7 +446,7 @@ export function BookingFlow({
         </div>
       </div>
 
-      <div className="overflow-hidden transition-[height] duration-300 ease-out" style={height ? { height } : undefined}>
+      <div className={cn(auto ? "overflow-clip" : "overflow-hidden", "transition-[height] duration-300 ease-out")} style={height ? { height } : undefined}>
         <div ref={trackRef} className="flex items-start transition-transform duration-300 ease-out" style={{ transform: `translateX(-${step * 100}%)` }}>
           {/* 1: address */}
           <form
@@ -403,160 +482,194 @@ export function BookingFlow({
           </form>
 
           {/* 2: package */}
-          <div className={pane} inert={step !== 1}>
-            {heading(1, "Pick a package")}
-            {shownArea && <p className={hint}>Prices for {shownArea}</p>}
-            <div className="mt-5 space-y-2.5">
-              {menu?.packages.map((x) => {
-                const on = pkg?.key === x.key;
-                const save = x.partsTotal - x.price;
-                return (
-                  <button
-                    key={x.key}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => choosePackage(x.key)}
-                    className={cn(
-                      "w-full rounded-lg border bg-background p-3.5 text-left transition-colors",
-                      on ? "border-foreground ring-1 ring-foreground" : "hover:bg-accent/50",
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{x.name}</span>
-                          {x.featured && (
-                            <span className="rounded-full bg-foreground px-2 py-0.5 text-[11px] font-medium text-background">Most booked</span>
-                          )}
-                        </div>
-                        {x.tagline && <p className="mt-0.5 text-sm text-muted-foreground">{x.tagline}</p>}
-                      </div>
-                      <div className="shrink-0 text-right">
-                        <div className="font-semibold tabular-nums">{money(x.price)}</div>
-                        {save > 0 && <div className="text-xs font-medium text-emerald-700">Save {money(save)}</div>}
-                      </div>
-                    </div>
-                    <div className="mt-2.5 flex flex-wrap gap-1">
-                      {x.includes.map((s) => (
-                        <span key={s} className="rounded-md border bg-muted/50 px-1.5 py-0.5 text-xs text-muted-foreground">
-                          {serviceLabel(s)}
-                        </span>
-                      ))}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            {menu && menu.notes.length > 0 && (
-              <ul className="mt-4 space-y-1 text-xs text-muted-foreground">
-                {menu.notes.map((n) => (
-                  <li key={n}>{n}</li>
-                ))}
-              </ul>
-            )}
-            <Button type="button" onClick={() => go(2)} className={primary}>
-              Next
-            </Button>
-          </div>
-
-          {/* 3: add-ons */}
-          <div className={pane} inert={step !== 2}>
-            {heading(2, "Add anything?")}
-            <p className={hint}>Optional. You can always add more later.</p>
-            {upsell && (
-              <div className="mt-5 flex flex-col gap-3 rounded-lg border border-dashed bg-muted/40 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm">
-                  {upsell.extra > 0 ? (
-                    <>
-                      Upgrade to <span className="font-medium">{upsell.name}</span> for +{money(upsell.extra)}.{" "}
-                      <span className="text-muted-foreground">Adds {upsell.adds.join(", ")}.</span>
-                    </>
-                  ) : (
-                    <>
-                      Switch to <span className="font-medium">{upsell.name}</span> and save {money(-upsell.extra)}.
-                      {upsell.adds.length > 0 && (
-                        <span className="text-muted-foreground"> Adds {upsell.adds.join(", ")}.</span>
-                      )}
-                    </>
-                  )}
-                </p>
-                <Button type="button" variant="outline" size="sm" className="h-8 shrink-0" onClick={() => choosePackage(upsell.packageKey)}>
-                  Switch
-                </Button>
-              </div>
-            )}
-            <div className="mt-4 space-y-2">
-              {visibleAddOns.length === 0 && (
-                <p className="rounded-lg border bg-muted/30 p-3.5 text-sm text-muted-foreground">Your package already has everything we offer here.</p>
-              )}
-              {visibleAddOns.map((x) => {
-                const on = chosenAddOns.includes(x.key);
-                const qtys = x.key === "flyers" ? (x.quantities ?? []) : [];
-                const amount = menu && pkg ? addOnPriceFor(menu, pkg.key, x.key, flyerQuantity) : x.price;
-                const fromAmount = menu && pkg ? addOnPriceFor(menu, pkg.key, x.key, DEFAULT_FLYER_QUANTITY) : x.price;
-                const price =
-                  x.free || x.key === "socialKit"
-                    ? "Free"
-                    : x.key === "flyers"
-                      ? on
-                        ? `+${money(amount)}`
-                        : `from ${money(fromAmount)}`
-                      : x.unit
-                        ? `+${money(amount)} ${x.unit}`
-                        : `+${money(amount)}`;
-                return (
-                  <div
-                    key={x.key}
-                    className={cn(
-                      "rounded-lg border bg-background transition-colors",
-                      on ? "border-foreground/40 bg-accent/40" : "hover:bg-accent/50",
-                    )}
-                  >
-                    <label className="flex cursor-pointer items-center gap-3 p-3.5">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-medium">{x.name}</span>
-                          {x.popular && <span className="rounded-full border px-1.5 py-px text-[10px] font-medium text-muted-foreground">Popular</span>}
-                        </div>
-                        {x.note && <p className="mt-0.5 text-xs text-muted-foreground">{x.note}</p>}
-                      </div>
-                      <span className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">{price}</span>
-                      <Switch
-                        checked={on}
-                        onCheckedChange={(v) => setAddOns((cur) => (v ? [...cur.filter((k) => k !== x.key), x.key] : cur.filter((k) => k !== x.key)))}
-                      />
-                    </label>
-                    {on && qtys.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3.5" role="group" aria-label="How many flyers">
-                        {qtys.map((t) => (
-                          <button
-                            key={t.quantity}
-                            type="button"
-                            aria-pressed={flyerQuantity === t.quantity}
-                            onClick={() => setFlyerQuantity(t.quantity)}
-                            className={cn(
-                              "rounded-md border px-2.5 py-1 text-xs tabular-nums transition-colors",
-                              flyerQuantity === t.quantity ? "border-foreground bg-foreground text-background" : "bg-background hover:bg-accent/50",
-                            )}
-                          >
-                            {t.quantity} · {money(t.price)}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mt-6 grid grid-cols-[auto_1fr] gap-2">
-              <Button type="button" variant="ghost" className="h-11 px-4 text-base text-muted-foreground" onClick={() => go(3)}>
-                Skip
-              </Button>
-              <Button type="button" className="h-11 text-base" onClick={() => go(3)}>
+          {auto && menu && pick && dq ? (
+            <div className={pane} inert={step !== 1}>
+              {heading(1, "Pick a package")}
+              {shownArea && <p className={hint}>Prices for {shownArea}</p>}
+              <AutoPackages menu={menu} current={dq.packageKey} onPick={choosePick} />
+              <Button type="button" onClick={() => go(2)} className={primary}>
                 Next
               </Button>
             </div>
-          </div>
+          ) : (
+            <div className={pane} inert={step !== 1}>
+              {heading(1, "Pick a package")}
+              {shownArea && <p className={hint}>Prices for {shownArea}</p>}
+              <div className="mt-5 space-y-2.5">
+                {menu?.packages.map((x) => {
+                  const on = pkg?.key === x.key;
+                  const save = x.partsTotal - x.price;
+                  return (
+                    <button
+                      key={x.key}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => choosePackage(x.key)}
+                      className={cn(
+                        "w-full rounded-lg border bg-background p-3.5 text-left transition-colors",
+                        on ? "border-foreground ring-1 ring-foreground" : "hover:bg-accent/50",
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium">{x.name}</span>
+                            {x.featured && (
+                              <span className="rounded-full bg-foreground px-2 py-0.5 text-[11px] font-medium text-background">Most booked</span>
+                            )}
+                          </div>
+                          {x.tagline && <p className="mt-0.5 text-sm text-muted-foreground">{x.tagline}</p>}
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <div className="font-semibold tabular-nums">{money(x.price)}</div>
+                          {save > 0 && <div className="text-xs font-medium text-emerald-700">Save {money(save)}</div>}
+                        </div>
+                      </div>
+                      <div className="mt-2.5 flex flex-wrap gap-1">
+                        {x.includes.map((s) => (
+                          <span key={s} className="rounded-md border bg-muted/50 px-1.5 py-0.5 text-xs text-muted-foreground">
+                            {serviceLabel(s)}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              {menu && menu.notes.length > 0 && (
+                <ul className="mt-4 space-y-1 text-xs text-muted-foreground">
+                  {menu.notes.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              )}
+              <Button type="button" onClick={() => go(2)} className={primary}>
+                Next
+              </Button>
+            </div>
+          )}
+
+          {/* 3: add-ons */}
+          {auto && menu && pick && dq ? (
+            <div className={pane} inert={step !== 2}>
+              <AutoAddOns
+                menu={menu}
+                pick={pick}
+                quote={dq}
+                note={switchMsg}
+                heading={heading(2, "Add anything?")}
+                onToggle={toggleAuto}
+                onPackage={choosePick}
+                onPick={setPick}
+              />
+              <div className="mt-6 grid grid-cols-[auto_1fr] gap-2">
+                <Button type="button" variant="ghost" className="h-11 px-4 text-base text-muted-foreground" onClick={() => go(3)}>
+                  Skip
+                </Button>
+                <Button type="button" className="h-11 text-base" onClick={() => go(3)}>
+                  Next
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className={pane} inert={step !== 2}>
+              {heading(2, "Add anything?")}
+              <p className={hint}>Optional. You can always add more later.</p>
+              {upsell && (
+                <div className="mt-5 flex flex-col gap-3 rounded-lg border border-dashed bg-muted/40 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-sm">
+                    {upsell.extra > 0 ? (
+                      <>
+                        Upgrade to <span className="font-medium">{upsell.name}</span> for +{money(upsell.extra)}.{" "}
+                        <span className="text-muted-foreground">Adds {upsell.adds.join(", ")}.</span>
+                      </>
+                    ) : (
+                      <>
+                        Switch to <span className="font-medium">{upsell.name}</span> and save {money(-upsell.extra)}.
+                        {upsell.adds.length > 0 && (
+                          <span className="text-muted-foreground"> Adds {upsell.adds.join(", ")}.</span>
+                        )}
+                      </>
+                    )}
+                  </p>
+                  <Button type="button" variant="outline" size="sm" className="h-8 shrink-0" onClick={() => choosePackage(upsell.packageKey)}>
+                    Switch
+                  </Button>
+                </div>
+              )}
+              <div className="mt-4 space-y-2">
+                {visibleAddOns.length === 0 && (
+                  <p className="rounded-lg border bg-muted/30 p-3.5 text-sm text-muted-foreground">Your package already has everything we offer here.</p>
+                )}
+                {visibleAddOns.map((x) => {
+                  const on = chosenAddOns.includes(x.key);
+                  const qtys = x.key === "flyers" ? (x.quantities ?? []) : [];
+                  const amount = menu && pkg ? addOnPriceFor(menu, pkg.key, x.key, flyerQuantity) : x.price;
+                  const fromAmount = menu && pkg ? addOnPriceFor(menu, pkg.key, x.key, DEFAULT_FLYER_QUANTITY) : x.price;
+                  const price =
+                    x.free || x.key === "socialKit"
+                      ? "Free"
+                      : x.key === "flyers"
+                        ? on
+                          ? `+${money(amount)}`
+                          : `from ${money(fromAmount)}`
+                        : x.unit
+                          ? `+${money(amount)} ${x.unit}`
+                          : `+${money(amount)}`;
+                  return (
+                    <div
+                      key={x.key}
+                      className={cn(
+                        "rounded-lg border bg-background transition-colors",
+                        on ? "border-foreground/40 bg-accent/40" : "hover:bg-accent/50",
+                      )}
+                    >
+                      <label className="flex cursor-pointer items-center gap-3 p-3.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium">{x.name}</span>
+                            {x.popular && <span className="rounded-full border px-1.5 py-px text-[10px] font-medium text-muted-foreground">Popular</span>}
+                          </div>
+                          {x.note && <p className="mt-0.5 text-xs text-muted-foreground">{x.note}</p>}
+                        </div>
+                        <span className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">{price}</span>
+                        <Switch
+                          checked={on}
+                          onCheckedChange={(v) => setAddOns((cur) => (v ? [...cur.filter((k) => k !== x.key), x.key] : cur.filter((k) => k !== x.key)))}
+                        />
+                      </label>
+                      {on && qtys.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3.5" role="group" aria-label="How many flyers">
+                          {qtys.map((t) => (
+                            <button
+                              key={t.quantity}
+                              type="button"
+                              aria-pressed={flyerQuantity === t.quantity}
+                              onClick={() => setFlyerQuantity(t.quantity)}
+                              className={cn(
+                                "rounded-md border px-2.5 py-1 text-xs tabular-nums transition-colors",
+                                flyerQuantity === t.quantity ? "border-foreground bg-foreground text-background" : "bg-background hover:bg-accent/50",
+                              )}
+                            >
+                              {t.quantity} · {money(t.price)}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-6 grid grid-cols-[auto_1fr] gap-2">
+                <Button type="button" variant="ghost" className="h-11 px-4 text-base text-muted-foreground" onClick={() => go(3)}>
+                  Skip
+                </Button>
+                <Button type="button" className="h-11 text-base" onClick={() => go(3)}>
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
 
           {/* 4: when */}
           <div className={pane} inert={step !== 3}>
@@ -761,7 +874,9 @@ export function BookingFlow({
         </div>
       </div>
 
-      {quote && step >= 1 && (
+      {auto && dq && pick && menu && step >= 1 ? (
+        <AutoPriceBar menu={menu} pick={pick} quote={dq} />
+      ) : quote && step >= 1 && (
         <details className="group sticky bottom-0 rounded-b-xl border-t bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/80">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-7 [&::-webkit-details-marker]:hidden">
             <span className="min-w-0 truncate text-sm text-muted-foreground">
@@ -800,6 +915,317 @@ export function BookingFlow({
         </details>
       )}
     </div>
+  );
+}
+
+/* ---------- autoSwitch markets (2026-12-29 California): derived pricing ---------- */
+
+type DQ = ReturnType<typeof bestQuote>;
+
+/** Pane 2: the packages as a comparison table (same checklist rows on every card). */
+function AutoPackages({ menu, current, onPick }: { menu: BookingMenu; current: string; onPick: (key: string) => void }) {
+  const rows = packageChecklist(menu);
+  return (
+    <>
+      <div className="mt-5 space-y-2.5">
+        {menu.packages.map((x) => {
+          const on = current === x.key;
+          const save = x.partsTotal - x.price;
+          return (
+            <button
+              key={x.key}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onPick(x.key)}
+              className={cn(
+                "w-full rounded-lg border bg-background p-3.5 text-left transition-colors",
+                on ? "border-foreground ring-1 ring-foreground" : "hover:bg-accent/50",
+              )}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{x.name}</span>
+                    {x.featured && (
+                      <span className="rounded-full bg-foreground px-2 py-0.5 text-[11px] font-medium text-background">Best value</span>
+                    )}
+                  </div>
+                  {x.tagline && <p className="mt-0.5 text-sm text-muted-foreground">{x.tagline}</p>}
+                </div>
+                <div className="shrink-0 text-right">
+                  <div className="font-semibold tabular-nums">{money(x.price)}</div>
+                  {save > 0 && <div className="text-xs font-medium text-emerald-700">Save {money(save)}</div>}
+                </div>
+              </div>
+              <ul className="mt-2.5 space-y-1 text-sm">
+                {rows.map((s) => {
+                  const has = x.includes.includes(s);
+                  return (
+                    <li key={s} className={cn("flex items-center gap-2", has ? "text-foreground" : "text-muted-foreground/60 line-through")}>
+                      {has ? <Check className="size-3.5 shrink-0 text-emerald-600" /> : <span className="w-3.5 shrink-0 text-center no-underline">–</span>}
+                      {serviceLabel(s)}
+                    </li>
+                  );
+                })}
+                <li className="flex items-center gap-2 text-muted-foreground">
+                  <Gift className="size-3.5 shrink-0" />
+                  Social kit (free)
+                </li>
+              </ul>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-4 text-sm text-muted-foreground">Add anything on the next step. We&apos;ll always bill the lowest price for what you pick.</p>
+    </>
+  );
+}
+
+/** Pane 3: the strip, the social kit, the flyers nudge and the fixed add-on rows with live deltas. */
+function AutoAddOns({
+  menu,
+  pick,
+  quote,
+  note,
+  heading,
+  onToggle,
+  onPackage,
+  onPick,
+}: {
+  menu: BookingMenu;
+  pick: BookingPick;
+  quote: DQ;
+  note: { key: string; text: string } | null;
+  heading: React.ReactNode;
+  onToggle: (key: BookingAddOnKey, on: boolean) => void;
+  onPackage: (key: string) => void;
+  onPick: (pick: BookingPick) => void;
+}) {
+  const strip = packageStrip(menu, quote);
+  const rows = addOnRows(menu, pick);
+  const byKey = new Map(menu.addOns.map((a) => [a.key, a]));
+  const flyers = byKey.get("flyers");
+  const social = byKey.get("socialKit");
+  const main = rows.filter((r) => byKey.get(r.key)?.group !== "more");
+  const more = rows.filter((r) => byKey.get(r.key)?.group === "more");
+
+  const priceText = (r: AddOnRow, x: BookingAddOnOption): string => {
+    if (r.on) {
+      if (x.key === "twilight") return `+${money(x.price * pick.twilight)}`;
+      if (x.key === "staging") return `+${money(x.price * pick.staging)}`;
+      return `+${money(addOnPriceFor(menu, quote.packageKey, x.key, pick.flyers || DEFAULT_FLYER_QUANTITY))}`;
+    }
+    if (x.perImage) return `+${money(x.price)} per image`;
+    const base = `+${money(r.delta)}`;
+    if (!r.switchesTo || x.group === "more") return base;
+    if (r.completes) return `${base} · completes ${r.switchesTo}`;
+    return r.adds.length ? `${base} · ${r.switchesTo}, ${r.adds.join(", ")} included` : `${base} · ${r.switchesTo}`;
+  };
+
+  const row = (r: AddOnRow) => {
+    const x = byKey.get(r.key);
+    if (!x) return null;
+    const quiet = x.group === "more";
+    const count = x.key === "twilight" ? pick.twilight : x.key === "staging" ? pick.staging : 0;
+    return (
+      <div key={r.key} className={cn("rounded-lg border bg-background transition-colors", r.on ? "border-foreground/40 bg-accent/40" : "hover:bg-accent/50")}>
+        <label className={cn("flex min-h-14 items-center gap-3 p-3.5", r.locked ? "cursor-default" : "cursor-pointer")}>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium">{x.name}</span>
+              {x.popular && !quiet && <span className="rounded-full border px-1.5 py-px text-[10px] font-medium text-muted-foreground">Popular</span>}
+            </div>
+            {x.note && <p className="mt-0.5 text-xs text-muted-foreground">{x.note}</p>}
+            {r.locked && <p className="mt-0.5 text-xs text-muted-foreground">Included. Removing it wouldn&apos;t lower your price</p>}
+          </div>
+          {r.included ? (
+            <span
+              className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+              title={!r.locked && r.delta < 0 ? `−${money(-r.delta)}` : undefined}
+            >
+              Included
+            </span>
+          ) : (
+            <span className="max-w-[55%] text-right text-sm text-muted-foreground tabular-nums">{priceText(r, x)}</span>
+          )}
+          <Switch checked={r.on} disabled={r.locked} onCheckedChange={(v) => onToggle(r.key, v)} />
+        </label>
+        {r.on && x.perImage && (
+          <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3.5" role="group" aria-label={`How many images of ${x.name.toLowerCase()}`}>
+            {PER_IMAGE_COUNTS.map((n) => (
+              <button
+                key={n}
+                type="button"
+                aria-pressed={count === n}
+                onClick={() => onPick({ ...pick, [x.key]: n })}
+                className={cn(
+                  "min-w-9 rounded-md border px-2.5 py-1 text-xs tabular-nums transition-colors",
+                  count === n ? "border-foreground bg-foreground text-background" : "bg-background hover:bg-accent/50",
+                )}
+              >
+                {n}
+              </button>
+            ))}
+            <span className="ml-1 text-xs text-muted-foreground">{count === 1 ? "image" : "images"}</span>
+          </div>
+        )}
+        {r.on && x.key === "flyers" && (x.quantities ?? []).length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3.5" role="group" aria-label="How many flyers">
+            {(x.quantities ?? []).map((t) => (
+              <button
+                key={t.quantity}
+                type="button"
+                aria-pressed={pick.flyers === t.quantity}
+                onClick={() => onPick({ ...pick, flyers: t.quantity })}
+                className={cn(
+                  "rounded-md border px-2.5 py-1 text-xs tabular-nums transition-colors",
+                  pick.flyers === t.quantity ? "border-foreground bg-foreground text-background" : "bg-background hover:bg-accent/50",
+                )}
+              >
+                {t.quantity} · {money(t.price)}
+              </button>
+            ))}
+          </div>
+        )}
+        {note?.key === r.key && (
+          <p className="px-3.5 pb-3 text-xs font-medium text-emerald-700 animate-in fade-in" aria-hidden="true">
+            {note.text}
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <div className="sticky top-0 z-10 -mx-5 bg-card/95 px-5 pt-1 pb-3 backdrop-blur sm:-mx-7 sm:px-7">
+        {heading}
+        <div className="mt-2 flex items-center gap-2">
+          <div className="flex h-9 min-w-0 flex-1 rounded-lg border bg-muted/40 p-0.5" role="group" aria-label="Package">
+            {strip.segments.map((g) => (
+              <button
+                key={g.key}
+                type="button"
+                aria-pressed={g.current}
+                onClick={() => onPackage(g.key)}
+                className={cn(
+                  "min-w-0 flex-1 truncate rounded-md px-2 text-xs font-medium transition-colors duration-300",
+                  g.current ? "bg-foreground text-background shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {g.name}
+              </button>
+            ))}
+          </div>
+          {strip.extra && <span className="shrink-0 text-xs text-muted-foreground">{strip.extra}</span>}
+        </div>
+      </div>
+      <p className="sr-only" aria-live="polite">
+        {note?.text ?? ""}
+      </p>
+
+      {flyers && pick.flyers === 0 && (
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-dashed bg-muted/40 p-3.5">
+          <p className="text-sm">
+            Open house coming up? <span className="text-muted-foreground">100 printed flyers, designed and printed, {money(flyers.price)}</span>
+          </p>
+          <Button type="button" variant="outline" size="sm" className="h-8 shrink-0" onClick={() => onToggle("flyers", true)}>
+            Add
+          </Button>
+        </div>
+      )}
+
+      {social && (
+        <label className="mt-3 flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border bg-background p-3.5">
+          <Gift className="size-4 shrink-0 text-emerald-600" />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-medium">Social kit, free with every package</div>
+            <p className="mt-0.5 text-xs text-muted-foreground">{social.note}</p>
+          </div>
+          <Switch checked={pick.socialKit} onCheckedChange={(v) => onPick({ ...pick, socialKit: v })} />
+        </label>
+      )}
+
+      {main.length > 0 && (
+        <>
+          <p className="mt-5 text-xs font-medium tracking-wide text-muted-foreground uppercase">Most listings add</p>
+          <div className="mt-2 space-y-2">{main.map(row)}</div>
+        </>
+      )}
+      {more.length > 0 && (
+        <>
+          <p className="mt-5 text-xs font-medium tracking-wide text-muted-foreground uppercase">Also available</p>
+          <div className="mt-2 space-y-2">{more.map(row)}</div>
+        </>
+      )}
+    </>
+  );
+}
+
+/** The sticky price bar: package + extras and total (with the savings chip), details on open. */
+function AutoPriceBar({ menu, pick, quote }: { menu: BookingMenu; pick: BookingPick; quote: DQ }) {
+  const extras = [
+    ...(pick.flyers > 0 ? [`flyers (${pick.flyers})`] : []),
+    ...(pick.twilight > 0 ? [`twilight (${pick.twilight})`] : []),
+    ...(pick.staging > 0 ? [`staging (${pick.staging})`] : []),
+  ];
+  const summary = [quote.packageName, ...extras].join(" + ");
+  return (
+    <details className="group sticky bottom-0 rounded-b-xl border-t bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/80">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-7 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 truncate text-sm text-muted-foreground">{summary}</span>
+        <span className="flex shrink-0 items-center gap-2 text-sm font-semibold tabular-nums">
+          {quote.savings > 0 && (
+            <span
+              key={quote.savings}
+              className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 animate-in fade-in zoom-in-95 duration-500 dark:bg-emerald-950 dark:text-emerald-300"
+            >
+              You save {money(quote.savings)}
+            </span>
+          )}
+          {money(quote.total)}
+          <span className="text-xs font-normal text-muted-foreground group-open:hidden">Details</span>
+          <span className="hidden text-xs font-normal text-muted-foreground group-open:inline">Hide</span>
+        </span>
+      </summary>
+      <ul className="space-y-1.5 px-5 pb-4 text-sm sm:px-7">
+        {quote.lines.map((l, i) => (
+          <li key={i} className="flex justify-between gap-3">
+            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+              <Check className="size-3.5 shrink-0" />
+              <span className="truncate">{l.description}</span>
+            </span>
+            <span className="tabular-nums">{money(l.amount)}</span>
+          </li>
+        ))}
+        {quote.included.map((l) => (
+          <li key={l.name} className="flex justify-between gap-3">
+            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+              <Gift className="size-3.5 shrink-0" />
+              <span className="truncate">{l.name}</span>
+            </span>
+            <span className="text-emerald-700">Free</span>
+          </li>
+        ))}
+        {quote.savings > 0 && (
+          <li className="flex justify-between gap-3 pl-5 text-xs text-muted-foreground">
+            <span>Package savings vs. à la carte</span>
+            <span className="tabular-nums">−{money(quote.savings)}</span>
+          </li>
+        )}
+        <li className="flex justify-between gap-3 border-t pt-1.5 font-medium">
+          <span>Total</span>
+          <span className="tabular-nums">{money(quote.total)}</span>
+        </li>
+        {menu.notes.length > 0 && (
+          <li className="space-y-0.5 pt-1 text-xs text-muted-foreground">
+            {menu.notes.map((n) => (
+              <p key={n}>{n}</p>
+            ))}
+          </li>
+        )}
+      </ul>
+    </details>
   );
 }
 

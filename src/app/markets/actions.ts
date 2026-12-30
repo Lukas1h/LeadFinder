@@ -471,7 +471,15 @@ export async function updateMarketDetail(key: string, patch: MarketPatch): Promi
         areaSlug: p.areaSlug === undefined ? undefined : text(p.areaSlug),
         areaPage: p.areaPage === undefined ? undefined : p.areaPage,
         pricingTemplate: p.pricingTemplate,
-        prices: p.prices === undefined ? undefined : cleanPortfolioPrices(p.prices as Partial<PortfolioPrices>),
+        prices:
+          p.prices === undefined
+            ? undefined
+            : cleanPortfolioPrices({
+                // The editor doesn't show showcase (no surface reads it yet), so
+                // keep any stored override when a save omits it.
+                ...(typeof row.prices?.showcase === "number" ? { showcase: row.prices.showcase } : {}),
+                ...(p.prices as Partial<PortfolioPrices>),
+              }),
         phone: phoneOf(p.phone),
         websitePhone: phoneOf(p.websitePhone),
         jobsPerWeek: p.jobsPerWeek,

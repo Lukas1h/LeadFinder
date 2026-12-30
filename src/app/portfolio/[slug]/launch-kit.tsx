@@ -93,6 +93,17 @@ export async function LaunchKitView({
   const headline = headlinePkg
     ? { name: headlinePkg.name, price: headlinePkg.price, includes: headlinePkg.includes.map((s) => KIT_INCLUDES[s]) }
     : { name: "Photos", price: prices.photo, includes: [KIT_INCLUDES.photos] };
+  // autoSwitch markets (2026-12-29): the lines under the headline follow the add-on order; the drone is
+  // offered as the cheapest package that has the headline's items plus drone ("Add drone: Complete Kit $379").
+  const autoLines: string[] = [];
+  if (menu?.autoSwitch) {
+    const want = new Set<MenuService>([...(headlinePkg?.includes ?? ["photos"]), "drone"]);
+    const droneKit = menu.packages.find((p) => p.key !== headlinePkg?.key && [...want].every((s) => p.includes.includes(s)));
+    for (const a of menu.addOns) {
+      if (a.key === "flyers") autoLines.push(`Printed flyers from ${formatPrice(a.price)}`);
+      else if (a.key === "drone" && droneKit) autoLines.push(`Add drone: ${droneKit.name} ${formatPrice(droneKit.price)}`);
+    }
+  }
   const PHONE = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website: false, market, markets: mk });
   const bookHref = `/book?p=${encodeURIComponent(slug)}`;
   const vcardHref = `${apiBase}/vcard`;
@@ -238,14 +249,24 @@ export async function LaunchKitView({
             <p className="mt-1.5 text-[15px] font-semibold">
               {SOCIAL_KIT.name}: {SOCIAL_KIT.note}. Free.
             </p>
-            <div className="mt-6 space-y-1.5 border-t border-[#181A1C]/12 pt-5 text-[14px] text-[#181A1C]/70">
-              {prices.reel > 0 && (
-                <p>
-                  {SERVICE_SHORT_LABELS.reel} +{formatPrice(prices.reel)}
-                </p>
-              )}
-              {prices.flyers > 0 && <p>Printed flyers from {formatPrice(prices.flyers)}</p>}
-            </div>
+            {menu?.autoSwitch ? (
+              autoLines.length > 0 && (
+                <div className="mt-6 space-y-1.5 border-t border-[#181A1C]/12 pt-5 text-[14px] text-[#181A1C]/70">
+                  {autoLines.map((t) => (
+                    <p key={t}>{t}</p>
+                  ))}
+                </div>
+              )
+            ) : (
+              <div className="mt-6 space-y-1.5 border-t border-[#181A1C]/12 pt-5 text-[14px] text-[#181A1C]/70">
+                {prices.reel > 0 && (
+                  <p>
+                    {SERVICE_SHORT_LABELS.reel} +{formatPrice(prices.reel)}
+                  </p>
+                )}
+                {prices.flyers > 0 && <p>Printed flyers from {formatPrice(prices.flyers)}</p>}
+              </div>
+            )}
             <div className="mt-7 flex flex-col gap-3">
               <a href={bookHref} data-track="book_shoot" data-track-detail="pricing" className={btnDark}>Book a shoot</a>
               <a href={vcardHref} data-track="save_contact" data-track-detail="pricing" className={btnLight}>Save my contact</a>

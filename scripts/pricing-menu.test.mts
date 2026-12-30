@@ -2,9 +2,32 @@
 // the 2026-12-29 spec, using the exact market data that goes in the db
 // (scripts/lib/packageSystem.ts). Run: npx tsx scripts/pricing-menu.test.mts
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolveMarketPortfolioPrices } from "../src/lib/portfolioPrices";
-import { cleanPricingMenu, headlinePrice, priceMenuText, quoteServices, resolveMenu, videoPackagePrice } from "../src/lib/pricingMenu";
-import { addOnPriceFor, addOnsForPackage, buildBookingMenu, flyerTiers, normalizeAddOnKey, postBookingAddOns, quoteBooking, upsellFor } from "../src/lib/bookingMenu";
+import { cleanPricingMenu, headlinePrice, priceMenuText, quoteServices, resolveMenu, servicePrice, videoPackagePrice } from "../src/lib/pricingMenu";
+import {
+  addOnPriceFor,
+  addOnRows,
+  addOnsForPackage,
+  bestQuote,
+  bookingToMenuService,
+  buildBookingMenu,
+  emptyPick,
+  flyerTiers,
+  normalizeAddOnKey,
+  normalizePick,
+  packageChecklist,
+  packagePick,
+  packageStrip,
+  pickFromBooking,
+  postBookingAddOns,
+  quoteBooking,
+  switchNote,
+  togglePick,
+  upsellFor,
+  type BookingAddOnKey,
+  type BookingService,
+} from "../src/lib/bookingMenu";
 import { MARKET_PRICING, STANDARD_PRICES } from "./lib/packageSystem";
 
 let passed = 0;
@@ -24,48 +47,149 @@ const ladder = (key: string) => market(key).booking.packages.map((p) => `${p.nam
 const addOnPrices = (key: string) =>
   Object.fromEntries(market(key).booking.addOns.map((a) => [a.key, a.price]));
 
+const CA_MARKETS = ["sacramento", "inland_empire"];
+
+function validateMarket(key: string): string[] {
+  const problems: string[] = [];
+  const m = MARKET_PRICING[key];
+  const prices = resolveMarketPortfolioPrices(STANDARD_PRICES, m.prices);
+  const menu = cleanPricingMenu(m.menu);
+  const resolved = resolveMenu(prices, menu);
+  if (!resolved) return [`${key}: no resolved menu`];
+  for (const p of resolved.packages) {
+    if (p.price >= p.partsTotal) problems.push(`${p.key}: $${p.price} is not less than its parts $${p.partsTotal}`);
+    const q = quoteServices(prices, menu, p.includes);
+    if (!q || q.packageKey !== p.key) problems.push(`${p.key}: not reachable (exact includes bill ${q?.packageKey ?? "nothing"} $${q?.total ?? 0})`);
+  }
+  if (prices.showcase > 0 && prices.showcase <= prices.zillow3d + prices.floorPlans) {
+    problems.push(`showcase: $${prices.showcase} must be more than zillow3d + floor plan ($${prices.zillow3d + prices.floorPlans})`);
+  }
+  if (menu?.autoSwitch === true) {
+    const booking = buildBookingMenu({ area: key, marketKey: key, prices, menu });
+    const checklist = packageChecklist(booking);
+    const others = checklist.filter((s) => s !== "photos");
+    for (let mask = 0; mask < 1 << others.length; mask++) {
+      const picked: BookingService[] = ["photos", ...others.filter((_, i) => mask & (1 << i))];
+      const pick = { ...emptyPick(booking), services: picked };
+      const quote = bestQuote(booking, pick);
+      let brute = picked.reduce((total, s) => total + servicePrice(prices, bookingToMenuService(s)), 0);
+      for (const pkg of booking.packages) {
+        let total = pkg.price;
+        for (const s of picked) if (!pkg.includes.includes(s)) total += addOnPriceFor(booking, pkg.key, s as BookingAddOnKey);
+        brute = Math.min(brute, total);
+      }
+      if (quote.total !== brute) problems.push(`${picked.join(" + ")}: bestQuote bills $${quote.total}, brute force $${brute}`);
+      for (const s of picked) {
+        if (s === "photos") continue;
+        const removed = { ...pick, services: picked.filter((x) => x !== s) };
+        const removedQuote = bestQuote(booking, removed);
+        if (removedQuote.total > quote.total) problems.push(`${picked.join(" + ")}: removing ${s} raises $${quote.total} to $${removedQuote.total}`);
+      }
+    }
+  }
+  return problems;
+}
+
 t("ladders per market (spec rungs, prices, hidden rungs)", () => {
   assert.deepEqual(ladder("local"), ["Photos $300", "Social Package $379", "Launch Package $399", "Signature $650"]);
   assert.deepEqual(ladder("regional"), ladder("local"));
   assert.deepEqual(ladder("portland"), ["Photos $299", "Social Package $379", "Launch Package $399", "Showcase $499", "Signature $849"]);
-  assert.deepEqual(ladder("sacramento"), ["Photos $259", "Photos + Drone $329", "Launch Package $379", "Social Package $379"]);
+  assert.deepEqual(ladder("sacramento"), ["Photos $249", "Listing Kit $299", "Complete Kit $379"]);
   assert.deepEqual(ladder("inland_empire"), ladder("sacramento"));
   assert.deepEqual(ladder("central_coast"), ["Photos $279", "Photos + Drone $349", "Launch Package $399", "Social Package $379"].sort((a, b) => +a.split("$")[1] - +b.split("$")[1]));
 });
 
 t("Social Package everywhere: $379, photos + floor plan + listing reel, no drone", () => {
-  for (const key of Object.keys(MARKET_PRICING)) {
+  for (const key of ["local", "regional", "portland", "central_coast"]) {
     const s = market(key).booking.packages.find((p) => p.key === "social")!;
     assert.equal(s.price, 379, key);
     assert.deepEqual(s.includes, ["photos", "floorPlan", "reel"], key);
   }
 });
 
-t("featured: Social in Portland / Sacramento / SoCal / Coast, Launch in Local and Regional", () => {
-  for (const key of ["portland", "sacramento", "inland_empire", "central_coast"]) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Social Package", key);
+t("featured: Social in Portland / Coast, Launch in Local and Regional, Listing Kit in California", () => {
+  for (const key of ["portland", "central_coast"]) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Social Package", key);
   for (const key of ["local", "regional"]) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Launch Package", key);
+  for (const key of CA_MARKETS) assert.equal(resolveMenu(market(key).prices, market(key).menu)!.featured!.name, "Listing Kit", key);
 });
 
 t("{{packagePrice}} quotes the cheap entry package, not the featured one", () => {
   const quotes = Object.fromEntries(Object.keys(MARKET_PRICING).map((key) => [key, headlinePrice(market(key).prices, market(key).menu)]));
-  assert.deepEqual(quotes, { local: 399, regional: 399, portland: 399, sacramento: 329, inland_empire: 329, central_coast: 349 });
+  assert.deepEqual(quotes, { local: 399, regional: 399, portland: 399, sacramento: 299, inland_empire: 299, central_coast: 349 });
 });
 
-t("Launch + listing reel = Social + drone in Sacramento and SoCal ($478)", () => {
-  for (const key of ["sacramento", "inland_empire"]) {
+t("Complete Kit replaces Launch + reel / Social + drone in Sacramento and SoCal ($379)", () => {
+  for (const key of CA_MARKETS) {
     const b = market(key).booking;
-    const launch = b.packages.find((p) => p.key === "listing")!;
-    const social = b.packages.find((p) => p.key === "social")!;
-    assert.equal(launch.price + addOnPriceFor(b, launch.key, "reel"), 478, key);
-    assert.equal(social.price + addOnPriceFor(b, social.key, "drone"), 478, key);
+    const ck = b.packages.find((p) => p.key === "complete-kit")!;
+    assert.equal(ck.price, 379, key);
+    assert.deepEqual(ck.includes, ["photos", "drone", "floorPlan", "reel"], key);
+    for (const old of ["photos-drone", "listing", "social"]) assert.equal(b.packages.find((p) => p.key === old), undefined, `${key} ${old}`);
   }
 });
 
 t("add-ons per market", () => {
   assert.deepEqual(addOnPrices("local"), { socialKit: 0, drone: 100, floorPlan: 50, tour3d: 50, reel: 99, video: 400, twilight: 25, staging: 25, flyers: 99 });
   assert.deepEqual(addOnPrices("portland"), { socialKit: 0, drone: 125, floorPlan: 75, tour3d: 50, reel: 99, socialWalkthrough: 249, video: 495, twilight: 25, staging: 25, flyers: 99 });
-  for (const key of ["sacramento", "inland_empire", "central_coast"])
-    assert.deepEqual(addOnPrices(key), { socialKit: 0, drone: 70, floorPlan: 50, tour3d: 50, reel: 99, twilight: 25, staging: 25, flyers: 99 }, key);
+  assert.deepEqual(addOnPrices("central_coast"), { socialKit: 0, drone: 70, floorPlan: 50, tour3d: 50, reel: 99, twilight: 25, staging: 25, flyers: 99 });
+  for (const key of CA_MARKETS)
+    assert.deepEqual(addOnPrices(key), { socialKit: 0, flyers: 99, floorPlan: 25, twilight: 25, staging: 25, reel: 95, drone: 95, tour3d: 49 }, key);
+});
+
+t("California add-on order, emphasis, per-image flags and quoted package", () => {
+  for (const key of CA_MARKETS) {
+    const { prices, menu, booking: b } = market(key);
+    assert.equal(b.autoSwitch, true, key);
+    assert.deepEqual(
+      b.addOns.map((a) => a.key),
+      ["socialKit", "flyers", "floorPlan", "twilight", "staging", "reel", "drone", "tour3d"],
+      key
+    );
+    assert.deepEqual(b.addOns.map((a) => a.price), [0, 99, 25, 25, 25, 95, 95, 49], key);
+    assert.deepEqual(b.addOns.filter((a) => a.popular).map((a) => a.key), ["flyers"], key);
+    assert.deepEqual(b.addOns.filter((a) => a.group === "more").map((a) => a.key), ["drone", "tour3d"], key);
+    assert.deepEqual(b.addOns.filter((a) => a.perImage).map((a) => a.key), ["twilight", "staging"], key);
+    assert.equal(b.addOns.find((a) => a.key === "twilight")!.name, "Virtual twilight", key);
+    assert.deepEqual(packageChecklist(b), ["photos", "floorPlan", "reel", "drone"], key);
+    assert.equal(prices.showcase, 149, key);
+    assert.ok(!("showcase" in b.prices), `${key}: showcase never reaches the page`);
+    const r = resolveMenu(prices, menu)!;
+    assert.equal(r.autoSwitch, true, key);
+    assert.equal(r.quoted?.key, "listing-kit", key);
+    assert.equal(headlinePrice(prices, menu), 299, key);
+  }
+});
+
+t("California quoted falls back to featured Listing Kit if the quoted flag is dropped", () => {
+  for (const key of CA_MARKETS) {
+    const { prices, menu } = market(key);
+    assert.equal(resolveMenu(prices, menu)?.quoted?.key, "listing-kit", key);
+    const packages = menu!.packages.map((p) => {
+      const copy = { ...p };
+      delete copy.quoted;
+      return copy;
+    });
+    const noQuoted = cleanPricingMenu({ ...menu, packages });
+    assert.equal(resolveMenu(prices, noQuoted)?.quoted?.key, "listing-kit", key);
+  }
+});
+
+t("cleanPricingMenu keeps config fields, drops invalid ones, and old menus stay unchanged", () => {
+  assert.deepEqual(cleanPricingMenu({ packages: [], notes: [" Hi "] }), { packages: [], notes: ["Hi"] });
+  assert.equal(cleanPricingMenu({ packages: [], notes: [] }), null);
+  assert.equal(cleanPricingMenu({ packages: [], notes: [], autoSwitch: false }), null);
+  assert.deepEqual(cleanPricingMenu({ packages: [], notes: [], autoSwitch: true }), { packages: [], notes: [], autoSwitch: true });
+  assert.deepEqual(
+    cleanPricingMenu({
+      packages: [],
+      notes: [],
+      autoSwitch: true,
+      addOnOrder: ["flyers", "nope", "drone", "flyers"],
+      emphasis: { flyers: "push", drone: "quiet", nope: "push", reel: "bogus", zillow3d: "push" },
+    }),
+    { packages: [], notes: [], autoSwitch: true, addOnOrder: ["flyers", "drone"], emphasis: { flyers: "push", drone: "quiet" } }
+  );
+  assert.equal(cleanPricingMenu({ packages: [], notes: [], addOnOrder: [] }), null);
 });
 
 t("names: listing reel vs social walkthrough vs film", () => {
@@ -81,12 +205,12 @@ t("names: listing reel vs social walkthrough vs film", () => {
 });
 
 t("drone on the Social Package is +$99; elsewhere the market gap; not offered when included", () => {
-  for (const key of Object.keys(MARKET_PRICING)) assert.equal(addOnPriceFor(market(key).booking, "social", "drone"), 99, key);
-  assert.equal(addOnPriceFor(market("sacramento").booking, "photos", "drone"), 70);
+  for (const key of ["local", "regional", "portland", "central_coast"]) assert.equal(addOnPriceFor(market(key).booking, "social", "drone"), 99, key);
+  for (const key of CA_MARKETS) assert.equal(addOnPriceFor(market(key).booking, "photos", "drone"), 95, key);
   assert.equal(addOnPriceFor(market("portland").booking, "photos", "drone"), 125);
   assert.ok(!addOnsForPackage(market("portland").booking, "listing").some((a) => a.key === "drone" || a.key === "floorPlan"));
   assert.ok(!addOnsForPackage(market("portland").booking, "social").some((a) => a.key === "reel" || a.key === "floorPlan"));
-  const q = quoteBooking(market("sacramento").booking, "social", ["drone", "socialKit"]);
+  const q = quoteBooking(market("portland").booking, "social", ["drone", "socialKit"]);
   assert.equal(q.total, 379 + 99);
   assert.deepEqual(q.included.map((i) => i.name), ["Social kit"]);
 });
@@ -112,10 +236,10 @@ t("flyers: $99 for 100, +$25 per 50", () => {
   assert.deepEqual(q.lines.at(-1), { description: "Printed flyers (250)", amount: 174 });
 });
 
-t("Zillow 3D +$50, twilight and staging $25 in every market", () => {
+t("Zillow 3D $49 in California / +$50 elsewhere; twilight and staging $25 in every market", () => {
   for (const key of Object.keys(MARKET_PRICING)) {
     const b = market(key).booking;
-    assert.equal(addOnPriceFor(b, "photos", "tour3d"), 50, key);
+    assert.equal(addOnPriceFor(b, "photos", "tour3d"), CA_MARKETS.includes(key) ? 49 : 50, key);
     assert.equal(addOnPriceFor(b, "photos", "twilight"), 25, key);
     assert.equal(addOnPriceFor(b, "photos", "staging"), 25, key);
   }
@@ -166,14 +290,206 @@ t("quoteServices (Lukas's form) still finds the cheapest package", () => {
 t("{{priceMenu}} and {{bundlePrice}} come from the same ladder", () => {
   const { prices, menu } = market("sacramento");
   const text = priceMenuText(prices, menu);
-  assert.match(text, /- Photos: \$259/);
-  assert.match(text, /- Photos \+ Drone: \$329/);
-  assert.match(text, /- Launch Package: \$379/);
-  assert.match(text, /- Social Package: \$379 \(photos, floor plan, listing reel\)/);
+  assert.match(text, /- Photos: \$249/);
+  assert.match(text, /- Listing Kit: \$299 \(photos, floor plan, listing reel\)/);
+  assert.match(text, /- Complete Kit: \$379 \(photos, drone, floor plan, listing reel\)/);
   assert.match(text, /free social kit: 7 posts, 3 stories, captions written/);
-  assert.doesNotMatch(text, /\$299|\$650|walkthrough film/);
+  assert.doesNotMatch(text, /\$259|\$329|\$650|walkthrough film/);
+  assert.match(
+    text,
+    /Add-ons: printed flyers from \$99 for 100, floor plan \+\$25, virtual twilight \+\$25 per image, virtual staging \+\$25 per image, listing reel \+\$95, drone \+\$95, Zillow 3D tour \+\$49\./
+  );
+  assert.equal(text.match(/printed flyers/g)?.length, 1);
   assert.equal(videoPackagePrice(prices, menu), 0);
   assert.equal(videoPackagePrice(market("local").prices, market("local").menu), 650);
+});
+
+t("old markets' booking menus are byte-identical to the pre-change snapshot", () => {
+  const snapshot = JSON.parse(readFileSync(new URL("./fixtures/booking-menus-2026-12-29.json", import.meta.url), "utf8")) as Record<string, unknown>;
+  for (const key of ["local", "regional", "portland", "central_coast"]) {
+    const booking = market(key).booking;
+    assert.equal(JSON.stringify(booking), JSON.stringify(snapshot[key]), key);
+    assert.equal(market(key).prices.showcase, 0, key);
+  }
+});
+
+t("California derived pricing: all 8 service combinations", () => {
+  const expected: { services: BookingAddOnKey[]; key: string; name: string; total: number; savings: number }[] = [
+    { services: [], key: "photos", name: "Photos", total: 249, savings: 0 },
+    { services: ["floorPlan"], key: "photos", name: "Photos + floor plan", total: 274, savings: 0 },
+    { services: ["reel"], key: "listing-kit", name: "Listing Kit", total: 299, savings: 70 },
+    { services: ["drone"], key: "photos", name: "Photos + drone", total: 344, savings: 0 },
+    { services: ["floorPlan", "reel"], key: "listing-kit", name: "Listing Kit", total: 299, savings: 70 },
+    { services: ["floorPlan", "drone"], key: "photos", name: "Photos + drone + floor plan", total: 369, savings: 0 },
+    { services: ["reel", "drone"], key: "complete-kit", name: "Complete Kit", total: 379, savings: 85 },
+    { services: ["floorPlan", "reel", "drone"], key: "complete-kit", name: "Complete Kit", total: 379, savings: 85 },
+  ];
+  for (const key of CA_MARKETS) {
+    const b = market(key).booking;
+    for (const row of expected) {
+      let pick = emptyPick(b);
+      for (const s of row.services) pick = togglePick(pick, s, true);
+      const q = bestQuote(b, pick);
+      const label = `${key} ${row.services.join("+") || "photos"}`;
+      assert.equal(q.packageKey, row.key, label);
+      assert.equal(q.packageName, row.name, label);
+      assert.equal(q.total, row.total, label);
+      assert.equal(q.savings, row.savings, label);
+    }
+  }
+});
+
+t("California removals: re-derive, or lock when dropping wouldn't lower the price", () => {
+  for (const key of CA_MARKETS) {
+    const b = market(key).booking;
+    const photos = emptyPick(b);
+    const lk = packagePick(b, photos, "listing-kit");
+    const ck = packagePick(b, photos, "complete-kit");
+    const lkMinusReel = bestQuote(b, togglePick(lk, "reel", false));
+    assert.deepEqual([lkMinusReel.packageKey, lkMinusReel.packageName, lkMinusReel.total], ["photos", "Photos + floor plan", 274], key);
+    const lkMinusFloor = bestQuote(b, togglePick(lk, "floorPlan", false));
+    assert.deepEqual([lkMinusFloor.packageKey, lkMinusFloor.total], ["listing-kit", 299], key);
+    assert.equal(addOnRows(b, lk).find((r) => r.key === "floorPlan")?.locked, true, key);
+    const ckMinusDrone = bestQuote(b, togglePick(ck, "drone", false));
+    assert.deepEqual([ckMinusDrone.packageKey, ckMinusDrone.total], ["listing-kit", 299], key);
+    const ckMinusReel = bestQuote(b, togglePick(ck, "reel", false));
+    assert.deepEqual([ckMinusReel.packageKey, ckMinusReel.packageName, ckMinusReel.total], ["photos", "Photos + drone + floor plan", 369], key);
+    const ckMinusFloor = bestQuote(b, togglePick(ck, "floorPlan", false));
+    assert.deepEqual([ckMinusFloor.packageKey, ckMinusFloor.total], ["complete-kit", 379], key);
+    assert.equal(addOnRows(b, ck).find((r) => r.key === "floorPlan")?.locked, true, key);
+  }
+});
+
+t("California add-on rows: fixed order, deltas, switches and completion", () => {
+  for (const key of CA_MARKETS) {
+    const b = market(key).booking;
+    const photos = emptyPick(b);
+    const photosFp = togglePick(photos, "floorPlan", true);
+    const lk = packagePick(b, photos, "listing-kit");
+    const photosDrone = togglePick(photos, "drone", true);
+    const photosFpDrone = togglePick(photosFp, "drone", true);
+    const row = (pick: ReturnType<typeof emptyPick>, addOnKey: BookingAddOnKey) => addOnRows(b, pick).find((r) => r.key === addOnKey)!;
+    const keys = (pick: ReturnType<typeof emptyPick>) => addOnRows(b, pick).map((r) => r.key);
+    const allKeys = b.addOns.filter((a) => a.key !== "socialKit").map((a) => a.key);
+    assert.deepEqual(keys(photos), allKeys, key);
+    assert.deepEqual(keys(lk), allKeys, key);
+    const photosReel = row(photos, "reel");
+    assert.deepEqual([photosReel.delta, photosReel.switchesTo, photosReel.completes], [50, "Listing Kit", false], key);
+    assert.deepEqual(photosReel.adds, ["floor plan"], key);
+    const fpReel = row(photosFp, "reel");
+    assert.deepEqual([fpReel.delta, fpReel.switchesTo, fpReel.completes], [25, "Listing Kit", true], key);
+    const lkDrone = row(lk, "drone");
+    assert.deepEqual([lkDrone.delta, lkDrone.switchesTo, lkDrone.completes], [80, "Complete Kit", true], key);
+    const droneReel = row(photosDrone, "reel");
+    assert.deepEqual([droneReel.delta, droneReel.switchesTo, droneReel.completes], [35, "Complete Kit", false], key);
+    assert.deepEqual(droneReel.adds, ["floor plan"], key);
+    const allReel = row(photosFpDrone, "reel");
+    assert.deepEqual([allReel.delta, allReel.switchesTo, allReel.completes], [10, "Complete Kit", true], key);
+  }
+});
+
+t("California switch notes", () => {
+  for (const key of CA_MARKETS) {
+    const b = market(key).booking;
+    const photos = normalizePick(b, emptyPick(b));
+    const photosFp = normalizePick(b, togglePick(photos, "floorPlan", true));
+    const photosDrone = normalizePick(b, togglePick(photos, "drone", true));
+    const lk = packagePick(b, photos, "listing-kit");
+    const ck = packagePick(b, photos, "complete-kit");
+    const note = (before: typeof photos, addOnKey: BookingAddOnKey, on: boolean) => switchNote(b, before, togglePick(before, addOnKey, on));
+    assert.equal(note(photos, "reel", true), "Switched to Listing Kit: floor plan included, $45 less.", key);
+    assert.equal(note(photosFp, "reel", true), "Switched to Listing Kit: same items, $70 less.", key);
+    assert.equal(note(photosDrone, "reel", true), "Switched to Complete Kit: floor plan included, $60 less.", key);
+    assert.equal(note(lk, "reel", false), "Switched to Photos + floor plan, $25 less.", key);
+    assert.equal(note(ck, "drone", false), "Switched to Listing Kit, $80 less.", key);
+    assert.equal(note(ck, "reel", false), "Switched to Photos + drone + floor plan, $10 less.", key);
+    assert.equal(note(lk, "floorPlan", false), null, key);
+    assert.equal(note(ck, "floorPlan", false), null, key);
+  }
+});
+
+t("California extras: twilight and staging per image, flyers runs", () => {
+  for (const key of CA_MARKETS) {
+    const b = market(key).booking;
+    const q = bestQuote(b, { ...emptyPick(b), twilight: 3, staging: 2, flyers: 250 });
+    assert.deepEqual(
+      q.lines,
+      [
+        { description: "Interior + exterior photos", amount: 249 },
+        { description: "Virtual twilight (3 images)", amount: 75 },
+        { description: "Virtual staging (2 images)", amount: 50 },
+        { description: "Printed flyers (250)", amount: 174 },
+      ],
+      key
+    );
+    assert.equal(q.total, 548, key);
+    assert.deepEqual(q.included.map((i) => i.name), ["Social kit"], key);
+    const one = bestQuote(b, { ...emptyPick(b), twilight: 1 });
+    assert.deepEqual(one.lines.at(-1), { description: "Virtual twilight (1 image)", amount: 25 }, key);
+    const clamped = bestQuote(b, { ...emptyPick(b), twilight: 9, staging: 9, flyers: 999 });
+    assert.deepEqual(clamped.lines.slice(1), [
+      { description: "Virtual twilight (5 images)", amount: 125 },
+      { description: "Virtual staging (5 images)", amount: 125 },
+      { description: "Printed flyers (100)", amount: 99 },
+    ], key);
+  }
+});
+
+t("pickFromBooking maps old package keys and reads add-ons and counts", () => {
+  for (const key of CA_MARKETS) {
+    const b = market(key).booking;
+    assert.deepEqual(pickFromBooking(b, "photos-drone", [], {}).services, ["photos", "drone"], key);
+    assert.deepEqual(pickFromBooking(b, "listing", [], {}).services, ["photos", "drone", "floorPlan"], key);
+    assert.deepEqual(pickFromBooking(b, "social", [], {}).services, ["photos", "floorPlan", "reel"], key);
+    assert.deepEqual(
+      pickFromBooking(b, "listing-kit", ["socialKit", "drone", "twilight", "staging", "flyers", "socialVideo"], { flyerQuantity: 200, twilight: 3, staging: 2 }),
+      { services: ["photos", "drone", "floorPlan", "reel"], twilight: 3, staging: 2, flyers: 200, socialKit: true },
+      key
+    );
+    assert.deepEqual(pickFromBooking(b, "photos", ["twilight", "staging", "flyers"], {}), { services: ["photos"], twilight: 1, staging: 1, flyers: 100, socialKit: false }, key);
+    assert.deepEqual(pickFromBooking(b, null, ["socialVideo"], {}).services, ["photos", "reel"], key);
+  }
+});
+
+t("packageStrip shows the billed package and à-la-carte extras", () => {
+  for (const key of CA_MARKETS) {
+    const b = market(key).booking;
+    const photos = emptyPick(b);
+    const photosFp = togglePick(photos, "floorPlan", true);
+    assert.deepEqual(packageStrip(b, bestQuote(b, photosFp)), {
+      segments: [
+        { key: "photos", name: "Photos", price: 249, current: true },
+        { key: "listing-kit", name: "Listing Kit", price: 299, current: false },
+        { key: "complete-kit", name: "Complete Kit", price: 379, current: false },
+      ],
+      extra: "+ floor plan",
+    }, key);
+    assert.equal(packageStrip(b, bestQuote(b, packagePick(b, photos, "listing-kit"))).extra, null, key);
+    assert.equal(packageStrip(b, bestQuote(b, togglePick(photosFp, "drone", true))).extra, "+ drone + floor plan", key);
+  }
+});
+
+t("packagePick keeps extras; normalizePick expands to the billed services", () => {
+  for (const key of CA_MARKETS) {
+    const b = market(key).booking;
+    const withExtras = { ...emptyPick(b), twilight: 3, flyers: 200 };
+    const lk = packagePick(b, withExtras, "listing-kit");
+    assert.deepEqual(lk, { ...withExtras, services: ["photos", "floorPlan", "reel"] }, key);
+    assert.deepEqual(normalizePick(b, togglePick(emptyPick(b), "reel", true)).services, ["photos", "floorPlan", "reel"], key);
+  }
+});
+
+t("validator: California clean; the other markets' known problems unchanged", () => {
+  assert.deepEqual(validateMarket("sacramento"), []);
+  assert.deepEqual(validateMarket("inland_empire"), []);
+  assert.deepEqual(validateMarket("local"), []);
+  assert.deepEqual(validateMarket("regional"), []);
+  const known: Record<string, string[]> = {
+    portland: ["showcase: $499 is not less than its parts $474", "showcase: not reachable (exact includes bill listing $449)"],
+    central_coast: ["photos-drone: $349 is not less than its parts $349", "listing: $399 is not less than its parts $399"],
+  };
+  for (const [key, problems] of Object.entries(known)) assert.deepEqual(validateMarket(key), problems, key);
+  console.log("validator known problems:", JSON.stringify(known));
 });
 
 console.log(`\n${passed} passed`);
