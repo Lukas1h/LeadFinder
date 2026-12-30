@@ -16,4 +16,5 @@ export const PORTFOLIO_EVENT_LABELS: Record<PortfolioEvent, string> = {
   kit_posts_scroll: "Swiped through the launch kit posts",
   kit_stories_scroll: "Swiped through the launch kit stories",
   gallery_scroll: "Swiped through the recent work gallery",
+  pricing_more: "Opened all prices",
 };

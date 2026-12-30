@@ -255,6 +255,7 @@ struct PortfolioActivityView: View {
         "kit_posts_scroll": ("Swiped through the launch kit posts", "square.grid.2x2"),
         "kit_stories_scroll": ("Swiped through the launch kit stories", "square.stack"),
         "gallery_scroll": ("Swiped through the recent work gallery", "photo.on.rectangle"),
+        "pricing_more": ("Opened all prices", "chevron.down"),
     ]
 
     var body: some View {

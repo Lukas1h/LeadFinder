@@ -1164,7 +1164,7 @@ struct PortfolioVisit: Codable, Sendable, Identifiable {
         /// save_contact, book_shoot, sound_on, sound_off, listing_prev,
         /// listing_next, reviews, reviews_scroll, feed_carousel,
         /// feed_reel_play, feed_reel_watch, kit_posts_scroll,
-        /// kit_stories_scroll or gallery_scroll.
+        /// kit_stories_scroll, gallery_scroll or pricing_more.
         var event: String
         var detail: String?
         var at: String
@@ -1306,7 +1306,7 @@ struct PortfolioOverview: Codable, Sendable {
         var linkId: String
         var agentName: String?
         /// "visit" (a visit as it started), or a tap: save_contact, book_shoot,
-        /// sound_on, sound_off, reviews.
+        /// sound_on, sound_off, reviews, pricing_more.
         var event: String
         var detail: String?
         var at: String

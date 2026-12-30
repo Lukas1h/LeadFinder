@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -57,6 +58,7 @@ const EVENT_ICONS: Record<PortfolioEvent, React.ComponentType<{ className?: stri
   kit_posts_scroll: Layers,
   kit_stories_scroll: GalleryHorizontal,
   gallery_scroll: LayoutGrid,
+  pricing_more: ChevronDown,
 };
 
 const when = (d: Date) => d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" });

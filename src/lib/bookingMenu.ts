@@ -471,10 +471,11 @@ export function bestQuote(menu: BookingMenu, pick: BookingPick): DerivedQuote {
   };
 }
 
-/** Package keys retired from Sacramento / Southern California on 2026-12-29, with what they contained. */
+/** Package keys retired from Sacramento / Southern California (2026-12-29) and Portland / Coast (2026-12-30), with what they contained. */
 export const LEGACY_PACKAGE_INCLUDES: Record<string, BookingService[]> = {
   "photos-drone": ["photos", "drone"],
   listing: ["photos", "drone", "floorPlan"],
+  showcase: ["photos", "drone", "tour3d"],
   social: ["photos", "floorPlan", "reel"],
 };
 

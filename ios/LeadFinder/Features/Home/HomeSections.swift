@@ -274,6 +274,7 @@ struct PortfolioEventRow: View {
         case "kit_posts_scroll": ("Swiped through the launch kit posts", "square.grid.2x2", false)
         case "kit_stories_scroll": ("Swiped through the launch kit stories", "square.stack", false)
         case "gallery_scroll": ("Swiped through the recent work gallery", "photo.on.rectangle", false)
+        case "pricing_more": ("Opened all prices", "chevron.down", false)
         default: (event.event, "circle", false)
         }
     }

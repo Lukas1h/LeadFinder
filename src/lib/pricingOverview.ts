@@ -1,42 +1,32 @@
 import {
-  addOnPriceFor,
   bookingToMenuService,
   packageChecklist,
   type BookingAddOnKey,
   type BookingMenu,
-  type BookingPackageOption,
   type BookingService,
 } from "@/lib/bookingMenu";
 import { formatPrice, SERVICE_SHORT_LABELS, SOCIAL_KIT } from "@/lib/pricingMenu";
 
 /**
- * The agent pages' pricing overview (2026-12-30): the featured package as the
- * hero, every package as a compact comparison row with the same checklist in
- * the same order, then the add-ons in the market's order. Built from the
- * booking flow's BookingMenu (buildBookingMenu), so the page and the booking
- * flow always show the same packages, prices and add-ons. Pure, no db.
+ * The agent pages' pricing (2026-12-30, simplified): agents give the pricing
+ * about 18 seconds on a phone, so the visible part is at most three package
+ * rows (name, one short "Photos · Drone · Listing reel" line, price), the free
+ * social kit line and a quiet "All prices & add-ons" toggle. Everything else
+ * (extra packages like Signature, the add-ons, the "Also available" ones and
+ * the small print) sits behind that toggle. Visible packages: the first three
+ * by price (Photos first); if the featured one isn't among them it replaces
+ * the third. Built from the booking flow's BookingMenu (buildBookingMenu), so
+ * the page and the booking flow always show the same packages, prices and
+ * add-ons. Pure, no db.
  */
-
-/** One checklist row; every package has the same rows in the same order. */
-export interface OverviewCheck {
-  /** A BookingService ("photos", "tour3d", …) or "socialKit". */
-  key: string;
-  /** Short label ("Floor plan", "Social kit"). */
-  label: string;
-  has: boolean;
-  /** The social kit row: included, $0. */
-  free?: true;
-}
 
 export interface OverviewPackage {
   key: string;
   name: string;
   price: number;
-  tagline?: string;
-  /** partsTotal - price when > 0, else 0. */
-  save: number;
   featured: boolean;
-  checklist: OverviewCheck[];
+  /** Short labels of what it covers, in the checklist order ("Photos", "Drone", "Listing reel"); a one-service package gets its tagline instead. No social kit. */
+  includes: string[];
 }
 
 export interface OverviewAddOn {
@@ -45,44 +35,24 @@ export interface OverviewAddOn {
   /** "+$95", "from $99", "+$25 / image". */
   priceText: string;
   popular?: true;
-  /** A package that prices it differently: "+$99 on the Social Package". */
-  packageNote?: string;
+  /** The quiet "Also available" group: listed last, muted. */
+  quiet?: true;
 }
 
 export interface PricingOverview {
-  /** The featured package, else the cheapest one above Photos, else Photos. */
+  /** The featured package, else the cheapest one above Photos, else Photos (the Titus amount). */
   hero: OverviewPackage;
-  /** Every package, cheapest first, Photos first (menu.packages order). Includes the hero. */
+  /** Always visible: up to three, cheapest first, Photos first, always including the featured one. */
   packages: OverviewPackage[];
-  /** Add-ons in the menu's order without the social kit; `more` = the quiet "Also available" group. */
+  /** Behind the toggle: the rest, cheapest first. */
+  morePackages: OverviewPackage[];
+  /** Behind the toggle: add-ons in the menu's order without the social kit, the quiet ones last. */
   addOns: OverviewAddOn[];
-  more: OverviewAddOn[];
   kit: { name: string; note: string };
   notes: string[];
 }
 
-const hasSocialKit = (menu: BookingMenu): boolean => menu.addOns.some((a) => a.key === "socialKit");
-
-/** The checklist keys in display order: packageChecklist's, with "socialKit" right after "photos". */
-function checklistKeys(menu: BookingMenu): string[] {
-  const services: string[] = packageChecklist(menu);
-  const keys: string[] = [];
-  for (const key of services) {
-    keys.push(key);
-    if (key === "photos" && hasSocialKit(menu)) keys.push("socialKit");
-  }
-  return keys;
-}
-
-function checkRow(menu: BookingMenu, key: string, pkg: BookingPackageOption): OverviewCheck {
-  if (key === "socialKit") return { key, label: "Social kit", has: true, free: true };
-  const service = key as BookingService;
-  return {
-    key,
-    label: SERVICE_SHORT_LABELS[bookingToMenuService(service)],
-    has: pkg.includes.includes(service),
-  };
-}
+const VISIBLE_PACKAGES = 3;
 
 function addOnPriceText(key: BookingAddOnKey, price: number, unit?: string): string {
   if (key === "flyers") return `from ${formatPrice(price)}`;
@@ -91,56 +61,49 @@ function addOnPriceText(key: BookingAddOnKey, price: number, unit?: string): str
 }
 
 export function pricingOverview(menu: BookingMenu): PricingOverview {
-  const keys = checklistKeys(menu);
-  const packages: OverviewPackage[] = menu.packages.map((p) => ({
+  const order: BookingService[] = packageChecklist(menu);
+  const all: OverviewPackage[] = menu.packages.map((p) => ({
     key: p.key,
     name: p.name,
     price: p.price,
-    ...(p.tagline !== undefined ? { tagline: p.tagline } : {}),
-    save: Math.max(0, p.partsTotal - p.price),
     featured: p.featured === true,
-    checklist: keys.map((key) => checkRow(menu, key, p)),
+    // Photos alone would read "Photos / Photos": a one-service package shows its tagline ("Interior and exterior").
+    includes:
+      p.includes.length === 1 && p.tagline
+        ? [p.tagline]
+        : order.filter((s) => p.includes.includes(s)).map((s) => SERVICE_SHORT_LABELS[bookingToMenuService(s)]),
   }));
 
-  const nonPhotos = packages.filter((p) => p.key !== "photos");
-  const cheapestOther = nonPhotos.reduce<OverviewPackage | undefined>(
-    (best, p) => (best === undefined || p.price < best.price ? p : best),
-    undefined
-  );
-  const hero = packages.find((p) => p.featured) ?? cheapestOther ?? packages[0];
+  const cheapestOther = all
+    .filter((p) => p.key !== "photos")
+    .reduce<OverviewPackage | undefined>((best, p) => (best === undefined || p.price < best.price ? p : best), undefined);
+  const hero = all.find((p) => p.featured) ?? cheapestOther ?? all[0];
 
-  const addOns: OverviewAddOn[] = [];
-  const more: OverviewAddOn[] = [];
+  // menu.packages is already cheapest first, Photos first.
+  const visible = all.slice(0, VISIBLE_PACKAGES);
+  const featured = all.find((p) => p.featured);
+  if (featured && !visible.includes(featured) && visible.length === VISIBLE_PACKAGES) visible[VISIBLE_PACKAGES - 1] = featured;
+  const morePackages = all.filter((p) => !visible.includes(p));
+
+  const main: OverviewAddOn[] = [];
+  const quiet: OverviewAddOn[] = [];
   for (const a of menu.addOns) {
     if (a.key === "socialKit") continue;
-    const isService = a.key !== "flyers" && a.key !== "twilight" && a.key !== "staging";
-    let packageNote: string | undefined;
-    if (isService) {
-      for (const p of menu.packages) {
-        if (p.includes.includes(a.key as BookingService)) continue;
-        const v = addOnPriceFor(menu, p.key, a.key);
-        if (v !== a.price) {
-          packageNote = `+${formatPrice(v)} on the ${p.name}`;
-          break;
-        }
-      }
-    }
     const row: OverviewAddOn = {
       key: a.key,
       name: a.name,
       priceText: addOnPriceText(a.key, a.price, a.unit),
-      ...(a.popular === true ? { popular: true as const } : {}),
-      ...(packageNote !== undefined ? { packageNote } : {}),
+      ...(a.popular === true && a.group !== "more" ? { popular: true as const } : {}),
+      ...(a.group === "more" ? { quiet: true as const } : {}),
     };
-    if (a.group === "more") more.push(row);
-    else addOns.push(row);
+    (a.group === "more" ? quiet : main).push(row);
   }
 
   return {
     hero,
-    packages,
-    addOns,
-    more,
+    packages: visible,
+    morePackages,
+    addOns: [...main, ...quiet],
     kit: { name: SOCIAL_KIT.name, note: SOCIAL_KIT.note },
     notes: menu.notes,
   };

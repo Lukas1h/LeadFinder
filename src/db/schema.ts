@@ -921,6 +921,7 @@ export const PORTFOLIO_EVENTS = [
   "kit_posts_scroll",
   "kit_stories_scroll",
   "gallery_scroll",
+  "pricing_more",
 ] as const;
 export type PortfolioEvent = (typeof PORTFOLIO_EVENTS)[number];
 

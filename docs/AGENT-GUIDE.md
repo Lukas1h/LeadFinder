@@ -461,18 +461,41 @@ The ladder, same shape everywhere (written by
 `scripts/package-system-2026-12-29.mts` from `scripts/lib/packageSystem.ts`,
 checked by `npx tsx scripts/pricing-menu.test.mts`):
 
-| | Local / Regional | Portland | Coast |
-|---|---|---|---|
-| Photos | $300 | $299 | $279 |
-| Photos + Drone | — | — | $349 (quoted) |
-| Launch Package (photos, drone, floor plan) | $399 (featured, quoted) | $399 (quoted) | $399 |
-| Social Package (photos, floor plan, listing reel; no drone) | $379 | $379 (featured) | $379 (featured) |
-| Signature (photos, drone, floor plan, walkthrough film) | $650 | $849 | hidden |
-| Showcase (photos, drone, Zillow 3D) | — | $499 | — |
-| Drone add-on | +$100 | +$125 | +$70 |
-| Floor plan | +$50 | +$75 | +$50 |
-| Walkthrough film | +$400 | +$495 | — |
-| Social walkthrough | — | +$249 | — |
+| | Local / Regional |
+|---|---|
+| Photos | $300 |
+| Launch Package (photos, drone, floor plan) | $399 (featured, quoted) |
+| Social Package (photos, floor plan, listing reel; no drone) | $379 |
+| Signature (photos, drone, floor plan, walkthrough film) | $650 |
+| Drone add-on | +$100 |
+| Floor plan | +$50 |
+| Walkthrough film | +$400 |
+
+**Portland and Coast since 2026-12-30 (Lukas): the California system with
+Oregon contents, both markets identical.** Drone sells on Oregon listings
+(landscape), so it's in the Listing Kit and the floor plan moves to the
+Complete Kit (the opposite of California). Photos $299, **Listing Kit** $399
+(`listing-kit`: photos, drone, listing reel; featured "Best value" and quoted,
+so `{{packagePrice}}` = $399 in both), **Complete Kit** $424 (`complete-kit`:
+photos, drone, floor plan, listing reel). Lukas asked for $449, but with the
+floor plan add-on at $25 Listing Kit + floor plan ($424) would always undercut
+it and the Complete Kit could never be billed; $424 ties (a tie bills the
+bigger package), per his "no package costs more than its parts" rule. Add-ons
+in this order: printed flyers $99 for 100 (+$25 per 50, Popular), floor plan
+$25, virtual twilight $25 / image, virtual staging $25 / image, listing reel
+$95, drone $95, then quiet: Zillow 3D tour $49 (and in Portland the social
+walkthrough $249 and walkthrough film $495). `markets.prices.showcase` = $149
+stored only, as in California. Portland keeps **Signature** $849 (photos,
+drone, floor plan, walkthrough film; billed for drone + film with or without
+the floor plan); the Coast has no Signature (`video` 0, no video shooter).
+Old keys on saved requests (`listing`, `social`, `showcase`, `photos-drone`)
+map by contents (`LEGACY_PACKAGE_INCLUDES`); none existed at the switch.
+Combinations (both markets): Photos $299; + floor plan $324; + reel or + drone
+$394; floor plan + reel or floor plan + drone $419; reel + drone → Listing Kit
+$399; all three → Complete Kit $424. Before 2026-12-30: Portland Photos $299 /
+Social $379 (featured) / Launch $399 (quoted) / Showcase $499 / Signature $849,
+drone +$125, floor plan +$75; Coast Photos $279 / Photos + Drone $349 (quoted)
+/ Launch $399 / Social $379 (featured), drone +$70.
 
 **Sacramento and Southern California (`inland_empire`) since 2026-12-29: three
 packages, priced by auto-switch.** Photos $249 (`photos`), **Listing Kit** $299
@@ -491,8 +514,8 @@ old keys (`photos-drone`, `listing`, `social`) on saved booking requests map
 to what they contained (`LEGACY_PACKAGE_INCLUDES`), never to photos only, and
 their line items keep the price they were booked at.
 
-**Auto-switch (`pricing_menu.autoSwitch: true`, on only for those two
-markets).** The package is calculated, not picked: the booking flow keeps a
+**Auto-switch (`pricing_menu.autoSwitch: true`: Sacramento, Southern
+California, and Portland and Coast since 2026-12-30).** The package is calculated, not picked: the booking flow keeps a
 `BookingPick` (services + twilight/staging counts + flyer run + social kit)
 and `bestQuote` (`src/lib/bookingMenu.ts`, built on `quoteServices`) bills the
 cheapest way to get it; the server re-derives the same from the submitted
@@ -518,17 +541,23 @@ same green-check style as the other included items plus a "Free" label (2026-12-
 never a grey gift icon pinned to the bottom). The booking flow's add-on step
 puts the kit row first, price bars list it right after the package line.
 
-**Agent-page pricing overview (2026-12-30, both designs, all markets with a
-menu).** `src/lib/pricingOverview.ts` (`pricingOverview(buildBookingMenu(...))`,
-so the page shows exactly the booking flow's packages, prices and add-ons,
-Zillow Showcase price hidden) feeds `src/app/portfolio/[slug]/pricing-overview.tsx`
-(`variant` "kit" for launch-kit pages, "classic" for `view.tsx` and area pages):
-the **featured** package as the hero (else the cheapest above Photos) with its
-items, savings and the social kit line; then "Compare packages", one dense row
-per package (Photos first) with the identical checklist inline, missing items
-struck; then add-ons in the market's order (two columns from `sm`), "Also
-available" for quiet ones, small print. Lukas's brief: overwhelm with value,
-but stay about 1–1.5 phone screens. Markets without a menu keep the old
+**Agent-page pricing (simplified 2026-12-30, both designs, all markets with
+a menu).** Lukas: agents give the pricing section about 18 seconds on a phone,
+so it must read in a second; don't add blurbs, checklists or boxes back.
+`src/lib/pricingOverview.ts` (`pricingOverview(buildBookingMenu(...))`, so the
+page shows exactly the booking flow's packages, prices and add-ons, Zillow
+Showcase price hidden) feeds `src/app/portfolio/[slug]/pricing-overview.tsx`
+(`variant` "kit" for launch-kit pages, "classic" for `view.tsx` and area
+pages). Visible: at most three package rows, cheapest first (the featured one
+always among them, "Best value"), each a name, one short "Photos · Listing
+reel · Drone" line (Photos alone: "Interior and exterior") and the price;
+one "Free social kit with every package" line; the Titus prompt. Everything
+else (extra packages such as Signature, every add-on with "Also available"
+ones muted at the end, the social kit's note, small print) sits behind a
+quiet **All prices & add-ons** toggle (`pricing-more.tsx`), tracked as
+`pricing_more`. Measured at 390px: the visible block (rows to toggle) is
+about 285–325px; the whole section 404–436px classic (with heading),
+476–508px kit (with its two buttons). Markets without a menu keep the old
 photos card and price rows on classic pages. `pricing_menu` config per market
 (edited in `/markets/<key>` Packages): `autoSwitch`, `addOnOrder`, `emphasis`
 (push / normal / quiet). Markets without `autoSwitch` keep the as-picked flow
@@ -538,11 +567,11 @@ billed once).
 Validator: `validateMarket` in `scripts/pricing-menu.test.mts` runs on every
 market (package cheaper than its parts, reachable from its own contents, no
 removal that raises the price, Showcase above 3D + floor plan). California is
-clean; the known problems elsewhere are pinned so a new one fails the test:
-Portland's Showcase ($499) costs more than its parts ($474) and Launch + 3D
-($449) beats it; Coast's Photos + Drone and Launch equal their parts.
+clean, and so are Portland and Coast since 2026-12-30 (Portland's old
+Showcase $499 cost more than its parts; Coast's Photos + Drone and Launch
+equalled theirs) and Local / Regional.
 
-Everywhere else (not Sacramento / Southern California): drone on the Social
+Local and Regional (not the auto-switch markets): drone on the Social
 Package +$99, Zillow 3D tour +$50, listing reel +$99, twilight and virtual
 staging $25 per image, printed flyers $99 for 100
 then +$25 per 50 (100/150/200/250/300 = $99/$124/$149/$174/$199;
@@ -555,10 +584,11 @@ flow a pre-checked $0 add-on (`socialKit`) the agent can uncheck (unchecked =
 offered again as a free add-on on the booking's page). Regional isn't in the
 spec; it has always priced like Local and got Local's ladder.
 
-Featured vs quoted (Lukas, 2026-12-29): in Portland and Coast the Social
-Package is featured, but texts keep quoting the cheap entry offer, so
-`featured` never sets a texted price. In Sacramento / Southern California both
-flags point at the Listing Kit. (Before the three-package switch the same day,
+Featured vs quoted (Lukas, 2026-12-29): `featured` never sets a texted
+price. In Local / Regional both flags point at the Launch Package; in
+Sacramento / Southern California, Portland and Coast at the Listing Kit
+(Portland and Coast until 2026-12-30: Social featured, Launch / Photos + Drone
+quoted). (Before the three-package switch the same day,
 Sacramento / Southern California had Photos + Drone $329 quoted, Launch $379
 and Social $379 featured, drone +$70, photos $259.) Live texts were audited
 before the switch: no enabled template, variant or part uses
@@ -579,8 +609,9 @@ Template placeholders from the send's market (`marketMessageContext` in
 `src/lib/areaPhrase.ts`, the 6th argument of `renderMessageBody`):
 `{{photoPrice}}`, `{{dronePrice}}`, `{{videoPrice}}`, `{{zillow3dPrice}}`,
 `{{packagePrice}}` (the `quoted` package, else the featured, else the
-cheapest: Local/Regional/Portland $399, Sacramento/SoCal $299 (Listing Kit,
-no drone; was $329 Photos + Drone until 2026-12-29), Coast $349),
+cheapest: Local/Regional $399, Portland/Coast $399 (Listing Kit since
+2026-12-30; Coast was $349 Photos + Drone), Sacramento/SoCal $299 (Listing Kit,
+no drone; was $329 Photos + Drone until 2026-12-29)),
 `{{bundlePrice}}` (the Signature
 package; $0 where there's none, so don't use it outside Local/Portland) and
 `{{priceMenu}}` (`priceMenuText`: the whole ladder, the free social kit and
@@ -2738,11 +2769,10 @@ next listing comes up (usually 1–4 weeks after first contact).
   quality. MLS-ready photos/drone/video, printed flyers and a **free social
   kit** (7 posts, 3 stories, captions written; Pending/Sold posts sent the day
   the listing changes) from one booking; listing reel +$99, flyers from the
-  market's `flyers` price. The pricing section is the shared pricing overview (see
-  "Agent-page pricing overview" above): featured package as the hero, every
-  package compared, all add-ons. Since 2026-12-30 the hero is the featured
-  package, not the quoted one, so in Portland/Coast it's the Social Package
-  while texts still quote the Launch Package (visible in the compare rows). A phone mockup of an
+  market's `flyers` price. The pricing section is the shared, simplified
+  pricing (see "Agent-page pricing" above): three package rows, the free
+  social kit line, the Titus prompt and the tracked "All prices & add-ons"
+  toggle. A phone mockup of an
   Instagram feed pins centred
   and the page scroll drives the feed (CSS scroll-driven animation, JS
   fallback; viewport height locked once in JS because iOS 26 Safari changes
@@ -2829,7 +2859,9 @@ next listing comes up (usually 1–4 weeks after first contact).
   `kit_stories_scroll` (swiped the mixed kit row; counts of its 7 post cards /
   3 story cards reached, detail "2 of 7" / "2 of 3"), and `gallery_scroll`
   (recent-work gallery slides reached, detail "2 of 4" on mobile / "2 of 3"
-  on desktop). Depth events fire once per new furthest position; labels are in
+  on desktop). Every page with a pricing menu records `pricing_more` (opened
+  the pricing section's "All prices & add-ons" toggle, detail `kit` /
+  `classic`; every open, not closes; 2026-12-30). Depth events fire once per new furthest position; labels are in
   `src/lib/portfolioEvents.ts`. Only a first `save_contact` and `book_shoot`
   send him a push.
   **Link-preview fetches are not visits** (2026-12-27): the page skips the
