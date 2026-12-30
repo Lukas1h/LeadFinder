@@ -6,6 +6,7 @@
  */
 import type { BookingStage } from "@/lib/bookingStages";
 import type { MarketPackage } from "@/lib/pricingMenu";
+import type { BookingAddOnKey } from "@/lib/bookingMenu";
 
 /** What the sidebar badge says for a booking stage. */
 export type DashboardBadge = "Booked" | "Shot" | "Needs payment" | "Paid";
@@ -51,12 +52,21 @@ export interface DashboardKit {
   posts: DashboardKitPost[];
 }
 
+/**
+ * An add-on on a booking's page: one of the booking menu's add-ons
+ * (lib/bookingMenu.ts postBookingAddOns), so it's the same set, names and
+ * prices the booking carousel offered.
+ */
 export interface DashboardAddOn {
-  key: "social_video" | "flyers";
+  key: BookingAddOnKey;
   label: string;
-  /** Whole dollars ("from" price for flyers). */
+  /** Whole dollars; flyers: the 100 run ("from"), `quantities` has each run's price. */
   price: number;
-  /** Already ordered/requested for this booking. */
+  /** One line on what it is. */
+  note: string | null;
+  /** Flyers only: the runs to pick from with their prices (100 / 250 / 500). */
+  quantities: { quantity: number; price: number }[] | null;
+  /** Already requested from this page for this booking. */
   requested: boolean;
 }
 
@@ -66,6 +76,8 @@ export interface DashboardBookingSummary {
   cityLine: string;
   /** ISO date of the shoot, or null when not set. */
   jobDate: string | null;
+  /** True while jobDate is only the agent's requested day (not confirmed yet). */
+  dateTentative: boolean;
   stage: BookingStage;
   badge: DashboardBadge;
   /** A small cover image for the sidebar (first gallery photo thumbnail), or null. */
@@ -88,6 +100,12 @@ export interface DashboardBookingDetail extends DashboardBookingSummary {
   /** Invoice: line-item total in whole dollars, whether paid, the Square pay URL (null when hidden or none). */
   invoice: { items: { description: string; amount: number }[]; total: number; paid: boolean; payUrl: string | null; invoiceUrl: string | null } | null;
   addOns: DashboardAddOn[];
+  /** Free with every booking (bookingMenu SOCIAL_KIT): shown on the page so the flow and the page match. */
+  included: { name: string; note: string }[];
+  /** The days they asked for when booking online (booking_requests.preferred_dates, "YYYY-MM-DD"); empty otherwise. */
+  preferredDates: string[];
+  /** When the shoot was marked shot (bookings.shot_at), ISO, or null. */
+  shotAt: string | null;
 }
 
 export interface DashboardAgent {

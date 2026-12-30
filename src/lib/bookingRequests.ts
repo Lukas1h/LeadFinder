@@ -18,8 +18,10 @@ import {
   BOOKING_CALENDAR_DAYS,
   BOOKING_SERVICES,
   PREFERRED_TIMES,
+  addOnLineDescription,
   bookingQuote,
   buildBookingMenu,
+  normalizeFlyerQuantity,
   offeredBookingServices,
   quoteBooking,
   type BookingService,
@@ -185,6 +187,8 @@ export interface BookingRequestInput {
   agentId?: string | null;
   packageKey?: string | null;
   addOns?: string[];
+  /** How many printed flyers when "flyers" is picked (see normalizeFlyerQuantity). */
+  flyerQuantity?: number | null;
   preferredTime?: string | null;
   email?: string | null;
   /** A single preferred date ("YYYY-MM-DD"); when set it replaces dates. */
@@ -235,6 +239,7 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
   const packageKey = input.packageKey?.trim() || null;
   const hasPackage = packageKey != null;
   const addOns = Array.isArray(input.addOns) ? input.addOns.filter((s): s is string => typeof s === "string") : [];
+  const flyerQuantity = normalizeFlyerQuantity(input.flyerQuantity);
   const address = (input.address ?? "").trim().slice(0, 300);
   const name = normalizeName((input.name ?? "").trim().slice(0, 120));
   const phoneDigits = (input.phone ?? "").replace(/\D/g, "").replace(/^1(\d{10})$/, "$1");
@@ -313,7 +318,7 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
   let effectivePackageKey: string | null = null;
   if (hasPackage && packageKey) {
     const menu = buildBookingMenu({ area: pricing.area, marketKey: pricing.marketKey, prices, menu: pricingMenu });
-    const quote = quoteBooking(menu, packageKey, addOns);
+    const quote = quoteBooking(menu, packageKey, addOns, flyerQuantity);
     services = quote.services;
     if (services.length === 0) return { ok: false, error: "Pick what you need." };
     items = quote.lines;
@@ -323,7 +328,10 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
     const offeredAddOns = new Set<string>(menu.addOns.map((a) => a.key));
     pickedAddOnKeys = [...new Set(addOns)].filter((k) => offeredAddOns.has(k));
     pickedAddOnNames = pickedAddOnKeys
-      .map((key) => menu.addOns.find((a) => a.key === key)?.name)
+      .map((key) => {
+        const addOn = menu.addOns.find((a) => a.key === key);
+        return addOn ? addOnLineDescription(addOn.key, addOn.name, flyerQuantity) : null;
+      })
       .filter((n): n is string => Boolean(n));
   } else {
     // Only what this market offers (price > 0); anything else is dropped.
@@ -332,12 +340,14 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
     if (services.length === 0) return { ok: false, error: "Pick what you need." };
     items = bookingQuote(services, prices, pricingMenu);
   }
-  const when = dates.length ? dates.map(dayLabel).join(" · ") : "any day";
+  const dayList = dates.map(dayLabel).join(", ");
+  const when = dates.length ? dayList : "any day";
   const today = toScheduleDateTime(new Date()).date;
   const preferredTimeLabel = `${preferred.label} (${preferred.hint})`;
-  const preferredLine = dates.length
-    ? `Preferred day: ${dayLabel(dates[0])} · ${preferredTimeLabel}.`
-    : "Preferred day: any day.";
+  const preferredDaysLabel = dates.length
+    ? `Preferred ${dates.length === 1 ? "day" : "days"}: ${dayList}`
+    : "Preferred day: any day";
+  const preferredLine = dates.length ? `${preferredDaysLabel} · ${preferredTimeLabel}.` : `${preferredDaysLabel}.`;
   const bookedWhat = pickedPackageName ? [pickedPackageName, ...pickedAddOnNames].join(" + ") : services.join(" + ");
   const requestNote = (
     hasPackage
@@ -396,6 +406,7 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
     preferredTime: preferred.key,
     packageKey: effectivePackageKey,
     addOns: pickedAddOnKeys,
+    flyerQuantity: pickedAddOnKeys.includes("flyers") ? flyerQuantity : null,
     email,
     notes: fromDashboard ? [notes, "(from dashboard)"].filter(Boolean).join(" ").slice(0, 1000) : notes,
   });
@@ -408,7 +419,7 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
     const interactionWhat = pickedPackageName ? bookedWhat : services.join(" + ");
     const interactionWhen = hasPackage
       ? dates.length
-        ? `Preferred day: ${dayLabel(dates[0])} · ${preferredTimeLabel}.`
+        ? `${preferredDaysLabel} · ${preferredTimeLabel}.`
         : `Preferred day: any day · ${preferredTimeLabel}.`
       : `Days that work: ${when}.`;
     await db.insert(agentInteractions).values({
@@ -431,7 +442,7 @@ export async function submitBookingRequest(input: BookingRequestInput): Promise<
     : services.map((s) => s[0].toUpperCase() + s.slice(1)).join(" + ");
   const pushWhen = hasPackage
     ? dates.length
-      ? `${dayLabel(dates[0])} · ${preferredTimeLabel}`
+      ? `${dayList} · ${preferredTimeLabel}`
       : `any day · ${preferredTimeLabel}`
     : dates.length
       ? when

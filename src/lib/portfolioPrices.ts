@@ -24,6 +24,15 @@ export interface PortfolioPrices {
   bundle: number;
   /** Custom flyers (print media): the 100-flyer price, shown as "starting at". */
   flyers: number;
+  /** The bigger flyer runs (agent pages' "250 for $229 · 500 for $299", same in every market; lib/bookingMenu.ts flyerTiers). */
+  flyers250: number;
+  flyers500: number;
+  /**
+   * Social video add-on (2026-12-29): a vertical 30 to 60 s agent-on-camera
+   * video. Offered in every market at the price the launch kit pages show;
+   * 0 = off. Not the same thing as `reel` (a market's listing reel).
+   */
+  socialVideo: number;
   /** Pricing sheet only (lib/pricingSheet.ts): the social media edit add-on and "The Full Package". */
   socialEdit: number;
   fullPackage: number;
@@ -44,6 +53,9 @@ export const DEFAULT_PORTFOLIO_PRICES: PortfolioPrices = {
   reel: 0,
   bundle: 650,
   flyers: 149,
+  flyers250: 229,
+  flyers500: 299,
+  socialVideo: 99,
   socialEdit: 100,
   fullPackage: 700,
 };
@@ -60,7 +72,10 @@ export const PORTFOLIO_PRICE_ITEMS: { key: keyof PortfolioPrices; label: string;
   { key: "video", label: "Video (0 = off)" },
   { key: "reel", label: "Social reel (0 = off)", addOn: true },
   { key: "bundle", label: "Everything bundle (photos, drone, floor plan, video)" },
-  { key: "flyers", label: "Custom flyers (from)" },
+  { key: "flyers", label: "Custom flyers (100)" },
+  { key: "flyers250", label: "Custom flyers (250)" },
+  { key: "flyers500", label: "Custom flyers (500)" },
+  { key: "socialVideo", label: "Social video, agent on camera (0 = off)", addOn: true },
 ];
 
 /** Keeps only valid, non-negative whole-dollar overrides. */

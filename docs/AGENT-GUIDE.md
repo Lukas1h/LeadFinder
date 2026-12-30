@@ -438,8 +438,8 @@ contact-saved, book-shoot and line-offline (Mac offline).
 `src/lib/portfolioPrices.ts` (listingPackage, photo, zillow3d, drone, floorPlans, staging, twilight,
 video, bundle, flyers — print media, the 100-flyer price ($149), shown as "Custom
 Flyers, starting at" on agent and area pages with "250 for $229 · 500 for
-$299" (`FLYER_TIERS` in the page, double-sided 8.5×11 glossy) in small print;
-same in every market (Lukas, 2026-11-30) —
+$299" (`flyers250`/`flyers500`, double-sided 8.5×11 glossy) in small print;
+same in every market (Lukas, 2026-11-30) — socialVideo ($99, 2026-12-29) —
 plus the pricing-sheet-only socialEdit and fullPackage) ← the market's
 `pricing_templates` row (`markets.pricing_template`, default `standard`, whose
 prices are the defaults) ← `markets.prices` (overrides only). `MarketIndex.prices(key)`
@@ -2154,8 +2154,20 @@ fetches `GET /api/book/menu?address=&p=&a=&t=` (public), which builds the
 market's menu (`buildBookingMenu` in `src/lib/bookingMenu.ts`, client-safe):
 packages = Photos + that market's `markets.pricing_menu` packages (no menu:
 the Listing Package / Photo + Video + Drone bundle where priced), add-ons =
-every offered service (drone, floor plan, 3D tour, reel, video) plus printed
-flyers (`prices.flyers`), one marked Popular (3D tour, else drone). Nothing
+every offered service (drone, floor plan, 3D tour, reel, video) plus the
+**social video** (`prices.socialVideo`, $99 by default in every market: a
+vertical 30 to 60 s agent-on-camera video, not a market's `reel`) and
+**printed flyers** (the agent picks a run: 100 = `prices.flyers` $149,
+250 = `flyers250` $229, 500 = `flyers500` $299, the tiers agent pages
+already showed; `flyerTiers`), each with a one-line note
+(`ADD_ON_NOTES`), one marked Popular (3D tour, else drone). Every market also
+shows the free **social kit** (`SOCIAL_KIT`: 7 posts and 3 stories, captions
+written) as "Included free" on the package step, in the price bar and on the
+booking's page (`menu.included`; never a priced line). `menu.addOns` is the
+one list of add-ons: the carousel, its upsell and the booking page's Add-ons
+(`postBookingAddOns`) all read it, so they can't drift apart (2026-12-29:
+Sacramento showed no social anything and the booking page offered a social
+video and flyers the flow hadn't). Nothing
 is hardcoded: prices are `resolveBookingPricing()` in
 `src/lib/bookingRequests.ts`: the `?p=` agent page's prices, else the
 typed address's city market (`pageFacts`), else the signed-in/dashboard
@@ -2164,7 +2176,8 @@ prices from the same function, so the live price bar (`quoteBooking`: the
 cheapest legal combination, same as the server) always equals what's charged.
 `upsellFor` offers one package upgrade that covers everything picked for at
 most +$150 ("comes free … same price" when it costs nothing extra). Calendar:
-today to +59 days or "Flexible"; time of day = `PREFERRED_TIMES` (Morning 8 to
+multi-select (tap to toggle a few days that work), today to +59 days, or
+"Flexible"; time of day = `PREFERRED_TIMES` (Morning 8 to
 11, Midday 11 to 2, Afternoon 2 to 5, Any time). Copy speaks as the business:
 "We'll reach out to confirm the booking." Design inputs come after booking,
 not in this flow. Save contact stays an agent page's one call to action
@@ -2174,7 +2187,8 @@ page's pricing or closing sections. Area pages and the main site lead with
 **Book a shoot**; the main site's secondary is **View your bookings**
 (`/a/login`, replaced Save contact 2026-12-29).
 
-Submit = `POST /api/book` (`packageKey`, `addOns`, `date`, `preferredTime`,
+Submit = `POST /api/book` (`packageKey`, `addOns`, `flyerQuantity`, `dates`
+(several; a single `date` still works), `preferredTime`,
 `email`, optional `t` = dashboard token; the old `services`/`dates` body still
 works) → `submitBookingRequest`. The agent: the dashboard token's or the
 signed-in cookie's agent wins; else whoever owns the typed phone, else the
@@ -2183,14 +2197,18 @@ link's agent, else `resolveAgentId` (phone, then a unique name, else it
 on an agent without one. Every agent who books gets a dashboard
 (`getOrCreateAgentDashboard`) so they can sign in by text later. The booking
 is always **tentative** (`initialStage(true)`, `job_date` = the picked day at
-the time of day's start hour Pacific, 10:00 for Any time); never confirmed or
-paid automatically. Notes: "Booked online|from dashboard <date>: <package> +
-<add-ons>. Preferred day: Tue Jan 6 · Morning (8 to 11)." Line items from the
-quote (flyers as "Printed flyers (100)"). It links an existing listing only on
+the earliest picked day at the time of day's start hour Pacific, 10:00 for
+Any time); never confirmed or paid automatically. Notes: "Booked online|from
+dashboard <date>: <package> + <add-ons>. Preferred days: Tue Jan 6, Wed Jan 7
+· Morning (8 to 11)." Line items from the quote (flyers as "Printed flyers
+(250)" at that run's price). After a booking inside the dashboard the
+flow calls `router.refresh()`: the dashboard layout (sidebar) is a persistent
+server layout that a fetch POST doesn't re-render, which is why the sidebar
+said "No listings yet" right after booking. It links an existing listing only on
 an exact unbooked address match, logs an inbound interaction, bumps the
 relationship to booked, credits the send, pushes Lukas "<name> booked a
 shoot", and stores the request in `booking_requests` (`package_key`,
-`add_ons`, `preferred_time`, `email`, `services`, `preferred_dates`, the
+`add_ons`, `flyer_quantity`, `preferred_time`, `email`, `services`, `preferred_dates`, the
 address as typed, `portfolio_link_id` / `area_slug`). Lukas then matches the
 day to a shooter and **Confirm date**. `website` in the body is a honeypot.
 
@@ -2211,6 +2229,23 @@ clears it ("Sign out" in the sidebar). Env: `TWILIO_VERIFY_SERVICE_SID` plus
 the API key pair (`TWILIO_API_KEY_SID`/`SECRET`) or account SID + auth token;
 without them `/api/a/login/start` answers 503 "Text sign-in isn't set up yet"
 and nothing is sent. Tests: `npx tsx --test scripts/test-agent-login.mts`.
+
+A booking's page (`/a/<token>/<bookingId>`): **Add-ons** are
+`postBookingAddOns(menu, booked, shot)` over the same menu the carousel
+builds for that address (`resolveBookingPricing` + `buildBookingMenu`), minus
+what the booking already has (its `booking_requests` package + add-ons, else
+read from its line items). Before the shoot that's the carousel's list; once
+shot only the social video and flyers (the rest need the shoot). `POST
+/api/a/<token>/addons {bookingId, key, quantity?}` accepts only an offered
+key, prices it from the menu, adds "<name> (add-on)" to an unpaid booking's
+line items once, records social video / flyers as a draft `booking_media`
+request (`video` / `flyer`), and pushes Lukas. **Photo countdown**
+(`DeliveryCountdown`, `src/lib/photoDelivery.ts`): photos are due by 10:00
+Pacific the day after the shoot (`photoDeadline`). States: requested (a
+tentative day: "You asked for <the days they picked>. We'll confirm"), upcoming (shoot day + due time), editing (a
+bar filling from shoot to deadline with time left), late (past 10:00 and not
+delivered: neutral "final touches", never a negative countdown), delivered
+(gallery has photos). Tests: `npx tsx --test scripts/test-photo-delivery.mts`.
 
 Booking credit: `attributeBookingToSend()` in `src/lib/agentIdentity.ts`
 links a booking to the outreach send that won it.

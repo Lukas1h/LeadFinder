@@ -35,9 +35,6 @@ export interface KitAgent {
   listing2?: KitAgent["listing"];
 }
 
-/** The social video add-on. Hardcoded until it's in the markets' prices. */
-const SOCIAL_VIDEO_PRICE = 99;
-
 /** Our real listing reel (1080x1920 source, 25 s, silent). */
 const LISTING_REEL = {
   mp4: "https://tlsowjhy8o8pcgzv.public.blob.vercel-storage.com/agent-page/video/listing-reel-720.mp4",
@@ -249,7 +246,7 @@ export async function LaunchKitView({
             <p className="mt-3 text-[14px] text-[#181A1C]/70">{headline.includes.join(" · ")}</p>
             <p className="mt-1.5 text-[15px] font-semibold">Social kit included, free</p>
             <div className="mt-6 space-y-1.5 border-t border-[#181A1C]/12 pt-5 text-[14px] text-[#181A1C]/70">
-              <p>Social video +{formatPrice(SOCIAL_VIDEO_PRICE)}</p>
+              {prices.socialVideo > 0 && <p>Social video +{formatPrice(prices.socialVideo)}</p>}
               <p>Printed flyers from {formatPrice(prices.flyers)}</p>
             </div>
             <div className="mt-7 flex flex-col gap-3">

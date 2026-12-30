@@ -9,19 +9,22 @@ import {
   bookings,
   listings,
 } from "@/db/schema";
+import { loadBookingAddOns } from "@/lib/agentDashboard";
 import {
-  ADDON_FLYERS,
-  ADDON_SOCIAL_VIDEO,
-  resolveFlyersPrice,
-} from "@/lib/agentDashboard";
+  BOOKING_ADD_ON_KEYS,
+  addOnLineDescription,
+  flyersPrice,
+  normalizeFlyerQuantity,
+  type BookingAddOnKey,
+} from "@/lib/bookingMenu";
 import { notifyAddOnRequested } from "@/lib/push";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Requests an add-on for one of the agent's bookings: records the request as
- * a draft booking_media row (idempotent), adds the line item once when the
- * booking isn't paid yet, and notifies Lukas.
+ * a draft booking_media row for the after-shoot add-ons (idempotent), adds the
+ * line item once when the booking isn't paid yet, and notifies Lukas.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -43,14 +46,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
-  const { bookingId, key } = body as { bookingId?: unknown; key?: unknown };
+  const { bookingId, key: rawKey, quantity } = body as { bookingId?: unknown; key?: unknown; quantity?: unknown };
 
   if (typeof bookingId !== "string" || !UUID_RE.test(bookingId)) {
     return NextResponse.json({ error: "bookingId is required" }, { status: 400 });
   }
-  if (key !== "social_video" && key !== "flyers") {
+  const key = rawKey === "social_video" ? "socialVideo" : rawKey;
+  if (typeof key !== "string" || !(BOOKING_ADD_ON_KEYS as readonly string[]).includes(key)) {
     return NextResponse.json({ error: "Unknown add-on" }, { status: 400 });
   }
+  const addOnKey = key as BookingAddOnKey;
 
   const [booking] = await db
     .select({
@@ -70,44 +75,40 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     .limit(1);
   if (!booking) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const isSocialVideo = key === "social_video";
-  const kind = isSocialVideo ? ADDON_SOCIAL_VIDEO.mediaKind : ADDON_FLYERS.mediaKind;
-  const label = isSocialVideo ? ADDON_SOCIAL_VIDEO.label : ADDON_FLYERS.label;
-  const description = isSocialVideo ? ADDON_SOCIAL_VIDEO.lineItemDescription : ADDON_FLYERS.lineItemDescription;
-  const price = isSocialVideo
-    ? ADDON_SOCIAL_VIDEO.price
-    : await resolveFlyersPrice({
-        city: booking.listingCity ?? booking.city,
-        state: booking.listingState ?? booking.state,
-      });
+  const addOnData = await loadBookingAddOns(booking, dashboard.agentId);
+  const addOn = addOnData.menu.addOns.find((a) => a.key === addOnKey);
+  const alreadyRequested = addOnData.requested.has(addOnKey);
+  const isOffered = addOnData.offered.some((a) => a.key === addOnKey);
+  if (!addOn || (!isOffered && !alreadyRequested)) {
+    return NextResponse.json({ error: "That add-on isn't available for this booking." }, { status: 400 });
+  }
 
-  const existingMedia = await db
-    .select({ data: bookingMedia.data })
-    .from(bookingMedia)
-    .where(
-      and(
-        eq(bookingMedia.bookingId, bookingId),
-        eq(bookingMedia.kind, kind),
-        eq(bookingMedia.status, "draft"),
-      ),
-    );
-  const alreadyRequested = existingMedia.some(
-    (row) => Boolean((row.data as { requested?: unknown } | null | undefined)?.requested),
-  );
+  const flyerQuantity = normalizeFlyerQuantity(quantity);
+  const price = addOnKey === "flyers" ? flyersPrice(addOnData.menu.prices, flyerQuantity) : addOn.price;
+  const label = addOnLineDescription(addOnKey, addOn.name, flyerQuantity);
+  const description = `${label} (add-on)`;
 
-  if (!alreadyRequested) {
+  const mediaKind = addOnKey === "socialVideo" ? "video" : addOnKey === "flyers" ? "flyer" : null;
+  if (mediaKind && !alreadyRequested) {
     await db.insert(bookingMedia).values({
       bookingId,
-      kind,
+      kind: mediaKind,
       status: "draft",
-      data: { requested: true, label, price },
+      data: {
+        requested: true,
+        label,
+        price,
+        addOnKey,
+        ...(addOnKey === "flyers" ? { quantity: flyerQuantity } : {}),
+      },
     });
   }
 
   // Never touch a paid (completed) booking's line items — only the request
   // row above records it for Lukas to bill separately.
   const paid = booking.stage === "completed" || booking.paidAt != null;
-  if (!paid) {
+  // Already requested = already billed: a repeat (another flyer run) doesn't add a second line.
+  if (!paid && !alreadyRequested) {
     const existingItems = await db
       .select({ id: bookingLineItems.id })
       .from(bookingLineItems)

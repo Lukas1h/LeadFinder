@@ -15,14 +15,71 @@ import {
  * client-safe (no db), so the page's price preview and the server's line items
  * come from the same code. lib/bookingRequests.ts resolves the market's prices
  * and menu (resolveBookingPricing) and builds this with buildBookingMenu.
+ *
+ * One source of truth (2026-12-29): the booking carousel, its upsell and the
+ * booking page's "Add-ons" after booking (postBookingAddOns) all read
+ * menu.addOns, so an add-on is offered in all of them or none. Every market
+ * gets the free social kit (menu.included) and, where priced, the social
+ * video (prices.socialVideo) and printed flyers (flyerTiers: 100, 250, 500).
  */
 
 /** Booking keys ("tour3d" = Zillow 3D tour + floor plan, MenuService "zillow3d"). */
 export const BOOKING_SERVICES = ["photos", "drone", "floorPlan", "tour3d", "reel", "video"] as const;
 export type BookingService = (typeof BOOKING_SERVICES)[number];
 
-/** Add-ons are booking services, plus printed flyers (not a shoot service, priced from prices.flyers). */
-export type BookingAddOnKey = Exclude<BookingService, "photos"> | "flyers";
+/**
+ * Add-ons are booking services, plus two extras that aren't shoot services:
+ * the social video (prices.socialVideo) and printed flyers (flyerTiers).
+ */
+export type BookingAddOnKey = Exclude<BookingService, "photos"> | "socialVideo" | "flyers";
+export const BOOKING_ADD_ON_KEYS: readonly BookingAddOnKey[] = ["drone", "floorPlan", "tour3d", "reel", "video", "socialVideo", "flyers"];
+/** Add-ons that don't need the shoot, so they can still be added after it. */
+export const AFTER_SHOOT_ADD_ONS: readonly BookingAddOnKey[] = ["socialVideo", "flyers"];
+
+/** Flyer runs an agent can pick (the agent pages' tiers: 100, 250, 500). */
+export const FLYER_QUANTITIES = [100, 250, 500] as const;
+export const DEFAULT_FLYER_QUANTITY = 100;
+
+/** Each run and its price in this market; a tier priced 0 isn't offered. */
+export function flyerTiers(prices: PortfolioPrices): { quantity: number; price: number }[] {
+  const price: Record<number, number> = { 100: prices.flyers, 250: prices.flyers250, 500: prices.flyers500 };
+  return FLYER_QUANTITIES.map((quantity) => ({ quantity, price: price[quantity] ?? 0 })).filter((t) => t.price > 0);
+}
+
+/** The price of a flyer run (an unknown quantity is the 100 run). */
+export function flyersPrice(prices: PortfolioPrices, quantity: number): number {
+  const tiers = flyerTiers(prices);
+  return (tiers.find((t) => t.quantity === normalizeFlyerQuantity(quantity)) ?? tiers[0])?.price ?? 0;
+}
+
+/** Snaps anything to an offered quantity (default 100). */
+export function normalizeFlyerQuantity(quantity: unknown): number {
+  const n = typeof quantity === "number" ? quantity : Number(quantity);
+  return (FLYER_QUANTITIES as readonly number[]).includes(n) ? n : DEFAULT_FLYER_QUANTITY;
+}
+
+/** Free with every booking, in every market (the launch kit pages promise it). */
+export const SOCIAL_KIT = {
+  key: "socialKit",
+  name: "Social kit",
+  note: "7 posts and 3 stories, captions written",
+} as const;
+
+/** One line under each add-on so agents know what they're getting. */
+export const ADD_ON_NOTES: Record<BookingAddOnKey, string> = {
+  drone: "Aerial photos of the home and lot",
+  floorPlan: "A floor plan of the home for the MLS",
+  tour3d: "Zillow 3D tour, floor plan included",
+  reel: "Short vertical reel of the home, 30 to 45 s",
+  video: "Horizontal walkthrough film of the home",
+  socialVideo: "Vertical 30 to 60 s video of you introducing the home",
+  flyers: "Designed for this listing and printed",
+};
+
+/** Line-item wording for an add-on (the booking and an add-on requested later read the same). */
+export function addOnLineDescription(key: BookingAddOnKey, name: string, flyerQuantity = DEFAULT_FLYER_QUANTITY): string {
+  return key === "flyers" ? `Printed flyers (${normalizeFlyerQuantity(flyerQuantity)})` : name;
+}
 
 /** When in the day suits them. Lukas still confirms the actual time. */
 export const PREFERRED_TIMES = [
@@ -53,9 +110,12 @@ export interface BookingPackageOption {
 export interface BookingAddOnOption {
   key: BookingAddOnKey;
   name: string;
+  /** Flyers: the 100 run's price ("from"); `quantities` has each run's. */
   price: number;
-  /** Small print ("100 printed flyers"). */
+  /** What it is (ADD_ON_NOTES). */
   note?: string;
+  /** Flyers only: the runs to pick from, each with its price. */
+  quantities?: { quantity: number; price: number }[];
   /** The one add-on to nudge ("Popular"); at most one. */
   popular?: boolean;
 }
@@ -68,6 +128,8 @@ export interface BookingMenu {
   packages: BookingPackageOption[];
   /** Everything offered on top of a package; the page hides add-ons the chosen package already covers. */
   addOns: BookingAddOnOption[];
+  /** Free with every booking (the social kit), shown in every market's flow. */
+  included: { key: string; name: string; note: string }[];
   /** The market's small print ("Homes over 3,000 sq ft: +$50…"). */
   notes: string[];
   /** Raw inputs, so quoteBooking can price exactly like the server. */
@@ -81,7 +143,9 @@ export interface BookingQuoteLine {
 }
 
 export interface BookingQuote {
+  /** Priced lines; free inclusions (the social kit) are in `included`, not here. */
   lines: BookingQuoteLine[];
+  included: { name: string; note: string }[];
   total: number;
   /** The booking services billed (package includes + service add-ons, unoffered dropped). */
   services: BookingService[];
@@ -205,15 +269,20 @@ export function buildBookingMenu(input: { area: string; marketKey: string | null
       key,
       name: SERVICE_LABELS[menuKey],
       price: servicePrice(prices, menuKey),
+      note: ADD_ON_NOTES[key],
       ...(key === popularKey ? { popular: true } : {}),
     });
+  }
+  if (prices.socialVideo > 0) {
+    addOns.push({ key: "socialVideo", name: "Social video", price: prices.socialVideo, note: ADD_ON_NOTES.socialVideo });
   }
   if (prices.flyers > 0) {
     addOns.push({
       key: "flyers",
       name: "Printed flyers",
       price: prices.flyers,
-      note: "100 flyers, designed for this listing",
+      note: ADD_ON_NOTES.flyers,
+      quantities: flyerTiers(prices),
     });
   }
 
@@ -222,18 +291,25 @@ export function buildBookingMenu(input: { area: string; marketKey: string | null
     marketKey,
     packages: sortedPackages,
     addOns,
+    included: [{ ...SOCIAL_KIT }],
     notes: menu?.notes ?? [],
     prices,
     menu,
   };
 }
 
-export function quoteBooking(menu: BookingMenu, packageKey: string, addOns: readonly string[]): BookingQuote {
+export function quoteBooking(
+  menu: BookingMenu,
+  packageKey: string,
+  addOns: readonly string[],
+  flyerQuantity: number = DEFAULT_FLYER_QUANTITY,
+): BookingQuote {
+  const included = (menu.included ?? []).map((i) => ({ name: i.name, note: i.note }));
   const pickedPackage =
     menu.packages.find((p) => p.key === packageKey) ??
     menu.packages.find((p) => p.key === "photos") ??
     menu.packages[0];
-  if (!pickedPackage) return { lines: [], total: 0, services: [] };
+  if (!pickedPackage) return { lines: [], included, total: 0, services: [] };
 
   const offeredAddOns = new Set(menu.addOns.map((a) => a.key));
   const picked = new Set<BookingService>(pickedPackage.includes);
@@ -243,26 +319,51 @@ export function quoteBooking(menu: BookingMenu, packageKey: string, addOns: read
   }
   const services = BOOKING_SERVICES.filter((s) => picked.has(s));
   const lines = bookingQuote(services, menu.prices, menu.menu);
-  if (offeredAddOns.has("flyers") && addOns.includes("flyers")) {
-    lines.push({ description: "Printed flyers (100)", amount: menu.prices.flyers });
+  if (offeredAddOns.has("socialVideo") && addOns.includes("socialVideo")) {
+    lines.push({ description: addOnLineDescription("socialVideo", "Social video"), amount: menu.prices.socialVideo });
   }
-  return { lines, total: lines.reduce((t, l) => t + l.amount, 0), services };
+  if (offeredAddOns.has("flyers") && addOns.includes("flyers")) {
+    lines.push({ description: addOnLineDescription("flyers", "Printed flyers", flyerQuantity), amount: flyersPrice(menu.prices, flyerQuantity) });
+  }
+  return { lines, included, total: lines.reduce((t, l) => t + l.amount, 0), services };
 }
 
-export function upsellFor(menu: BookingMenu, packageKey: string, addOns: readonly string[]): BookingUpsell | null {
-  const current = quoteBooking(menu, packageKey, addOns);
+/**
+ * What a booking's page offers under "Add-ons" (2026-12-29): the same
+ * menu.addOns the carousel offered, minus what the booking already has
+ * (its package's services and the add-ons picked or requested). Once shot,
+ * only the add-ons that don't need the shoot (social video, flyers).
+ */
+export function postBookingAddOns(
+  menu: BookingMenu,
+  booked: { services: readonly string[]; addOns: readonly string[] },
+  shot: boolean,
+): BookingAddOnOption[] {
+  const has = new Set<string>([...booked.services, ...booked.addOns]);
+  if (has.has("tour3d")) has.add("floorPlan");
+  return menu.addOns.filter((a) => !has.has(a.key) && (!shot || AFTER_SHOOT_ADD_ONS.includes(a.key)));
+}
+
+export function upsellFor(
+  menu: BookingMenu,
+  packageKey: string,
+  addOns: readonly string[],
+  flyerQuantity: number = DEFAULT_FLYER_QUANTITY,
+): BookingUpsell | null {
+  const current = quoteBooking(menu, packageKey, addOns, flyerQuantity);
   const currentPackage =
     menu.packages.find((p) => p.key === packageKey) ??
     menu.packages.find((p) => p.key === "photos") ??
     menu.packages[0];
   if (!currentPackage) return null;
-  const flyersOnly = addOns.includes("flyers") ? ["flyers"] : [];
+  // Extras that aren't shoot services ride along unchanged into any package.
+  const extras = addOns.filter((k) => (AFTER_SHOOT_ADD_ONS as readonly string[]).includes(k));
   let best: { pkg: BookingPackageOption; extra: number; adds: string[] } | null = null;
   for (const pkg of menu.packages) {
     if (pkg.key === currentPackage.key) continue;
     const added = pkg.includes.filter((s) => !current.services.includes(s));
     if (added.length === 0 || !current.services.every((s) => pkg.includes.includes(s))) continue;
-    const extra = quoteBooking(menu, pkg.key, flyersOnly).total - current.total;
+    const extra = quoteBooking(menu, pkg.key, extras, flyerQuantity).total - current.total;
     if (extra < 0 || extra > 150) continue;
     if (!best || extra < best.extra) {
       best = {

@@ -1,15 +1,15 @@
 import { randomBytes } from "crypto";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentDashboards,
   agents,
   bookingLineItems,
   bookingMedia,
+  bookingRequests,
   bookings,
   listings,
   portfolioLinks,
-  portfolioTemplates,
   type Agent,
   type BookingMedia,
   type DashboardAgentDetails,
@@ -29,28 +29,20 @@ import type { BookingStage } from "@/lib/bookingStages";
 import { listGalleryMedia } from "@/lib/dropbox";
 import { MarketIndex } from "@/lib/markets";
 import { loadMarketDefs } from "@/lib/marketsData";
-import { DEFAULT_PORTFOLIO_PRICES, resolvePortfolioPrices, type PortfolioPrices } from "@/lib/portfolioPrices";
+import type { PortfolioPrices } from "@/lib/portfolioPrices";
 import { GALLERY_ORIGIN } from "@/lib/siteUrls";
 import { pageFacts } from "@/lib/pageFacts";
 import { resolveMenu, servicePrice, type PricingMenu } from "@/lib/pricingMenu";
 import { DASHBOARD_BOOKING_DAYS_AHEAD, bookingFormDays, bookingToMenuService, type BookingService } from "@/lib/bookingRequests";
+import {
+  buildBookingMenu,
+  postBookingAddOns,
+  type BookingAddOnKey,
+  type BookingAddOnOption,
+  type BookingMenu,
+} from "@/lib/bookingMenu";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export const ADDON_SOCIAL_VIDEO = {
-  key: "social_video" as const,
-  label: "Social video",
-  price: 99,
-  mediaKind: "video" as const,
-  lineItemDescription: "Social video (add-on)",
-};
-
-export const ADDON_FLYERS = {
-  key: "flyers" as const,
-  label: "Printed flyers",
-  mediaKind: "flyer" as const,
-  lineItemDescription: "Printed flyers (add-on)",
-};
 
 export interface RawKitPostDef {
   template?: unknown;
@@ -296,7 +288,9 @@ const bookingSelect = {
   city: bookings.city,
   state: bookings.state,
   jobDate: bookings.jobDate,
+  dateTentative: bookings.dateTentative,
   stage: bookings.stage,
+  shotAt: bookings.shotAt,
   createdAt: bookings.createdAt,
   galleryToken: bookings.galleryToken,
   dropboxFolderLink: bookings.dropboxFolderLink,
@@ -315,7 +309,9 @@ type BookingJoinRow = {
   city: string | null;
   state: string | null;
   jobDate: Date | null;
+  dateTentative: boolean;
   stage: BookingStage;
+  shotAt: Date | null;
   createdAt: Date;
   galleryToken: string | null;
   dropboxFolderLink: string | null;
@@ -335,6 +331,7 @@ function summaryBase(row: BookingJoinRow): Omit<DashboardBookingSummary, "thumbU
     address: row.listingAddress ?? row.address ?? "",
     cityLine: [city, state].filter(Boolean).join(", "),
     jobDate: row.jobDate ? row.jobDate.toISOString() : null,
+    dateTentative: row.dateTentative,
     stage: row.stage,
     badge: badgeForStage(row.stage),
   };
@@ -356,6 +353,168 @@ async function galleryFor(
 function thumbUrlFor(galleryToken: string | null, photoName: string | undefined): string | null {
   if (!galleryToken || !photoName) return null;
   return `/api/gallery/${galleryToken}/thumbnail?name=${encodeURIComponent(photoName)}&size=w480h320`;
+}
+
+export type BookingAddOnBookingRow = {
+  id: string;
+  stage: BookingStage;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  listingAddress: string | null;
+  listingCity: string | null;
+  listingState: string | null;
+};
+
+type BookingAddOnRequestFacts = { packageKey: string | null; addOns: string[] | null; preferredDates?: string[] };
+type BookingAddOnLineItemFacts = { description: string };
+type BookingAddOnMediaFacts = { kind: string; status: string; data: Record<string, unknown> | null };
+
+export interface BookingAddOnSelection {
+  offered: BookingAddOnOption[];
+  requested: Set<BookingAddOnKey>;
+  addOns: DashboardAddOn[];
+}
+
+/**
+ * The booking menu a booking's page offers under "Add-ons": the same menu the
+ * booking carousel showed, resolved for this booking's address and agent.
+ */
+export async function bookingAddOnMenu(
+  row: Pick<BookingAddOnBookingRow, "address" | "city" | "state" | "listingAddress" | "listingCity" | "listingState">,
+  agentId: string,
+): Promise<BookingMenu> {
+  const { resolveBookingPricing } = await import("@/lib/bookingRequests");
+  // Just the street line (some rows hold the whole address), so the city is found.
+  const street = (row.listingAddress ?? row.address ?? "").split(",")[0].trim() || "-";
+  const city = row.listingCity ?? row.city ?? "";
+  const state = row.listingState ?? row.state ?? "";
+  const address = city ? [street, city, state].filter(Boolean).join(", ") : "";
+  const pricing = await resolveBookingPricing({ address, agentId });
+  return buildBookingMenu({ area: pricing.area, marketKey: pricing.marketKey, prices: pricing.prices, menu: pricing.menu });
+}
+
+/**
+ * Works out what a booking already has (its booking request, or its line items
+ * when there isn't one), whether it has been shot, and which add-ons were
+ * already requested from the booking page. Shared by the dashboard loader and
+ * the add-on request API so both offer the same list.
+ */
+export function selectBookingAddOns(
+  menu: BookingMenu,
+  input: {
+    stage: BookingStage;
+    request: BookingAddOnRequestFacts | null;
+    lineItems: readonly BookingAddOnLineItemFacts[];
+    mediaRows: readonly BookingAddOnMediaFacts[];
+  },
+): BookingAddOnSelection {
+  const hasRequestedMedia = (kind: string) =>
+    input.mediaRows.some(
+      (m) =>
+        m.kind === kind &&
+        m.status === "draft" &&
+        Boolean((m.data as { requested?: unknown } | null | undefined)?.requested),
+    );
+  const lineDescriptions = new Set(input.lineItems.map((item) => item.description));
+  const requested = new Set<BookingAddOnKey>();
+  for (const addOn of menu.addOns) {
+    if (addOn.key === "socialVideo") {
+      if (hasRequestedMedia("video")) requested.add(addOn.key);
+    } else if (addOn.key === "flyers") {
+      if (hasRequestedMedia("flyer")) requested.add(addOn.key);
+    } else if (lineDescriptions.has(`${addOn.name} (add-on)`)) {
+      requested.add(addOn.key);
+    }
+  }
+
+  let services: string[];
+  let addOns: string[];
+  if (input.request) {
+    const pkg = menu.packages.find((p) => p.key === input.request!.packageKey);
+    services = pkg ? [...pkg.includes] : ["photos"];
+    addOns = input.request.addOns ?? [];
+  } else {
+    const lineServices = new Set<string>();
+    const lineAddOns = new Set<string>();
+    for (const item of input.lineItems) {
+      const description = item.description.trim();
+      if (description.toLowerCase().endsWith(" (add-on)")) continue;
+      const lc = description.toLowerCase();
+      if (lc.includes("bundle")) {
+        lineServices.add("photos");
+        lineServices.add("drone");
+        lineServices.add("video");
+      }
+      if (lc.includes("drone")) lineServices.add("drone");
+      if (lc.includes("floor plan")) lineServices.add("floorPlan");
+      if (lc.includes("3d")) {
+        lineServices.add("tour3d");
+        lineServices.add("floorPlan");
+      }
+      if (lc.includes("reel")) lineServices.add("reel");
+      if (lc.includes("social video")) lineAddOns.add("socialVideo");
+      else if (lc.includes("video") || lc.includes("film")) lineServices.add("video");
+      if (lc.includes("flyer")) lineAddOns.add("flyers");
+    }
+    services = [...lineServices];
+    addOns = [...lineAddOns];
+  }
+
+  const shot = input.stage !== "tentative" && input.stage !== "scheduled";
+  const offered = postBookingAddOns(menu, { services, addOns }, shot);
+  const offeredKeys = new Set(offered.map((a) => a.key));
+  const addOnsList: DashboardAddOn[] = menu.addOns
+    .filter((a) => offeredKeys.has(a.key) || requested.has(a.key))
+    .map((a) => ({
+      key: a.key,
+      label: a.name,
+      price: a.price,
+      note: a.note ?? null,
+      quantities: a.quantities ?? null,
+      requested: requested.has(a.key),
+    }));
+  return { offered, requested, addOns: addOnsList };
+}
+
+/** Loads the booking's menu and the add-ons it offers, with their requested state. */
+export async function loadBookingAddOns(
+  row: BookingAddOnBookingRow,
+  agentId: string,
+  preloaded?: {
+    lineItems?: readonly BookingAddOnLineItemFacts[];
+    mediaRows?: readonly BookingAddOnMediaFacts[];
+  },
+): Promise<BookingAddOnSelection & { menu: BookingMenu; preferredDates: string[] }> {
+  const lineItemsPromise: Promise<readonly BookingAddOnLineItemFacts[]> = preloaded?.lineItems
+    ? Promise.resolve(preloaded.lineItems)
+    : db
+        .select({ description: bookingLineItems.description })
+        .from(bookingLineItems)
+        .where(eq(bookingLineItems.bookingId, row.id));
+  const mediaRowsPromise: Promise<readonly BookingAddOnMediaFacts[]> = preloaded?.mediaRows
+    ? Promise.resolve(preloaded.mediaRows)
+    : db
+        .select({ kind: bookingMedia.kind, status: bookingMedia.status, data: bookingMedia.data })
+        .from(bookingMedia)
+        .where(eq(bookingMedia.bookingId, row.id));
+  const [menu, requestRows, lineItems, mediaRows] = await Promise.all([
+    bookingAddOnMenu(row, agentId),
+    db
+      .select({ packageKey: bookingRequests.packageKey, addOns: bookingRequests.addOns, preferredDates: bookingRequests.preferredDates })
+      .from(bookingRequests)
+      .where(eq(bookingRequests.bookingId, row.id))
+      .orderBy(desc(bookingRequests.createdAt))
+      .limit(1),
+    lineItemsPromise,
+    mediaRowsPromise,
+  ]);
+  const request = requestRows[0] ?? null;
+  return {
+    menu,
+    preferredDates: request?.preferredDates ?? [],
+    ...selectBookingAddOns(menu, { stage: row.stage, request, lineItems, mediaRows }),
+  };
 }
 
 export async function loadDashboard(token: string): Promise<DashboardData | null> {
@@ -458,32 +617,7 @@ export async function loadDashboardBooking(token: string, bookingId: string): Pr
   const kitMedia = approved.filter((m) => m.kind === "social_kit").at(-1) ?? null;
   const kit = kitMedia ? buildKit(token, kitMedia) : null;
 
-  const requested = (kind: "video" | "flyer") =>
-    mediaRows.some(
-      (m) =>
-        m.kind === kind &&
-        m.status === "draft" &&
-        Boolean((m.data as { requested?: unknown } | null | undefined)?.requested),
-    );
-
-  const city = row.listingCity ?? row.city;
-  const state = row.listingState ?? row.state;
-  const flyersPrice = await resolveFlyersPrice({ city, state });
-
-  const addOns: DashboardAddOn[] = [
-    {
-      key: ADDON_SOCIAL_VIDEO.key,
-      label: ADDON_SOCIAL_VIDEO.label,
-      price: ADDON_SOCIAL_VIDEO.price,
-      requested: requested("video"),
-    },
-    {
-      key: ADDON_FLYERS.key,
-      label: ADDON_FLYERS.label,
-      price: flyersPrice,
-      requested: requested("flyer"),
-    },
-  ];
+  const addOnData = await loadBookingAddOns(row, dashboard.agentId, { lineItems, mediaRows });
 
   const total = lineItems.reduce((sum, item) => sum + item.amount, 0);
   const paid = row.paidAt != null;
@@ -508,55 +642,11 @@ export async function loadDashboardBooking(token: string, bookingId: string): Pr
     flyers,
     kit,
     invoice,
-    addOns,
+    addOns: addOnData.addOns,
+    included: addOnData.menu.included.map(({ name, note }) => ({ name, note })),
+    shotAt: row.shotAt ? row.shotAt.toISOString() : null,
+    preferredDates: addOnData.preferredDates,
   };
-}
-
-/**
- * A booking's market flyers ("from") price, resolved the same way the
- * portfolio page does: the market's pricing template prices, then its own
- * overrides, over the defaults (src/lib/portfolioPrices.ts).
- */
-export async function resolveFlyersPrice(place: { city?: string | null; state?: string | null }): Promise<number> {
-  const area = place.city?.trim();
-  if (!area) return DEFAULT_PORTFOLIO_PRICES.flyers;
-  try {
-    const mk = new MarketIndex(await loadMarketDefs());
-    const shooter = mk.shooterMarketForArea(area);
-    const towns = [area.toLowerCase()];
-    if (shooter) {
-      towns.push(shooter.base.name.toLowerCase());
-      const firstTown = mk.shooterMarketTowns(shooter.key)[0];
-      if (firstTown) towns.push(firstTown.toLowerCase());
-    }
-
-    let templatePrices: Partial<PortfolioPrices> = {};
-    for (const town of towns) {
-      if (!town) continue;
-      const [template] = await db
-        .select({ content: portfolioTemplates.content })
-        .from(portfolioTemplates)
-        .where(sql`${town} = any(${portfolioTemplates.towns})`)
-        .orderBy(desc(portfolioTemplates.updatedAt))
-        .limit(1);
-      const prices = template?.content?.prices;
-      if (prices) {
-        templatePrices = prices;
-        break;
-      }
-    }
-
-    const market = shooter ?? mk.get(mk.marketFor({ city: area, state: place.state ?? null }));
-    const prices = resolvePortfolioPrices({
-      ...templatePrices,
-      ...market?.templatePrices,
-      ...market?.prices,
-    });
-    return prices.flyers;
-  } catch (err) {
-    console.error("agent dashboard: resolving flyers price failed", err);
-    return DEFAULT_PORTFOLIO_PRICES.flyers;
-  }
 }
 
 /** The services the dashboard booking form offers, in order: Photos, Drone, Video (plus Floor plan / 3D tour where priced). */

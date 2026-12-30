@@ -24,6 +24,7 @@ export async function POST(req: NextRequest) {
   if (typeof body.website === "string" && body.website.trim()) return NextResponse.json({ ok: true, firstName: null, items: [] });
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const arr = (v: unknown, max = 31) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, max) : []);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   const t = str(body.t).trim() || null;
   try {
     let agentId: string | null = null;
@@ -78,6 +79,7 @@ export async function POST(req: NextRequest) {
       notes: str(body.notes) || null,
       packageKey: str(body.packageKey) || null,
       addOns: arr(body.addOns, 10),
+      flyerQuantity: num(body.flyerQuantity),
       preferredTime: str(body.preferredTime) || null,
       email: str(body.email) || null,
       date: str(body.date) || null,

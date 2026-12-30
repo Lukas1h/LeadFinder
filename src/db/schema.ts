@@ -2255,6 +2255,9 @@ export const bookingRequests = pgTable("booking_requests", {
   preferredTime: text("preferred_time"),
   packageKey: text("package_key"),
   addOns: text("add_ons").array(),
+  // How many printed flyers when add_ons has "flyers" (100, 250 or 500,
+  // lib/bookingMenu.ts flyerTiers). 2026-12-29.
+  flyerQuantity: integer("flyer_quantity"),
   email: text("email"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

@@ -1,9 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Check, Plus } from "lucide-react";
 import type { DashboardAddOn } from "@/lib/agentDashboardTypes";
+import { DEFAULT_FLYER_QUANTITY } from "@/lib/bookingMenu";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export function AddOns({ token, bookingId, addOns }: { token: string; bookingId: string; addOns: DashboardAddOn[] }) {
   return (
@@ -16,24 +19,52 @@ export function AddOns({ token, bookingId, addOns }: { token: string; bookingId:
 }
 
 function AddOnTile({ token, bookingId, addOn }: { token: string; bookingId: string; addOn: DashboardAddOn }) {
+  const router = useRouter();
   const [state, setState] = useState<"idle" | "sending" | "done" | "error">(addOn.requested ? "done" : "idle");
+  const quantities = addOn.key === "flyers" ? (addOn.quantities ?? []) : [];
+  const [qty, setQty] = useState<number>(
+    quantities.some((t) => t.quantity === DEFAULT_FLYER_QUANTITY) ? DEFAULT_FLYER_QUANTITY : (quantities[0]?.quantity ?? DEFAULT_FLYER_QUANTITY),
+  );
+  // Flyers: each run has its own price (bookingMenu flyerTiers).
+  const price = quantities.find((t) => t.quantity === qty)?.price ?? addOn.price;
   async function request() {
     setState("sending");
     const res = await fetch(`/api/a/${token}/addons`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ bookingId, key: addOn.key }),
+      body: JSON.stringify({ bookingId, key: addOn.key, ...(quantities.length > 0 ? { quantity: qty } : {}) }),
     }).catch(() => null);
     setState(res?.ok ? "done" : "error");
+    if (res?.ok) router.refresh();
   }
   return (
     <div className="flex flex-col justify-between gap-4 rounded-lg border bg-card p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="text-sm font-medium">{addOn.label}</div>
-        <div className="shrink-0 text-sm tabular-nums">
-          {addOn.key === "flyers" && <span className="text-muted-foreground">from </span>}
-          <span className="font-semibold">${addOn.price}</span>
+      <div className="space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">{addOn.label}</div>
+            {addOn.note && <p className="mt-0.5 text-xs text-muted-foreground">{addOn.note}</p>}
+          </div>
+          <div className="shrink-0 text-sm font-semibold tabular-nums">${price.toLocaleString("en-US")}</div>
         </div>
+        {quantities.length > 0 && state !== "done" && (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="How many flyers">
+            {quantities.map((t) => (
+              <button
+                key={t.quantity}
+                type="button"
+                aria-pressed={qty === t.quantity}
+                onClick={() => setQty(t.quantity)}
+                className={cn(
+                  "rounded-md border px-2.5 py-1 text-xs tabular-nums transition-colors",
+                  qty === t.quantity ? "border-foreground bg-foreground text-background" : "hover:bg-accent/50",
+                )}
+              >
+                {t.quantity}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {state === "done" ? (
         <p className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">

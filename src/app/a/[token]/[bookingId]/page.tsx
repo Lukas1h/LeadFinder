@@ -1,18 +1,19 @@
 import { notFound } from "next/navigation";
 import { after } from "next/server";
 import type { Metadata } from "next";
-import { CalendarDays, CheckCircle2, Clock, Download, ExternalLink, FileText, Image as ImageIcon, Sparkles } from "lucide-react";
+import { CalendarDays, CheckCircle2, Clock, Download, ExternalLink, FileText, Gift, Image as ImageIcon, Sparkles } from "lucide-react";
 import { loadDashboardBooking, touchDashboardView } from "@/lib/agentDashboard";
 import type { DashboardBookingDetail } from "@/lib/agentDashboardTypes";
 import { Badge } from "../Badge";
 import { PhotoGrid } from "../PhotoGrid";
 import { KitGrid } from "../KitGrid";
 import { AddOns } from "../AddOns";
+import { DeliveryCountdown } from "../DeliveryCountdown";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DashTabs, ViewAll } from "../DashTabs";
-import { formatDate, formatShootDay } from "../ui";
+import { formatDate } from "../ui";
 
 type Params = { params: Promise<{ token: string; bookingId: string }> };
 
@@ -58,23 +59,39 @@ export default async function BookingPage({ params }: Params) {
 
       {notShot ? (
         <div className="mt-6 space-y-6">
-          <Card>
-            <CardContent className="flex flex-col items-center gap-3 py-8 text-center">
-              <div className="flex size-10 items-center justify-center rounded-lg border bg-muted/50">
-                <CalendarDays className="size-5 text-muted-foreground" />
-              </div>
-              {b.jobDate ? (
-                <div className="space-y-1">
-                  <p className="text-base font-medium">Shoot scheduled for {formatShootDay(b.jobDate)}.</p>
-                  <p className="text-sm text-muted-foreground">Your photos, video and social posts will show up here the day after.</p>
+          <DeliveryCountdown
+            jobDate={b.jobDate}
+            dateTentative={b.dateTentative}
+            preferredDates={b.preferredDates}
+            shot={false}
+            delivered={hasPhotos}
+            galleryHref={null}
+          />
+          {!b.jobDate && (
+            <Card>
+              <CardContent className="flex flex-col items-center gap-3 py-8 text-center">
+                <div className="flex size-10 items-center justify-center rounded-lg border bg-muted/50">
+                  <CalendarDays className="size-5 text-muted-foreground" />
                 </div>
-              ) : (
                 <p className="max-w-sm text-sm text-muted-foreground">
                   Your shoot is booked. Photos will show up here the day after the shoot.
                 </p>
-              )}
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          )}
+          {b.included.length > 0 && (
+            <ul className="space-y-1.5">
+              {b.included.map((i) => (
+                <li key={i.name} className="flex items-start gap-2 text-sm">
+                  <Gift className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <span>
+                    <span className="font-medium">Included free:</span> {i.name}
+                    <span className="text-muted-foreground"> · {i.note}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
           {b.addOns.length > 0 && (
             <section className="space-y-3">
               <div>
@@ -98,6 +115,14 @@ export default async function BookingPage({ params }: Params) {
           </div>
 
           <TabsContent value="overview" className="space-y-4">
+            <DeliveryCountdown
+              jobDate={b.jobDate}
+              dateTentative={b.dateTentative}
+              shot
+              delivered={hasPhotos}
+              galleryHref={null}
+              action={<ViewAll tab="photos" label="See photos" />}
+            />
             {(hasPhotos || hasAnyVideo || hasKit) && (
               <Card>
                 <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, CheckCircle2, Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Check, CheckCircle2, Gift, Loader2, X } from "lucide-react";
 import {
   BOOKING_CALENDAR_DAYS,
+  DEFAULT_FLYER_QUANTITY,
   PREFERRED_TIMES,
   quoteBooking,
   upsellFor,
@@ -40,9 +42,16 @@ const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 const dayKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const fromKey = (k: string) => new Date(`${k}T12:00:00`);
-const dayLabel = (k: string) => fromKey(k).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+const chipLabel = (k: string) => fromKey(k).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 
-type Done = { firstName: string; items: { description: string; amount: number }[]; bookingId: string; address: string; when: string };
+type Done = {
+  firstName: string;
+  items: { description: string; amount: number }[];
+  included: { name: string; note: string }[];
+  bookingId: string;
+  address: string;
+  when: string;
+};
 
 export function BookingFlow({
   p,
@@ -69,7 +78,8 @@ export function BookingFlow({
   const [whereError, setWhereError] = useState<string | null>(null);
   const [packageKey, setPackageKey] = useState("photos");
   const [addOns, setAddOns] = useState<string[]>([]);
-  const [date, setDate] = useState<string | null>(null);
+  const [flyerQuantity, setFlyerQuantity] = useState<number>(DEFAULT_FLYER_QUANTITY);
+  const [dates, setDates] = useState<string[]>([]);
   const [flexible, setFlexible] = useState(false);
   const [time, setTime] = useState<PreferredTime>("any");
   const [whenError, setWhenError] = useState(false);
@@ -77,6 +87,7 @@ export function BookingFlow({
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ address?: string; name?: string; phone?: string; email?: string }>({});
   const [done, setDone] = useState<Done | null>(null);
+  const router = useRouter();
 
   const cardRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -104,8 +115,8 @@ export function BookingFlow({
   const covered = (key: string, includes: readonly string[]) => includes.includes(key) || (key === "floorPlan" && includes.includes("tour3d"));
   const visibleAddOns = menu && pkg ? menu.addOns.filter((x) => !covered(x.key, pkg.includes)) : [];
   const chosenAddOns = addOns.filter((k) => visibleAddOns.some((x) => x.key === k));
-  const quote = menu && pkg ? quoteBooking(menu, pkg.key, chosenAddOns) : null;
-  const upsell = menu && pkg ? upsellFor(menu, pkg.key, chosenAddOns) : null;
+  const quote = menu && pkg ? quoteBooking(menu, pkg.key, chosenAddOns, flyerQuantity) : null;
+  const upsell = menu && pkg ? upsellFor(menu, pkg.key, chosenAddOns, flyerQuantity) : null;
   const shownArea = menu?.area || area;
 
   const today = new Date();
@@ -224,7 +235,8 @@ export function BookingFlow({
           address: typedAddress,
           packageKey: pkg.key,
           addOns: chosenAddOns,
-          date: flexible ? null : date,
+          dates: flexible ? [] : dates,
+          flyerQuantity,
           preferredTime: time,
           name: typedName,
           phone: typedPhone,
@@ -238,13 +250,17 @@ export function BookingFlow({
         | { ok: false; error?: string }
         | null;
       if (data && data.ok) {
+        const days = dates.map((k) => chipLabel(k).replace(",", "")).join(", ");
         setDone({
           firstName: data.firstName,
           items: data.items ?? [],
+          included: quote?.included ?? [],
           bookingId: data.bookingId,
           address: typedAddress,
-          when: flexible || !date ? "Flexible" : `${dayLabel(date)}, ${timeOption.key === "any" ? "any time" : timeOption.label.toLowerCase()}`,
+          when: flexible || dates.length === 0 ? "Flexible" : `${days} · ${timeOption.key === "any" ? "any time" : timeOption.label.toLowerCase()}`,
         });
+        // The dashboard's sidebar is a persistent server layout: reload it so the new booking shows up.
+        if (token) router.refresh();
         return;
       }
       const message = (data && !data.ok && data.error) || "Something went wrong. Please try again.";
@@ -274,6 +290,7 @@ export function BookingFlow({
       { label: "What", value: done.items.map((i) => i.description).join(", ") || pkg?.name || "" },
       { label: "Where", value: done.address },
       { label: "When", value: done.when },
+      ...(done.included.length > 0 ? [{ label: "Free", value: done.included.map((i) => `${i.name} (${i.note})`).join(", ") }] : []),
       { label: "Price", value: money(total) },
     ];
     return (
@@ -431,6 +448,20 @@ export function BookingFlow({
                 );
               })}
             </div>
+            {menu && menu.included.length > 0 && (
+              <div className="mt-3 space-y-1.5 rounded-lg border border-dashed bg-muted/30 p-3.5">
+                <p className="text-xs font-medium text-muted-foreground">Included free with every booking</p>
+                {menu.included.map((i) => (
+                  <div key={i.key} className="flex items-start gap-2 text-sm">
+                    <Gift className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <span>
+                      <span className="font-medium">{i.name}</span>
+                      <span className="text-muted-foreground"> · {i.note}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             {menu && menu.notes.length > 0 && (
               <ul className="mt-4 space-y-1 text-xs text-muted-foreground">
                 {menu.notes.map((n) => (
@@ -473,27 +504,50 @@ export function BookingFlow({
               )}
               {visibleAddOns.map((x) => {
                 const on = chosenAddOns.includes(x.key);
+                const qtys = x.key === "flyers" ? (x.quantities ?? []) : [];
+                const price =
+                  x.key === "flyers" ? (on ? `+${money(qtys.find((t) => t.quantity === flyerQuantity)?.price ?? x.price)}` : `from ${money(x.price)}`) : `+${money(x.price)}`;
                 return (
-                  <label
+                  <div
                     key={x.key}
                     className={cn(
-                      "flex cursor-pointer items-center gap-3 rounded-lg border bg-background p-3.5 transition-colors",
+                      "rounded-lg border bg-background transition-colors",
                       on ? "border-foreground/40 bg-accent/40" : "hover:bg-accent/50",
                     )}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium">{x.name}</span>
-                        {x.popular && <span className="rounded-full border px-1.5 py-px text-[10px] font-medium text-muted-foreground">Popular</span>}
+                    <label className="flex cursor-pointer items-center gap-3 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium">{x.name}</span>
+                          {x.popular && <span className="rounded-full border px-1.5 py-px text-[10px] font-medium text-muted-foreground">Popular</span>}
+                        </div>
+                        {x.note && <p className="mt-0.5 text-xs text-muted-foreground">{x.note}</p>}
                       </div>
-                      {x.note && <p className="mt-0.5 text-xs text-muted-foreground">{x.note}</p>}
-                    </div>
-                    <span className="text-sm text-muted-foreground tabular-nums">+{money(x.price)}</span>
-                    <Switch
-                      checked={on}
-                      onCheckedChange={(v) => setAddOns((cur) => (v ? [...cur.filter((k) => k !== x.key), x.key] : cur.filter((k) => k !== x.key)))}
-                    />
-                  </label>
+                      <span className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">{price}</span>
+                      <Switch
+                        checked={on}
+                        onCheckedChange={(v) => setAddOns((cur) => (v ? [...cur.filter((k) => k !== x.key), x.key] : cur.filter((k) => k !== x.key)))}
+                      />
+                    </label>
+                    {on && qtys.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3.5" role="group" aria-label="How many flyers">
+                        {qtys.map((t) => (
+                          <button
+                            key={t.quantity}
+                            type="button"
+                            aria-pressed={flyerQuantity === t.quantity}
+                            onClick={() => setFlyerQuantity(t.quantity)}
+                            className={cn(
+                              "rounded-md border px-2.5 py-1 text-xs tabular-nums transition-colors",
+                              flyerQuantity === t.quantity ? "border-foreground bg-foreground text-background" : "bg-background hover:bg-accent/50",
+                            )}
+                          >
+                            {t.quantity} · {money(t.price)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -510,14 +564,15 @@ export function BookingFlow({
           {/* 4: when */}
           <div className={pane} inert={step !== 3}>
             {heading(3, "When works?")}
-            <p className={hint}>Pick a day. We&apos;ll confirm the exact time.</p>
+            <p className={hint}>Pick a few days that work. We&apos;ll confirm one.</p>
             <div className={cn("mt-4 flex justify-center rounded-lg border transition-opacity", flexible && "opacity-50")}>
               <Calendar
-                mode="single"
-                selected={date && !flexible ? fromKey(date) : undefined}
-                onSelect={(d) => {
-                  setDate(d ? dayKey(d) : null);
-                  if (d) {
+                mode="multiple"
+                selected={flexible ? [] : dates.map(fromKey)}
+                onSelect={(picked) => {
+                  const next = [...new Set((picked ?? []).map(dayKey))].sort();
+                  setDates(next);
+                  if (next.length > 0) {
                     setFlexible(false);
                     setWhenError(false);
                   }
@@ -529,13 +584,33 @@ export function BookingFlow({
                 className="[--cell-size:--spacing(10)] sm:[--cell-size:--spacing(9)]"
               />
             </div>
+            {!flexible && dates.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {dates.map((k) => (
+                  <span key={k} className="inline-flex items-center gap-1 rounded-md border bg-muted/50 py-0.5 pr-1 pl-2 text-xs font-medium">
+                    {chipLabel(k)}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${chipLabel(k)}`}
+                      onClick={() => setDates((cur) => cur.filter((d) => d !== k))}
+                      className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3.5 py-3">
               <span className="text-sm font-medium">Flexible on the date</span>
               <Switch
                 checked={flexible}
                 onCheckedChange={(v) => {
                   setFlexible(v);
-                  if (v) setWhenError(false);
+                  if (v) {
+                    setDates([]);
+                    setWhenError(false);
+                  }
                 }}
               />
             </label>
@@ -569,7 +644,7 @@ export function BookingFlow({
               type="button"
               className={primary}
               onClick={() => {
-                if (!date && !flexible) return setWhenError(true);
+                if (dates.length === 0 && !flexible) return setWhenError(true);
                 go(4);
               }}
             >
@@ -711,6 +786,15 @@ export function BookingFlow({
                 <span className="tabular-nums">{money(l.amount)}</span>
               </li>
             ))}
+            {quote.included.map((l) => (
+              <li key={l.name} className="flex justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                  <Gift className="size-3.5 shrink-0" />
+                  <span className="truncate">{l.name}</span>
+                </span>
+                <span className="text-emerald-700">Free</span>
+              </li>
+            ))}
             <li className="flex justify-between gap-3 border-t pt-1.5 font-medium">
               <span>Total</span>
               <span className="tabular-nums">{money(quote.total)}</span>
@@ -727,7 +811,7 @@ export function BookHeader() {
   return (
     <div className="mb-5 space-y-1">
       <h1 className="text-xl font-semibold tracking-tight md:text-2xl">Book a shoot</h1>
-      <p className="text-sm text-muted-foreground">Pick a package and a day. We&apos;ll reach out to confirm the booking.</p>
+      <p className="text-sm text-muted-foreground">Pick a package and a few days. We&apos;ll reach out to confirm the booking.</p>
     </div>
   );
 }
