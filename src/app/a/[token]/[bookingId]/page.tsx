@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import { CalendarDays, CheckCircle2, Clock, Download, ExternalLink, FileText, Image as ImageIcon, Sparkles } from "lucide-react";
 import { loadDashboardBooking, touchDashboardView } from "@/lib/agentDashboard";
 import type { DashboardBookingDetail } from "@/lib/agentDashboardTypes";
+import { refreshTitusCheckout } from "@/lib/titus/service";
 import { Badge } from "../Badge";
 import { PhotoGrid } from "../PhotoGrid";
 import { KitGrid } from "../KitGrid";
@@ -15,6 +16,9 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DashTabs, ViewAll } from "../DashTabs";
 import { formatDate } from "../ui";
+import { PayAtCloseButton, PayAtCloseLink } from "../PayAtCloseButton";
+import { TitusPrompt } from "@/components/titus/TitusPrompt";
+import type { PaymentNotice } from "@/lib/titus/types";
 
 type Params = { params: Promise<{ token: string; bookingId: string }> };
 
@@ -24,9 +28,14 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   return { title: b ? `${b.address} · Hahn Media` : "Hahn Media", robots: { index: false, follow: false } };
 }
 
-export default async function BookingPage({ params }: Params) {
+export default async function BookingPage({
+  params,
+  searchParams,
+}: Params & { searchParams: Promise<{ titus?: string | string[] }> }) {
   const { token, bookingId } = await params;
-  const b = await loadDashboardBooking(token, bookingId);
+  const titusReturned = (await searchParams).titus === "done";
+  if (titusReturned) await refreshTitusCheckout(bookingId);
+  const b = await loadDashboardBooking(token, bookingId, { titusReturned });
   if (!b) notFound();
   after(() => touchDashboardView(token));
 
@@ -246,7 +255,10 @@ export default async function BookingPage({ params }: Params) {
                     <span className="min-w-0 flex-1 text-sm">
                       Invoice ${b.invoice.total.toLocaleString("en-US")} · {b.invoice.paid ? "Paid" : "Not paid yet"}
                     </span>
-                    <ViewAll tab="invoice" label="View" />
+                    <ViewAll
+                      tab="invoice"
+                      label={!b.invoice.paid && (b.invoice.actions.payNow || b.invoice.actions.payAtClose) ? "Pay" : "View"}
+                    />
                   </CardContent>
                 </Card>
               )}
@@ -376,7 +388,7 @@ export default async function BookingPage({ params }: Params) {
 
           {b.invoice && (
             <TabsContent value="invoice">
-              <Invoice invoice={b.invoice} address={b.address} badge={<Badge badge={b.badge} />} />
+              <Invoice invoice={b.invoice} token={token} bookingId={b.id} address={b.address} badge={<Badge badge={b.badge} />} />
             </TabsContent>
           )}
 
@@ -410,16 +422,30 @@ function Empty({ icon, text }: { icon: React.ReactNode; text: string }) {
   );
 }
 
+const NOTICES: Record<PaymentNotice, string> = {
+  processing: "Your pay-at-close payment is processing. This page updates when it's done.",
+  under_review: "Your pay-at-close application is being reviewed. We'll update this page when it's done.",
+  denied: "Pay at close isn't available for this invoice. You can still pay online.",
+  returned: "Thanks! Your payment is being confirmed. This can take a minute; refresh to check.",
+};
+
 function Invoice({
   invoice,
+  token,
+  bookingId,
   address,
   badge,
 }: {
   invoice: NonNullable<DashboardBookingDetail["invoice"]>;
+  token: string;
+  bookingId: string;
   address: string;
   badge: React.ReactNode;
 }) {
   const total = `$${invoice.total.toLocaleString("en-US")}`;
+  const { actions } = invoice;
+  const paid = invoice.paid || actions.paid;
+  const payAtClose = paid ? null : actions.payAtClose;
   return (
     <Card>
       <CardHeader>
@@ -448,25 +474,37 @@ function Invoice({
               <td className="pt-3 font-medium">Total</td>
               <td className="pt-3 text-right text-lg font-semibold tabular-nums">{total}</td>
             </tr>
+            {!paid && actions.estimate && (
+              <tr>
+                <td colSpan={2} className="h-7 pt-1 text-right align-top">
+                  <TitusPrompt asset="prompt" shortCode={actions.estimate.shortCode} amount={actions.estimate.amount} />
+                </td>
+              </tr>
+            )}
           </tfoot>
         </table>
-        <div className="flex flex-wrap items-center gap-2">
-          {invoice.paid ? (
-            <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+        {!paid && actions.notice && <p className="text-sm text-muted-foreground">{NOTICES[actions.notice]}</p>}
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start">
+          {paid ? (
+            <span className="inline-flex h-9 items-center gap-1.5 text-sm text-muted-foreground">
               <CheckCircle2 className="size-4 text-emerald-600" /> Paid. Thank you.
             </span>
           ) : (
-            invoice.payUrl && (
-              <Button size="lg" asChild>
-                <a href={invoice.payUrl} target="_blank" rel="noopener noreferrer">
-                  Pay online
-                </a>
-              </Button>
-            )
+            <>
+              {actions.payNow && (
+                <Button size="lg" className="w-full sm:w-auto" asChild>
+                  <a href={actions.payNow.href} target="_blank" rel="noopener noreferrer">
+                    Pay now online
+                  </a>
+                </Button>
+              )}
+              {payAtClose?.kind === "link" && <PayAtCloseLink href={payAtClose.href} />}
+              {payAtClose?.kind === "api" && <PayAtCloseButton token={token} bookingId={bookingId} />}
+            </>
           )}
-          {invoice.invoiceUrl && (
-            <Button variant="outline" size="lg" asChild>
-              <a href={invoice.invoiceUrl} target="_blank" rel="noopener noreferrer">
+          {actions.viewInvoice && (
+            <Button variant="outline" size="lg" className="w-full sm:w-auto" asChild>
+              <a href={actions.viewInvoice} target="_blank" rel="noopener noreferrer">
                 <ExternalLink /> View invoice
               </a>
             </Button>

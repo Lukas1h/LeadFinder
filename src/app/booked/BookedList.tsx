@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { ChevronRight, Plus, CalendarCheck } from "lucide-react";
 import type { AirspaceCheck, Listing } from "@/db/schema";
 import type { BookingStage } from "@/lib/bookingStages";
+import type { PaidVia, TitusApplicationState, TitusCheckoutStatus } from "@/lib/titus/types";
 import type { BookingShooter } from "@/lib/shooterReads";
 import type { WithDriveLines } from "@/lib/driveLines";
 import { BookingCard } from "./BookingCard";
@@ -84,6 +85,10 @@ export interface BookingWithDetails {
   // it — see src/lib/squareInvoice.ts.
   squareInvoiceUrl: string | null;
   paidAt: Date | null;
+  /** How it was paid: "square" | "titus" | "manual"; null unpaid/older. */
+  paidVia: PaidVia | null;
+  titusStatus: TitusCheckoutStatus | null;
+  titusApplication: TitusApplicationState | null;
   // Whether the drone needs ATC authorization at the address — see
   // src/lib/airspace.ts. Null when there's no street address, the check
   // hasn't run yet, or it failed (then airspaceCheckedAt is set).

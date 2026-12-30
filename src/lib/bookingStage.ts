@@ -13,7 +13,7 @@ import { BOOKING_STAGES, previousStage, stageIndex, type BookingStage } from "./
  */
 
 type Row = typeof bookings.$inferSelect;
-type StageFields = Pick<Row, "stage" | "dateTentative" | "shotAt" | "invoiceSentAt" | "completedAt" | "paidAt">;
+type StageFields = Pick<Row, "stage" | "dateTentative" | "shotAt" | "invoiceSentAt" | "completedAt" | "paidAt" | "paidVia">;
 
 /** The column values that put a booking in `stage`, given what it has now. */
 export function stageUpdate(current: Omit<StageFields, "stage">, stage: BookingStage, now = new Date()): StageFields {
@@ -28,6 +28,9 @@ export function stageUpdate(current: Omit<StageFields, "stage">, stage: BookingS
     // Completed means paid. Going back from completed un-pays it (a mistaken
     // "Mark paid"); a real Square payment would mark it paid again on sync.
     paidAt: reached("completed") ? (current.paidAt ?? now) : null,
+    // Square and Titus write paidAt + paidVia themselves before advancing, so
+    // a completion without one is "Mark paid" (cash, check, $0).
+    paidVia: reached("completed") ? (current.paidAt ? (current.paidVia ?? null) : "manual") : null,
   };
 }
 

@@ -20,6 +20,8 @@ import { getMarkets } from "@/lib/marketsData";
 import { templateForLinkArea } from "@/lib/pageFacts";
 import { SERVICE_LABELS } from "@/lib/pricingMenu";
 import { INSTAGRAM_URL } from "@/lib/siteUrls";
+import { titusMarketAllowed } from "@/lib/titus/eligibility";
+import { loadTitusStatus } from "@/lib/titus/store";
 
 // Same brand pairing as the main site and the client gallery: Noto Serif for
 // headings, Outfit for everything else.
@@ -179,13 +181,19 @@ export async function AgentPageView({
   const overview = market?.pricingMenu
     ? pricingOverview(buildBookingMenu({ area, marketKey: market.key ?? null, prices, menu: market.pricingMenu }))
     : null;
+  // A Titus settings hiccup only hides the prompt, never the page.
+  const titusStatus = await loadTitusStatus().catch(() => null);
+  const titusPrompt =
+    titusStatus?.shortCode && titusStatus.mode !== "off" && titusMarketAllowed(market) && overview
+      ? { shortCode: titusStatus.shortCode, amount: overview.hero.price }
+      : null;
   const pricingSection = (
         <section id="pricing" data-section="pricing" className="px-4 pt-[clamp(44px,6vw,64px)]">
           <div className="mx-auto max-w-[672px]">
             <h2 className={`${serif} text-center text-[clamp(30px,4vw,40px)] font-bold tracking-[-0.02em]`}>Pricing</h2>
             {overview ? (
               <div className="mt-6">
-                <PricingOverview overview={overview} variant="classic" />
+                <PricingOverview overview={overview} variant="classic" titus={titusPrompt} />
               </div>
             ) : (
               <>

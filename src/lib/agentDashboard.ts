@@ -35,6 +35,10 @@ import { GALLERY_ORIGIN } from "@/lib/siteUrls";
 import { pageFacts } from "@/lib/pageFacts";
 import { resolveMenu, servicePrice, type PricingMenu } from "@/lib/pricingMenu";
 import { DASHBOARD_BOOKING_DAYS_AHEAD, bookingFormDays, bookingToMenuService, type BookingService } from "@/lib/bookingRequests";
+import { paymentActions } from "@/lib/titus/eligibility";
+import { loadTitusStatus } from "@/lib/titus/store";
+import { titusStateAllowedFor } from "@/lib/titus/service";
+import type { PaidVia, TitusApplicationState, TitusCheckoutStatus } from "@/lib/titus/types";
 import {
   LEGACY_PACKAGE_INCLUDES,
   buildBookingMenu,
@@ -302,6 +306,10 @@ const bookingSelect = {
   squareInvoiceUrl: bookings.squareInvoiceUrl,
   hidePayOnline: bookings.hidePayOnline,
   paidAt: bookings.paidAt,
+  invoiceNumber: bookings.invoiceNumber,
+  paidVia: bookings.paidVia,
+  titusStatus: bookings.titusStatus,
+  titusApplication: bookings.titusApplication,
   listingAddress: listings.address,
   listingCity: listings.city,
   listingState: listings.state,
@@ -323,6 +331,10 @@ type BookingJoinRow = {
   squareInvoiceUrl: string | null;
   hidePayOnline: boolean;
   paidAt: Date | null;
+  invoiceNumber: number | null;
+  paidVia: PaidVia | null;
+  titusStatus: TitusCheckoutStatus | null;
+  titusApplication: TitusApplicationState | null;
   listingAddress: string | null;
   listingCity: string | null;
   listingState: string | null;
@@ -598,7 +610,11 @@ export async function loadDashboard(token: string): Promise<DashboardData | null
   };
 }
 
-export async function loadDashboardBooking(token: string, bookingId: string): Promise<DashboardBookingDetail | null> {
+export async function loadDashboardBooking(
+  token: string,
+  bookingId: string,
+  opts?: { titusReturned?: boolean },
+): Promise<DashboardBookingDetail | null> {
   if (!token || !UUID_RE.test(bookingId)) return null;
   const [dashboard] = await db
     .select({ agentId: agentDashboards.agentId })
@@ -661,16 +677,40 @@ export async function loadDashboardBooking(token: string, bookingId: string): Pr
 
   const total = lineItems.reduce((sum, item) => sum + item.amount, 0);
   const paid = row.paidAt != null;
-  const invoice =
-    lineItems.length > 0 || paid
-      ? {
-          items: lineItems,
-          total,
-          paid,
-          payUrl: row.hidePayOnline ? null : (row.squareInvoiceUrl ?? null),
-          invoiceUrl: `/api/bookings/${row.id}/invoice?from=gallery`,
-        }
-      : null;
+  let invoice: DashboardBookingDetail["invoice"] = null;
+  if (lineItems.length > 0 || paid) {
+    const [status, stateAllowed] = await Promise.all([
+      loadTitusStatus(),
+      titusStateAllowedFor({
+        listingState: row.listingState,
+        bookingState: row.state,
+        agentId: dashboard.agentId,
+      }),
+    ]);
+    const actions = paymentActions({
+      paid,
+      paidVia: row.paidVia,
+      total,
+      invoiced: row.invoiceNumber != null || row.stage === "invoice_sent",
+      hidePayOnline: row.hidePayOnline,
+      squarePayUrl: row.squareInvoiceUrl,
+      invoiceUrl: `/api/bookings/${row.id}/invoice?from=gallery`,
+      titus: {
+        status,
+        stateAllowed,
+        checkoutStatus: row.titusStatus,
+        application: row.titusApplication,
+        returned: opts?.titusReturned === true,
+      },
+    });
+    invoice = {
+      items: lineItems,
+      total,
+      paid: actions.paid,
+      actions,
+      invoiceUrl: actions.viewInvoice,
+    };
+  }
 
   return {
     ...summaryBase(row),

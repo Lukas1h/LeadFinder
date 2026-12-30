@@ -94,7 +94,7 @@ async function customerFor(details: InvoiceDetails): Promise<string> {
 async function markPaid(bookingId: string, amountCents: number | undefined, where: string): Promise<void> {
   const [updated] = await db
     .update(bookings)
-    .set({ paidAt: new Date() })
+    .set({ paidAt: new Date(), paidVia: "square" })
     .where(and(eq(bookings.id, bookingId), isNull(bookings.paidAt)))
     .returning({ id: bookings.id });
   if (!updated) return;
@@ -102,6 +102,9 @@ async function markPaid(bookingId: string, amountCents: number | undefined, wher
   // completedAt alongside the paidAt just written, for everything that reads
   // the old flag. Never moves a booking backwards.
   await advanceBookingTo(bookingId, "completed");
+  // An open Titus pay-at-close checkout mustn't take a second payment.
+  // (Imported lazily: lib/titus/store imports this file.)
+  await import("@/lib/titus/service").then((m) => m.cancelOpenTitusCheckout(bookingId)).catch(() => {});
   await notifyPaymentReceived((amountCents ?? 0) / 100, where || "A booking").catch(() => {});
 }
 

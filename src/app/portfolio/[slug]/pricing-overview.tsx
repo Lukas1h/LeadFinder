@@ -1,5 +1,6 @@
 import type { OverviewAddOn, OverviewCheck, OverviewPackage, PricingOverview as Overview } from "@/lib/pricingOverview";
 import { formatPrice } from "@/lib/portfolioPrices";
+import { TitusPrompt } from "@/components/titus/TitusPrompt";
 
 const serif = "font-[family-name:var(--font-portfolio-serif)]";
 
@@ -39,7 +40,16 @@ const TOKENS = {
  * checklist, same order), then add-ons, "Also available" and the small print.
  * Built to show all the value in about one phone screen.
  */
-export function PricingOverview({ overview, variant }: { overview: Overview; variant: Variant }) {
+export function PricingOverview({
+  overview,
+  variant,
+  titus,
+}: {
+  overview: Overview;
+  variant: Variant;
+  /** Titus "$0 due" prompt under the hero price; null/undefined = hidden. */
+  titus?: { shortCode: string; amount: number } | null;
+}) {
   const t = TOKENS[variant];
   const { hero, packages, addOns, more, kit, notes } = overview;
   const heroItems = hero.checklist.filter((c) => c.has && !c.free);
@@ -64,6 +74,11 @@ export function PricingOverview({ overview, variant }: { overview: Overview; var
             )}
           </div>
         </div>
+        {titus && (
+          <div className={`mt-2 flex h-6 ${variant === "kit" ? "justify-center" : "justify-end"}`}>
+            <TitusPrompt asset="prequal" shortCode={titus.shortCode} amount={titus.amount} />
+          </div>
+        )}
         <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[15px] leading-snug font-medium text-[#181A1C]">
           {heroItems.map((c) => (
             <li key={c.key} className="flex gap-2">

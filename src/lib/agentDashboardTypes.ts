@@ -7,6 +7,7 @@
 import type { BookingStage } from "@/lib/bookingStages";
 import type { MarketPackage } from "@/lib/pricingMenu";
 import type { BookingAddOnKey } from "@/lib/bookingMenu";
+import type { PaymentActions } from "@/lib/titus/types";
 
 /** What the sidebar badge says for a booking stage. */
 export type DashboardBadge = "Booked" | "Shot" | "Needs payment" | "Paid";
@@ -103,8 +104,14 @@ export interface DashboardBookingDetail extends DashboardBookingSummary {
   flyers: { url: string; name: string }[];
   /** Approved social kit, or null. */
   kit: DashboardKit | null;
-  /** Invoice: line-item total in whole dollars, whether paid, the Square pay URL (null when hidden or none). */
-  invoice: { items: { description: string; amount: number }[]; total: number; paid: boolean; payUrl: string | null; invoiceUrl: string | null } | null;
+  /** Invoice: line items, total, whether paid, the payment buttons/notices, and the printable invoice URL. */
+  invoice: {
+    items: { description: string; amount: number }[];
+    total: number;
+    paid: boolean;
+    actions: PaymentActions;
+    invoiceUrl: string | null;
+  } | null;
   addOns: DashboardAddOn[];
   /** The booking's free social kit (bookingMenu SOCIAL_KIT), when it has it. */
   included: { name: string; note: string }[];

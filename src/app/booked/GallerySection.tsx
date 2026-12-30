@@ -128,10 +128,18 @@ export function PaymentLinkButton({ booking }: { booking: BookingWithDetails }) 
   const total = booking.lineItems.reduce((sum, li) => sum + li.amount, 0);
 
   if (booking.paidAt) {
+    const label =
+      booking.paidVia === "titus"
+        ? "Paid via Titus (pay at close)"
+        : booking.paidVia === "square"
+          ? "Paid via Square"
+          : booking.paidVia === "manual"
+            ? "Marked paid"
+            : "Paid";
     return (
       <Button variant="outline" size="sm" disabled>
         <Check className="text-green-600" />
-        Paid online
+        {label}
       </Button>
     );
   }

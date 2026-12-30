@@ -108,7 +108,7 @@ before calling it. The main ones:
 | Messages | `GET messages`, `messages/search?q=` (history by name or phone digits, all time), `messages/[id]`, `messages/[id]/reply`, `messages/[id]/samples`, `messages/[id]/quick-actions/[presetId]`, `presets`, `presets/[id]/variants` |
 | Bookings | `GET bookings` (buckets), `bookings/[id]`, `bookings/[id]/shot`, `bookings/[id]/complete`, `bookings/[id]/reopen`, `bookings/[id]/invoice`, `bookings/[id]/invoice-sent`, `bookings/[id]/airspace`, `bookings/gallery-visits`; PATCH `bookings/[id]` takes `dateTentative`, `dropboxFolderLink`, and the booleans `showcase`/`stagingRequestsEnabled`/`hidePayOnline` (a body of only those booleans skips the full rewrite) |
 | Schedule | `GET schedule`, `reminders`, `reminders/[id]`, `reminders/[id]/done`, `schedule/follow-ups/[listingId]/dismiss` and `/restore` |
-| Activity | `GET activity` (read-only; `?days=` default 14, `?agent=` name filter): one timeline across interactions, message sends/responds, gallery views, portfolio sessions/events and booking milestones, plus attention items — invoices waiting for payment with each job's last gallery view, jobs shot but not invoiced, and open reminders, and YouTube uploads that failed or came back locked private (`youtubeFailed`). No pipeline, follow-up feeds or reply triage. For the assistant's periodic check-ins. |
+| Activity | `GET activity` (read-only; `?days=` default 14, `?agent=` name filter): one timeline across interactions, message sends/responds, gallery views, portfolio sessions/events and booking milestones, plus attention items — invoices waiting for payment with each job's last gallery view, jobs shot but not invoiced, and open reminders, and YouTube uploads that failed or came back locked private (`youtubeFailed`). Paid milestones carry `paidVia`; `attention.titus` lists unpaid bookings whose Titus pay-at-close application is in review or declined. No pipeline, follow-up feeds or reply triage. For the assistant's periodic check-ins. |
 | Follow Up | `GET follow-up` (feeds, stats, day/week counter) |
 | Finances | `GET finances`, `finances/trips`, `finances/expenses`, `finances/jobs`, `finances/taxes`, `finances/settings`, `finances/profit-first` (GET report, PATCH `{ profit, ownerPay, tax, opex }`), `finances/receipts/read` |
 | Portfolio pages | `portfolio-links`, `portfolio-links/[id]`, `/prefill`, `/catalog`, `/images`, `/overview` |
@@ -2107,7 +2107,9 @@ only the current total can be paid. A number Square already holds gets a
 `-2`, `-3`… suffix. No Square copy is made for a completed job's invoice.
 Deleting the invoice cancels its Square copy. `paid_at` is set by
 `/api/webhooks/square` (`invoice.payment_made`, needs
-`SQUARE_WEBHOOK_SIGNATURE_KEY`) or when a sync finds it paid. Each agent is
+`SQUARE_WEBHOOK_SIGNATURE_KEY`) or when a sync finds it paid, or by a Titus
+pay-at-close payment (see **Titus pay at close**); `paid_via` records which
+(`square`, `titus`, `manual`). Each agent is
 their own Square customer (`reference_id` `agent:<id>`); with no email on file
 Lukas's own stands in, so the receipt comes to him.
 
@@ -2119,7 +2121,7 @@ and the Booked page sections (`groupBookings` in `src/app/booked/data.ts`):
 | `tentative` | said yes, day not settled | "Confirm date" (or unticking date-tentative) |
 | `scheduled` | day set, not shot | "Mark shot" |
 | `editing` | shot, photos not delivered | creating the client gallery link (web or Flambient), or "Mark invoice sent" |
-| `invoice_sent` | gallery + invoice out, waiting for payment | Square payment (webhook/sync), or "Mark paid" (cash/check/$0; asks the job's hours) |
+| `invoice_sent` | gallery + invoice out, waiting for payment | Square payment (webhook/sync), a Titus pay-at-close checkout `succeeded` (verified webhook/API read), or "Mark paid" (cash/check/$0; asks the job's hours) |
 | `completed` | **paid** — never completed while unpaid | — |
 
 "Reopen" steps back one stage. Only `src/lib/bookingStage.ts` writes `stage`
@@ -2515,6 +2517,94 @@ videos over 15 min).
 
 Booking credit: `attributeBookingToSend()` in `src/lib/agentIdentity.ts`
 links a booking to the outreach send that won it.
+
+#### Titus pay at close (2026-12-30)
+
+Hahn Media takes **Titus** (gotitus.com) "pay at close": the agent (or seller)
+defers the invoice until the home closes (or 6 months), Titus pays Lukas the
+next business day minus a flat 3.99% and carries the collection risk. Square
+stays the pay-now route; Titus is pay at close only. Docs:
+docs.gotitus.com (business integration). Code: `src/lib/titus/` (`config.ts`
+modes and env, `eligibility.ts` gating and the dashboard's button rules,
+`checkout.ts` the API client, `webhook.ts` signature check and the
+idempotent state machine, `store.ts` its Drizzle side, `service.ts` start /
+refresh a checkout), routes `POST /api/a/<token>/titus` and
+`POST /api/webhooks/titus`, Settings → **Titus** card. Tests:
+`npx tsx --test scripts/test-titus.mts`.
+
+- **Two paths, picked by config** (`titusStatusFrom`):
+  - **`api` (hosted checkout, preferred)** when `TITUS_API_KEY`,
+    `TITUS_WEBHOOK_SECRET` and `TITUS_API_BASE_URL` are all set (Vercel env;
+    never in the DB or logs; no default base URL on purpose, so it can't turn
+    on by accident). Production `https://api.gotitus.com`, staging
+    `https://api.gotitus.dev` (own account, key and webhook secret).
+  - **`link` (fallback)**: the business **Financing link**
+    `https://www.gotitus.com/pay/hahn-media` (`app_settings.titus_pay_link`,
+    pasted in Settings → Titus; env `TITUS_PAY_LINK` wins) with
+    `?amount=<invoice total>`. The agent can change the amount, there's no
+    order reference and **no webhook**: a link payment never marks a booking
+    paid — Lukas sees it in the Titus dashboard and uses "Mark paid".
+  - **`off`**: neither → no button, no prompts, nothing.
+- **Who sees it** (`eligibility.ts`): Oregon markets (Local, Regional,
+  Portland incl. its WA towns, Coast). Hidden in **California** (Sacramento,
+  Southern California) by Lukas's call — Titus's own rule is that a CA
+  business/home/listing needs home *and* listing in CA, and Titus Lending
+  doesn't originate in CA, so we keep it off until he decides otherwise
+  (`TITUS_HIDDEN_STATES`). Also hidden in Titus's unsupported agent states
+  (ND, RI, SD, VT). A booking's state = its listing's, else its own, else the
+  agent's market; unknown → hidden.
+- **Agent dashboard** (`/a/<token>/<bookingId>`, Invoice tab; rules in
+  `paymentActions`): unpaid → **Pay now online** (the Square invoice's
+  `public_url`; hidden when the booking has no Square copy yet — Lukas makes
+  it by opening/creating the invoice — or the total is $0), **Pay at close
+  with TITUS** (Titus's own button art; only once invoiced: an invoice number or `invoice_sent`), **View invoice** (the printable
+  invoice). `hide_pay_online` hides both pay buttons. Paid (any route) →
+  "Paid. Thank you." and no pay buttons. A processing Titus checkout hides
+  both; an application under review or declined hides the Titus button
+  (Square stays) with a plain note. Amount = the line-item total (no Square
+  processing fee; Titus's 3.99% comes out of Lukas's payout).
+- **Checkout** (`startTitusCheckout`): server-side `POST /v1/checkouts`,
+  `orderId` = booking id, `idempotencyKey` `booking-<id>-<total cents>`
+  (`-2`, `-3`… after a canceled/expired one; Titus cancels unpaid checkouts
+  after 7 days), `payNowEnabled: false`, `prefillData.preferredPaymentMethod:
+  "pay-at-close"`, `project.address` from the listing (ZIP5) and
+  `project.contact` from the agent, success/cancel URLs back to the
+  dashboard booking (`?titus=done` / `?titus=back`). Saved on the booking:
+  `titus_checkout_id`, `titus_checkout_url`, `titus_idempotency_key`,
+  `titus_status`. An open checkout for the same total is reused.
+- **Paid only when Titus says so.** `checkout.updated` with
+  `payload.status = "succeeded"` (the payment completed; Titus pays out next
+  business day) → `paid_at`, `paid_via = 'titus'`, stage `completed`, the
+  Square copy canceled so it can't be paid twice (and a Square payment or "Mark paid" cancels an open Titus checkout, `cancelOpenTitusCheckout`), push "Paid at close
+  (Titus)". The `?titus=done` return does a verified `GET /v1/checkouts/<id>`
+  (never trusts the redirect). `processing` / `requires-payment` / `canceled`
+  only update `titus_status` and never undo a succeeded one; `refundedAmount`
+  only goes up and never un-pays. Loan application events set
+  `titus_application` (`under_review`, `approved`, `denied`) and push Lukas.
+  Titus paying a booking already paid via Square → push "refund one".
+  Every verified delivery is stored in `titus_events` (id = Titus event id,
+  so retries apply once); unmatched events still answer 200.
+- **Webhook**: `https://realestate.lukashahn.art/api/webhooks/titus`, events
+  `checkout.updated` (required), `checkout.loan_application_under_review`,
+  `checkout.loan_application_approved`, `checkout.loan_application_denied`.
+  Signature: `x-webhook-signature` = HMAC-SHA256 hex of
+  `<x-webhook-timestamp>.<raw body>` with `TITUS_WEBHOOK_SECRET`; older than
+  5 min → 401. No secret → 503 (Titus retries for about a day).
+- **How it got paid**: `bookings.paid_via` = `square` (webhook/sync), `titus`,
+  or `manual` ("Mark paid"; set by `stageUpdate`); null on jobs paid before
+  2026-12-30. Shown in the booking dialog, the activity feed's paid
+  milestones and the phone API's booking JSON (`paidVia`, `titusStatus`,
+  `titusApplication`); unpaid bookings with a Titus application in review or
+  declined are an activity attention item.
+- **Prompts** (Titus requires a "$0 due" prompt next to prices; only Titus's
+  own SVGs, `public/agent-page/titus/`, never our own words about rates,
+  approval or cost): the agent/area pages' pricing hero (`PricingOverview`
+  `titus` prop) and the dashboard invoice total, each opening Titus's
+  estimate modal (`https://assets.gotitus.com/sdk/v1/titus.js`,
+  `showEstimateModal({ businessShortCode, amount })`). Short code = env
+  `TITUS_BUSINESS_SHORT_CODE`, else the Financing link's last segment
+  (`hahn-media`). Same market gating. The main site (lukashahn.media) has no
+  pricing page; its area pages are this app's and carry the prompt.
 
 ### Schedule
 

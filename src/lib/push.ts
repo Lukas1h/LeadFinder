@@ -162,6 +162,11 @@ export async function notifyPaymentReceived(amountDollars: number, where: string
   await broadcast({ title: `Paid online: $${amountDollars.toLocaleString("en-US")}`, body: where, url: "/booked" });
 }
 
+/** A Titus pay-at-close event: paid, application review, refund, canceled. */
+export async function notifyTitus(title: string, body: string): Promise<void> {
+  await broadcast({ title, body, url: "/booked" });
+}
+
 /** It's a Profit First allocation day (the 10th or 25th) — move the money. */
 export async function notifyProfitFirstAllocation(title: string, body: string): Promise<void> {
   await broadcast({ title, body, url: "/finances/profit-first" });

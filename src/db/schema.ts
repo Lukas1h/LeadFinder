@@ -630,6 +630,24 @@ export const bookings = pgTable("bookings", {
   // when its page is opened), or "Mark paid" for cash/check. Paid = the
   // completed stage (src/lib/bookingStage.ts keeps the two together).
   paidAt: timestamp("paid_at", { withTimezone: true }),
+  // How it got paid: "square" (webhook or sync), "titus" (a verified Titus
+  // pay-at-close checkout), "manual" ("Mark paid": cash, check, $0). Null on
+  // unpaid bookings and on ones paid before 2026-12-30.
+  paidVia: text("paid_via").$type<PaidVia>(),
+
+  // Titus pay at close (src/lib/titus): the hosted checkout made when the
+  // agent clicks "Pay at close" on their dashboard. titusStatus mirrors the
+  // checkout's status from verified webhooks / API reads (requires-payment,
+  // processing, succeeded, canceled); titusApplication is the pay-at-close
+  // application (under_review, approved, denied), which never changes the
+  // checkout status. Paid only on a verified "succeeded", never on a redirect.
+  titusCheckoutId: text("titus_checkout_id"),
+  titusCheckoutUrl: text("titus_checkout_url"),
+  titusIdempotencyKey: text("titus_idempotency_key"),
+  titusStatus: text("titus_status").$type<TitusCheckoutStatus>(),
+  titusApplication: text("titus_application").$type<TitusApplicationState>(),
+  titusRefundedAmount: real("titus_refunded_amount"),
+  titusUpdatedAt: timestamp("titus_updated_at", { withTimezone: true }),
 
   // Where the home he shot stands on the market — the same nightly check and
   // the same four fields as on listings (see there). Kept on the booking too
@@ -1043,6 +1061,30 @@ export type BookingMedia = typeof bookingMedia.$inferSelect;
  * requested privacy (an unaudited API project locks uploads private), agents
  * aren't shown the link.
  */
+export type PaidVia = "square" | "titus" | "manual";
+export type TitusCheckoutStatus = "requires-payment" | "processing" | "succeeded" | "canceled";
+export type TitusApplicationState = "under_review" | "approved" | "denied";
+
+// Every verified Titus webhook delivery (src/lib/titus/webhook.ts), keyed by
+// Titus's event id so a retried delivery is applied once. booking_id is the
+// booking it matched (by orderId, else by checkout id), null when none did.
+export const titusEvents = pgTable(
+  "titus_events",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    checkoutId: text("checkout_id"),
+    orderId: text("order_id"),
+    bookingId: uuid("booking_id").references(() => bookings.id, { onDelete: "set null" }),
+    status: text("status"),
+    payload: jsonb("payload"),
+    eventCreatedAt: timestamp("event_created_at", { withTimezone: true }),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("titus_events_booking_idx").on(t.bookingId), index("titus_events_checkout_idx").on(t.checkoutId)],
+);
+export type TitusEvent = typeof titusEvents.$inferSelect;
+
 export const YOUTUBE_UPLOAD_STATUSES = ["pending", "uploading", "uploaded", "failed", "ignored"] as const;
 export type YouTubeUploadStatus = (typeof YOUTUBE_UPLOAD_STATUSES)[number];
 export type YouTubePrivacy = "unlisted" | "public" | "private";
@@ -1227,6 +1269,13 @@ export const appSettings = pgTable("app_settings", {
   // for. "unlisted" (default) keeps MLS links working without listing the
   // video on the channel; "public" or "private" are the other choices.
   youtubePrivacy: text("youtube_privacy").$type<YouTubePrivacy>().notNull().default("unlisted"),
+
+  // Titus pay at close: the business's Financing link
+  // (https://www.gotitus.com/pay/<short code>). Not a secret. Set = the
+  // dashboard's "Pay at close" falls back to it (?amount=) when the API isn't
+  // configured, and pay-at-close prompts show on Oregon agent/area pages.
+  // Env TITUS_PAY_LINK wins over it. Null = Titus hidden everywhere.
+  titusPayLink: text("titus_pay_link"),
 });
 
 export type AppSettings = typeof appSettings.$inferSelect;

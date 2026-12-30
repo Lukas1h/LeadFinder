@@ -18,6 +18,7 @@ import {
   reminders,
   replyRuns,
   youtubeUploads,
+  type PaidVia,
 } from "@/db/schema";
 import { requireAppAuth } from "@/lib/appApiAuth";
 import { groupBookings, loadBookingsWithDetails } from "@/app/booked/data";
@@ -97,6 +98,8 @@ type ActivityItem = {
   sendAt?: Date | null;
   /** Auto-reply items only: the messages exactly as they (will) send, one per text/email. */
   parts?: string[];
+  /** booking_paid items only: how it was paid. */
+  paidVia?: PaidVia | null;
 };
 
 function item(
@@ -542,6 +545,8 @@ export async function GET(req: Request) {
         invoiceSentAt: b.invoiceSentAt,
         daysWaiting: b.invoiceSentAt ? daysBetween(b.invoiceSentAt, now) : null,
         paidAt: b.paidAt,
+        titusStatus: b.titusStatus,
+        titusApplication: b.titusApplication,
         lastGalleryViewAt: lastGallery?.lastViewAt ?? null,
         lastGalleryEvent: latestGalleryEventByBooking.get(b.id) ?? null,
         daysSinceLastGalleryView:
@@ -562,6 +567,24 @@ export async function GET(req: Request) {
       daysSinceShot: b.shotAt ? daysBetween(b.shotAt, now) : null,
     }))
     .sort((a, b) => (b.daysSinceShot ?? 0) - (a.daysSinceShot ?? 0));
+  const titusList = bookingDetails
+    .filter(
+      (b) =>
+        b.paidAt == null &&
+        (b.titusApplication === "under_review" || b.titusApplication === "denied"),
+    )
+    .filter((b) => agentNameMatches(b.contactName))
+    .map((b) => ({
+      bookingId: b.id,
+      address: b.address ?? b.city ?? "",
+      city: b.city,
+      contactAgentId: b.contactAgentId,
+      contactName: b.contactName,
+      total: b.lineItems.reduce((sum, li) => sum + li.amount, 0),
+      titusApplication: b.titusApplication,
+      titusStatus: b.titusStatus,
+      invoiceSentAt: b.invoiceSentAt,
+    }));
   const openReminders = reminderRows
     .filter((r) => agentNameMatches(r.agentName))
     .map((r) => ({ ...r, overdue: r.date < now.toISOString().slice(0, 10) }));
@@ -926,7 +949,10 @@ export async function GET(req: Request) {
           item("booking_invoiced", b.invoiceSentAt, b.contactAgentId, b.contactName, b.id, b.listingId, `Invoice sent · ${address}`),
         );
       if (b.paidAt && b.paidAt >= since)
-        events.push(item("booking_paid", b.paidAt, b.contactAgentId, b.contactName, b.id, b.listingId, `Paid · ${address}`));
+        events.push({
+          ...item("booking_paid", b.paidAt, b.contactAgentId, b.contactName, b.id, b.listingId, `Paid${b.paidVia === "titus" ? " via Titus (pay at close)" : b.paidVia === "square" ? " via Square" : ""} · ${address}`),
+          paidVia: b.paidVia ?? null,
+        });
       if (b.completedAt && b.completedAt >= since)
         events.push(
           item("booking_completed", b.completedAt, b.contactAgentId, b.contactName, b.id, b.listingId, `Completed · ${address}`),
@@ -994,6 +1020,7 @@ export async function GET(req: Request) {
     attention: {
       waitingForPayment,
       editing: editingList,
+      titus: titusList,
       openReminders,
       flaggedReplies,
       textCheck,

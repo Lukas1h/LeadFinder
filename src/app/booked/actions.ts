@@ -13,6 +13,7 @@ import {
 import { eq, inArray, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
+import { cancelOpenTitusCheckout } from "@/lib/titus/service";
 import { normalizePhone, normalizeName } from "@/lib/normalize";
 import { bumpAgentRelationshipOnMilestone, resolveSendOutcome } from "@/app/actions";
 import { attributeBookingToSend } from "@/lib/agentIdentity";
@@ -340,6 +341,9 @@ export async function getBookingWithDetails(bookingId: string): Promise<BookingR
     hidePayOnline: booking.hidePayOnline,
     squareInvoiceUrl: booking.squareInvoiceUrl,
     paidAt: booking.paidAt,
+    paidVia: booking.paidVia,
+    titusStatus: booking.titusStatus,
+    titusApplication: booking.titusApplication,
     airspace: booking.airspace,
     airspaceCheckedAt: booking.airspaceCheckedAt,
     shooter,
@@ -435,6 +439,9 @@ export async function getAgentBookings(agentId: string): Promise<BookingWithDeta
       hidePayOnline: b.hidePayOnline,
       squareInvoiceUrl: b.squareInvoiceUrl,
       paidAt: b.paidAt,
+      paidVia: b.paidVia,
+      titusStatus: b.titusStatus,
+      titusApplication: b.titusApplication,
       airspace: b.airspace,
       airspaceCheckedAt: b.airspaceCheckedAt,
       shooter: shooterByBookingId.get(b.id) ?? null,
@@ -584,6 +591,8 @@ export async function deleteBookingInvoice(bookingId: string) {
 /** "Mark paid": the job is done and the money is in (completed means paid). Records the job's hours in the same write. */
 export async function markBookingCompleted(bookingId: string, completion: CompletionInfo) {
   await setBookingStage(bookingId, "completed", completion);
+  // Paid another way: an open Titus pay-at-close checkout mustn't take it again.
+  after(() => cancelOpenTitusCheckout(bookingId));
   revalidatePath("/booked");
   revalidatePath("/agents");
 }

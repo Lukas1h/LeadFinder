@@ -8,6 +8,8 @@ import { templateForLinkArea } from "@/lib/pageFacts";
 import { buildBookingMenu } from "@/lib/bookingMenu";
 import { pricingOverview } from "@/lib/pricingOverview";
 import { INSTAGRAM_URL } from "@/lib/siteUrls";
+import { titusMarketAllowed } from "@/lib/titus/eligibility";
+import { loadTitusStatus } from "@/lib/titus/store";
 import { notoSerif, outfit, SaveContact, serif } from "./view";
 import { KitGallery } from "./launch-kit-gallery";
 import { Reviews, TrustStrip } from "./trust";
@@ -88,6 +90,12 @@ export async function LaunchKitView({
     ...c.prices,
   });
   const overview = pricingOverview(buildBookingMenu({ area, marketKey: market?.key ?? null, prices, menu: market?.pricingMenu ?? null }));
+  // A Titus settings hiccup only hides the prompt, never the page.
+  const titusStatus = await loadTitusStatus().catch(() => null);
+  const titusPrompt =
+    titusStatus?.shortCode && titusStatus.mode !== "off" && titusMarketAllowed(market)
+      ? { shortCode: titusStatus.shortCode, amount: overview.hero.price }
+      : null;
   const PHONE = resolveLukasPhone({ myPhone: c.myPhone, agentPhone, marketKey: market?.key, marketState: market?.state, website: false, market, markets: mk });
   const bookHref = `/book?p=${encodeURIComponent(slug)}`;
   const vcardHref = `${apiBase}/vcard`;
@@ -227,7 +235,7 @@ export async function LaunchKitView({
         {/* Pricing */}
         <section id="pricing" data-section="pricing" className="px-4 pb-[clamp(44px,7vw,80px)]">
           <div className="mx-auto max-w-[560px]">
-            <PricingOverview overview={overview} variant="kit" />
+            <PricingOverview overview={overview} variant="kit" titus={titusPrompt} />
             <div className="mt-6 flex flex-col gap-3">
               <a href={bookHref} data-track="book_shoot" data-track-detail="pricing" className={btnDark}>Book a shoot</a>
               <a href={vcardHref} data-track="save_contact" data-track-detail="pricing" className={btnLight}>Save my contact</a>

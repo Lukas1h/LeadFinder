@@ -226,6 +226,10 @@ export function bookingJson(b: BookingWithDetails & { showcase?: boolean }, mk: 
     notes: b.notes,
     invoiceNote: b.invoiceNote,
     completedAt: b.completedAt,
+    // How the booking was paid (square | titus | manual) and its Titus state.
+    paidVia: b.paidVia ?? null,
+    titusStatus: b.titusStatus ?? null,
+    titusApplication: b.titusApplication ?? null,
     // Shot, photos still being edited (the "Editing" section).
     shotAt: b.shotAt,
     invoiceSentAt: b.invoiceSentAt,

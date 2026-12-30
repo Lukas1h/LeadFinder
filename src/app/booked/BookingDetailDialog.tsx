@@ -55,6 +55,15 @@ export function BookingDetailDialog({
 
   const back = previousStage(booking.stage);
   const next = NEXT_ACTION[booking.stage];
+  const titusLabel = booking.paidAt
+    ? null
+    : booking.titusApplication === "under_review"
+      ? "Titus: in review"
+      : booking.titusApplication === "denied"
+        ? "Titus: declined"
+        : booking.titusStatus === "processing"
+          ? "Titus: processing"
+          : null;
 
   const total = booking.lineItems.reduce((sum, li) => sum + li.amount, 0);
   const location = [booking.address, booking.city, booking.state].filter(Boolean).join(", ") || "No address on file";
@@ -86,6 +95,8 @@ export function BookingDetailDialog({
         </DialogHeader>
 
         <StageSteps stage={booking.stage} />
+
+        {titusLabel && <p className="text-center text-xs text-muted-foreground">{titusLabel}</p>}
 
         {next && (
           <div className="flex flex-col gap-1">
