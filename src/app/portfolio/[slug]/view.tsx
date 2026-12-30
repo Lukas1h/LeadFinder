@@ -16,7 +16,8 @@ import { flyerTiers } from "@/lib/bookingMenu";
 import { inArea, type ShooterMarket } from "@/lib/markets";
 import { getMarkets } from "@/lib/marketsData";
 import { templateForLinkArea } from "@/lib/pageFacts";
-import { checklistServices, resolveMenu, SERVICE_LABELS, SERVICE_SHORT_LABELS, SOCIAL_KIT, type ResolvedMenu } from "@/lib/pricingMenu";
+import { Gift } from "lucide-react";
+import { checklistServices, resolveMenu, SERVICE_LABELS, SERVICE_SHORT_LABELS, SOCIAL_KIT, type MenuService, type ResolvedMenu } from "@/lib/pricingMenu";
 import { INSTAGRAM_URL } from "@/lib/siteUrls";
 
 // Same brand pairing as the main site and the client gallery: Noto Serif for
@@ -728,7 +729,10 @@ function MenuPricing({ menu }: { menu: ResolvedMenu }) {
 function AutoMenuPricing({ menu }: { menu: ResolvedMenu }) {
   const perks = ["Edited by hand, not AI", "Next morning turnaround"];
   const rows = checklistServices(menu.packages);
-  const hasPhotosOnly = menu.packages.some((p) => p.includes.length === 1);
+  // Photos is always the first card (the booking flow's package step), unless the menu already has a photos-only package.
+  const cards = menu.packages.some((p) => p.includes.length === 1)
+    ? menu.packages
+    : [{ key: "photos", name: "Photos", price: menu.photos, includes: ["photos"] as MenuService[], partsTotal: menu.photos, featured: false }, ...menu.packages];
   const main = menu.addOns.filter((a) => a.group !== "more");
   const more = menu.addOns.filter((a) => a.group === "more");
   const addOnPriceText = (a: ResolvedMenu["addOns"][number]) =>
@@ -764,8 +768,8 @@ function AutoMenuPricing({ menu }: { menu: ResolvedMenu }) {
           </li>
         ))}
       </ul>
-      <div className={`mt-[clamp(28px,4vw,40px)] grid gap-x-3 gap-y-6 ${menu.packages.length >= 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
-        {menu.packages.map((p) => (
+      <div className={`mt-[clamp(28px,4vw,40px)] grid gap-x-3 gap-y-6 ${cards.length >= 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+        {cards.map((p) => (
           <div
             key={p.key}
             className={`relative flex flex-col px-4 pb-5 ${p.featured ? "border-2 border-[#D67F1F] pt-7" : "border border-[#181A1C]/15 pt-5"}`}
@@ -797,22 +801,14 @@ function AutoMenuPricing({ menu }: { menu: ResolvedMenu }) {
                   </li>
                 );
               })}
-              <li className="flex gap-2 text-[#181A1C]/70">
-                <span className="w-3 shrink-0 text-center" aria-hidden>
-                  &#127873;
-                </span>
+              <li className="flex items-center gap-2 text-[#181A1C]/70">
+                <Gift className="size-3.5 shrink-0 text-[#D67F1F]" aria-hidden />
                 {SOCIAL_KIT.name} (free)
               </li>
             </ul>
           </div>
         ))}
       </div>
-      {!hasPhotosOnly && (
-        <div className="mt-5 flex items-baseline justify-between gap-4 border-b border-[#181A1C]/15 px-1 pb-4">
-          <p className="text-[16px] font-semibold">Photos only</p>
-          <p className="font-[family-name:var(--font-portfolio-serif)] whitespace-nowrap text-[22px] font-bold leading-none">{formatPrice(menu.photos)}</p>
-        </div>
-      )}
       {addOnList("Most listings add", main, false)}
       {addOnList("Also available", more, true)}
       <p className="mt-5 px-1 text-sm text-[#181A1C]/70">Pick à la carte and we&apos;ll always bill the lowest package price.</p>
