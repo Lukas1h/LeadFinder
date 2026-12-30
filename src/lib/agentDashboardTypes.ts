@@ -95,6 +95,8 @@ export interface DashboardBookingDetail extends DashboardBookingSummary {
   photoNames: string[];
   /** Dropbox video file names. */
   videoNames: string[];
+  /** "Link for MLS" per gallery video name. */
+  videoLinks: Record<string, { state: "ready"; url: string } | { state: "pending" }>;
   /** Approved reel / video media from booking_media (Blob URLs). */
   reels: { url: string; poster: string | null }[];
   /** Approved flyer files. */

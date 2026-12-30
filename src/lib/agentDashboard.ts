@@ -27,6 +27,7 @@ import {
 } from "@/lib/agentDashboardTypes";
 import type { BookingStage } from "@/lib/bookingStages";
 import { listGalleryMedia } from "@/lib/dropbox";
+import { loadVideoLinks } from "@/lib/youtube/links";
 import { MarketIndex } from "@/lib/markets";
 import { loadMarketDefs } from "@/lib/marketsData";
 import type { PortfolioPrices } from "@/lib/portfolioPrices";
@@ -623,6 +624,10 @@ export async function loadDashboardBooking(token: string, bookingId: string): Pr
       .orderBy(asc(bookingLineItems.createdAt)),
   ]);
   const gallery = await galleryFor(row.galleryToken, row.dropboxFolderLink);
+  const videoLinks = await loadVideoLinks(row.id, gallery.videos).catch((err) => {
+    console.error("agent dashboard: loading YouTube video links failed", err);
+    return {};
+  });
 
   const approved = mediaRows.filter((m) => m.status === "approved");
 
@@ -673,6 +678,7 @@ export async function loadDashboardBooking(token: string, bookingId: string): Pr
     galleryToken: row.galleryToken ?? null,
     photoNames: gallery.photos.map((photo) => photo.name),
     videoNames: gallery.videos.map((video) => video.name),
+    videoLinks,
     reels,
     flyers,
     kit,

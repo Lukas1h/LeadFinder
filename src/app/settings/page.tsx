@@ -14,6 +14,8 @@ import { EmailSourceCard } from "./EmailSourceCard";
 import { EmailAccountsCard } from "./EmailAccountsCard";
 import { NotificationsCard } from "./NotificationsCard";
 import { FollowUpSettingsCard } from "./FollowUpSettingsCard";
+import { YouTubeCard } from "./YouTubeCard";
+import { getYouTubeOverview } from "@/app/booked/youtubeActions";
 import { BuilderBrokersCard } from "./BuilderBrokersCard";
 import { listBuilderBrokerRows } from "@/lib/builderBrokers";
 import { ImportShortcutCard } from "./ImportShortcutCard";
@@ -43,7 +45,7 @@ async function SettingsContent() {
   const envSenderEmail = process.env.ICLOUD_EMAIL ?? null;
   // Independent of each other, so run them concurrently instead of paying
   // for a DB round trip followed by a separate Zillapi round trip.
-  const [sources, usage, followUpAfterDays, mailboxes, lines, mk, builderBrokers] = await Promise.all([
+  const [sources, usage, followUpAfterDays, mailboxes, lines, mk, builderBrokers, youtube] = await Promise.all([
     db.select().from(searchSources).orderBy(desc(searchSources.createdAt)),
     fetchAccountUsage(),
     getFollowUpAfterDays(),
@@ -51,6 +53,8 @@ async function SettingsContent() {
     loadLines(),
     getMarkets(),
     listBuilderBrokerRows(),
+    // Never lets a YouTube problem take Settings down.
+    getYouTubeOverview().catch(() => null),
   ]);
 
   const totalCount = sources.length + (inboxAddress ? 1 : 0);
@@ -80,6 +84,8 @@ async function SettingsContent() {
       <EmailAccountsCard accounts={mailboxes} envFallbackEmail={envSenderEmail} />
 
       <FollowUpSettingsCard followUpAfterDays={followUpAfterDays} />
+
+      <YouTubeCard overview={youtube} />
 
       <BuilderBrokersCard brokers={builderBrokers} />
 

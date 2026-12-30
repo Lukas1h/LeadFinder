@@ -52,6 +52,8 @@ const IMAGE_EXTENSION_RE = /\.(jpe?g|png|heic|heif|webp|gif|tiff?)$/i;
 const VIDEO_EXTENSION_RE = /\.(mp4|mov|m4v|webm)$/i;
 
 export interface GalleryPhoto {
+  /** Dropbox file id ("id:…"), for matching gallery videos to youtube_uploads rows. */
+  id?: string;
   name: string;
   pathLower: string;
 }
@@ -94,8 +96,8 @@ export async function listGalleryMedia(sharedLink: string): Promise<GalleryMedia
   for (;;) {
     for (const entry of res.result.entries) {
       if (entry[".tag"] !== "file" || !entry.path_lower) continue;
-      if (IMAGE_EXTENSION_RE.test(entry.name)) photos.push({ name: entry.name, pathLower: entry.path_lower });
-      else if (VIDEO_EXTENSION_RE.test(entry.name)) videos.push({ name: entry.name, pathLower: entry.path_lower });
+      if (IMAGE_EXTENSION_RE.test(entry.name)) photos.push({ id: entry.id, name: entry.name, pathLower: entry.path_lower });
+      else if (VIDEO_EXTENSION_RE.test(entry.name)) videos.push({ id: entry.id, name: entry.name, pathLower: entry.path_lower });
     }
     if (!res.result.has_more) break;
     const cursor = res.result.cursor;
@@ -110,6 +112,93 @@ export async function listGalleryMedia(sharedLink: string): Promise<GalleryMedia
   }
   listCache.set(sharedLink, { media, expiresAt: Date.now() + LIST_CACHE_TTL_MS });
   return media;
+}
+
+export interface DropboxVideoFile {
+  /** Dropbox file id ("id:…"). */
+  id: string;
+  name: string;
+  size: number;
+  contentHash: string;
+  serverModified: string;
+}
+
+/**
+ * The video files directly in a delivered gallery's shared folder (no
+ * subfolders), for YouTube auto-upload. Like listGalleryMedia, but carrying
+ * each file's stable id and content hash so a re-exported edit can be told
+ * apart from the version already uploaded.
+ */
+export async function listFolderVideoFiles(sharedLink: string): Promise<DropboxVideoFile[]> {
+  const dbx = getClient();
+  const files: DropboxVideoFile[] = [];
+  let res = await withDropboxRetry(() => dbx.filesListFolder({ path: "", shared_link: { url: sharedLink } }));
+  for (;;) {
+    for (const entry of res.result.entries) {
+      if (entry[".tag"] !== "file" || !VIDEO_EXTENSION_RE.test(entry.name)) continue;
+      let contentHash = entry.content_hash ?? "";
+      if (!contentHash) {
+        const meta = await withDropboxRetry(() => dbx.filesGetMetadata({ path: entry.id }));
+        if (meta.result[".tag"] === "file") contentHash = meta.result.content_hash ?? "";
+      }
+      files.push({
+        id: entry.id,
+        name: entry.name,
+        size: entry.size,
+        contentHash,
+        serverModified: entry.server_modified,
+      });
+    }
+    if (!res.result.has_more) break;
+    const cursor = res.result.cursor;
+    res = await withDropboxRetry(() => dbx.filesListFolderContinue({ cursor }));
+  }
+  return files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+export type DropboxFileVersion =
+  | { exists: true; name: string; size: number; contentHash: string; serverModified: string }
+  | { exists: false };
+
+function isDropboxPathNotFound(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as {
+    status?: number;
+    error?: {
+      ".tag"?: string;
+      path?: { ".tag"?: string };
+      error_summary?: string;
+      error?: { ".tag"?: string; path?: { ".tag"?: string } };
+    };
+  };
+  if (e.status !== 409) return false;
+  const body = e.error;
+  const inner = body?.error;
+  if (body?.[".tag"] === "path" && body.path?.[".tag"] === "not_found") return true;
+  if (inner?.[".tag"] === "path" && inner.path?.[".tag"] === "not_found") return true;
+  return typeof body?.error_summary === "string" && body.error_summary.startsWith("path/not_found");
+}
+
+/**
+ * One file's current Dropbox metadata by id, for YouTube uploads to notice a
+ * file moved out of the gallery folder or replaced by a re-export.
+ */
+export async function getFileVersion(fileId: string): Promise<DropboxFileVersion> {
+  try {
+    const res = await withDropboxRetry(() => getClient().filesGetMetadata({ path: fileId }));
+    const meta = res.result;
+    if (meta[".tag"] !== "file") return { exists: false };
+    return {
+      exists: true,
+      name: meta.name,
+      size: meta.size,
+      contentHash: meta.content_hash ?? "",
+      serverModified: meta.server_modified,
+    };
+  } catch (err) {
+    if (isDropboxPathNotFound(err)) return { exists: false };
+    throw err;
+  }
 }
 
 /**

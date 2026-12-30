@@ -1026,6 +1026,81 @@ export const bookingMedia = pgTable("booking_media", {
 export type BookingMediaKind = "social_kit" | "reel" | "video" | "flyer";
 export type BookingMedia = typeof bookingMedia.$inferSelect;
 
+/**
+ * YouTube auto-upload (2026-12-30, src/lib/youtube): one row per video file
+ * in a booking's delivered Dropbox gallery folder (bookings.dropbox_folder_link)
+ * and per version of it (content_hash), so the same file is never uploaded
+ * twice and a re-exported edit uploads as a new video. Lifecycle (`status`):
+ *   pending   — found in the folder, waiting for the uploader
+ *   uploading — a resumable upload session is open (`session_url`, bytes in
+ *               `uploaded_bytes`); a run that dies resumes there
+ *   uploaded  — `youtube_video_id` / `youtube_url` set; never uploaded again
+ *   failed    — gave up (`error_kind`: auth | quota | too_large | missing |
+ *               rejected | other, message in `last_error`); "Retry" sends it
+ *               back to pending, and resumes its session when one is open
+ *   ignored   — Lukas skipped it, or an older version replaced before upload
+ * `youtube_privacy` is what YouTube reports back; until it matches the
+ * requested privacy (an unaudited API project locks uploads private), agents
+ * aren't shown the link.
+ */
+export const YOUTUBE_UPLOAD_STATUSES = ["pending", "uploading", "uploaded", "failed", "ignored"] as const;
+export type YouTubeUploadStatus = (typeof YOUTUBE_UPLOAD_STATUSES)[number];
+export type YouTubePrivacy = "unlisted" | "public" | "private";
+export type YouTubeErrorKind = "auth" | "quota" | "too_large" | "missing" | "rejected" | "other";
+
+export const youtubeUploads = pgTable(
+  "youtube_uploads",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    bookingId: uuid("booking_id")
+      .notNull()
+      .references(() => bookings.id, { onDelete: "cascade" }),
+    /** Dropbox's stable file id ("id:…"): survives renames and moves inside the account. */
+    dropboxFileId: text("dropbox_file_id").notNull(),
+    /** Dropbox's content_hash of the version found; a new hash = a new version. */
+    contentHash: text("content_hash").notNull(),
+    /** File name in the gallery folder when found ("Video.mov"). */
+    fileName: text("file_name").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    status: text("status").$type<YouTubeUploadStatus>().notNull().default("pending"),
+    /** Privacy asked for at upload (app_settings.youtube_privacy then). */
+    requestedPrivacy: text("requested_privacy").$type<YouTubePrivacy>(),
+    title: text("title"),
+    /** The resumable upload session (a capability URL, valid about a week). Cleared once uploaded. */
+    sessionUrl: text("session_url"),
+    sessionStartedAt: timestamp("session_started_at", { withTimezone: true }),
+    uploadedBytes: bigint("uploaded_bytes", { mode: "number" }).notNull().default(0),
+    youtubeVideoId: text("youtube_video_id"),
+    youtubeUrl: text("youtube_url"),
+    /** Privacy YouTube reports for the video (see the table comment). */
+    youtubePrivacy: text("youtube_privacy").$type<YouTubePrivacy>(),
+    /** null = not tried yet, "set", "skipped" (no hero photo), "failed". */
+    thumbnailStatus: text("thumbnail_status"),
+    /** Tries that ended in an error (transient ones are retried automatically up to a cap). */
+    attempts: integer("attempts").notNull().default(0),
+    errorKind: text("error_kind").$type<YouTubeErrorKind>(),
+    lastError: text("last_error"),
+    /** Don't touch before this (quota reset, backoff, a file still settling). */
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    /** A run's claim: another run leaves the row alone until this passes. */
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    /** Pasted by Lukas instead of uploaded (a video he'd already put up by hand). */
+    manual: boolean("manual").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    uploadedAt: timestamp("uploaded_at", { withTimezone: true }),
+    privacyCheckedAt: timestamp("privacy_checked_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("youtube_uploads_version").on(t.bookingId, t.dropboxFileId, t.contentHash),
+    uniqueIndex("youtube_uploads_video_id").on(t.youtubeVideoId),
+    index("youtube_uploads_status").on(t.status),
+  ],
+);
+
+export type YouTubeUpload = typeof youtubeUploads.$inferSelect;
+export type NewYouTubeUpload = typeof youtubeUploads.$inferInsert;
+
 // Things for Lukas to do on a given day — "they said call Tuesday" — shown
 // on the Schedule page alongside bookings (jobDate) and listing follow-ups
 // (listings.followUpAt). date/time are plain wall-clock Pacific values
@@ -1147,6 +1222,11 @@ export const appSettings = pgTable("app_settings", {
   // the ids: each card is built live (status, price) like the builder's.
   // Null or empty = the three newest finished jobs (lib/siteListings.ts).
   siteListingIds: uuid("site_listing_ids").array(),
+
+  // YouTube auto-upload (src/lib/youtube): the privacy every new upload asks
+  // for. "unlisted" (default) keeps MLS links working without listing the
+  // video on the channel; "public" or "private" are the other choices.
+  youtubePrivacy: text("youtube_privacy").$type<YouTubePrivacy>().notNull().default("unlisted"),
 });
 
 export type AppSettings = typeof appSettings.$inferSelect;

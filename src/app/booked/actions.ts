@@ -27,6 +27,7 @@ import { parseUserAgent } from "@/lib/galleryViews";
 import { getOrAssignInvoiceNumber } from "@/lib/invoice";
 import { cancelSquareInvoice, syncSquareInvoice } from "@/lib/squareInvoice";
 import { listGalleryMedia } from "@/lib/dropbox";
+import { queueBookingVideos } from "@/lib/youtube/links";
 import { getOrCreateAgentDashboard } from "@/lib/agentDashboard";
 import { CARD_PHOTOS, listingCardPhotoNames } from "@/lib/listingCardPhotos";
 import type { BookingWithDetails } from "./BookedList";
@@ -521,6 +522,8 @@ export async function getOrAssignGalleryToken(bookingId: string): Promise<string
   // the rest of the booking (line items, lockbox code, notes).
   const token = randomBytes(24).toString("base64url");
   await db.update(bookings).set({ galleryToken: token }).where(eq(bookings.id, bookingId));
+  // A freshly delivered gallery may have videos waiting to go to YouTube.
+  after(() => queueBookingVideos(bookingId));
   // Making the gallery is what puts the invoice in front of the client, so the
   // booking moves to "invoice sent" (never backwards, and never on a re-open).
   await advanceBookingTo(bookingId, "invoice_sent");

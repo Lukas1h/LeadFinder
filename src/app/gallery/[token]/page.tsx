@@ -13,6 +13,8 @@ import { recordGalleryEvent } from "@/lib/galleryViews";
 import { byGalleryToken } from "@/lib/galleryToken";
 import { GALLERY_ORIGIN, INSTAGRAM_URL } from "@/lib/siteUrls";
 import { GalleryPhotoGrid } from "./GalleryPhotoGrid";
+import { loadVideoLinks, type VideoLink } from "@/lib/youtube/links";
+import { MlsLink } from "@/app/a/[token]/MlsLink";
 
 // The root layout's MobileHeader/BottomTabBar read usePathname(), which
 // can't be prerendered into an instant static shell for a dynamic [token]
@@ -131,9 +133,10 @@ function GalleryShell({ greeting, children }: { greeting: string; children: Reac
  * One video: the native player (streams and seeks from Dropbox via the video
  * route's direct link) plus its own download, so nobody needs the whole zip
  * for one clip. The poster is Dropbox's thumbnail of the video; "#t=0.1"
- * makes iOS paint the first frame if that thumbnail isn't available.
+ * makes iOS paint the first frame if that thumbnail isn't available. `link`
+ * is its YouTube "Link for MLS" (lib/youtube/links.ts), when one exists.
  */
-function GalleryVideo({ token, name }: { token: string; name: string }) {
+function GalleryVideo({ token, name, link }: { token: string; name: string; link?: VideoLink }) {
   const src = `/api/gallery/${token}/video?name=${encodeURIComponent(name)}`;
   const poster = `/api/gallery/${token}/thumbnail?name=${encodeURIComponent(name)}&size=w2048h1536`;
   return (
@@ -156,6 +159,7 @@ function GalleryVideo({ token, name }: { token: string; name: string }) {
           Download video
         </a>
       </div>
+      {link && <MlsLink link={link} variant="gallery" />}
     </div>
   );
 }
@@ -239,6 +243,8 @@ export default async function GalleryPage({
   }
 
   const { photos, videos } = await listGalleryMedia(booking.dropboxFolderLink);
+  // A YouTube hiccup must never take the gallery down: no links is fine.
+  const videoLinks: Record<string, VideoLink> = videos.length > 0 ? await loadVideoLinks(booking.id, videos).catch(() => ({})) : {};
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const counts = [
     photos.length > 0 || videos.length === 0 ? plural(photos.length, "photo") : null,
@@ -270,7 +276,7 @@ export default async function GalleryPage({
       {videos.length > 0 && (
         <div className="w-full flex flex-col gap-6 mb-8">
           {videos.map((video) => (
-            <GalleryVideo key={video.name} token={token} name={video.name} />
+            <GalleryVideo key={video.name} token={token} name={video.name} link={videoLinks[video.name]} />
           ))}
         </div>
       )}

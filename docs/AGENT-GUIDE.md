@@ -108,7 +108,7 @@ before calling it. The main ones:
 | Messages | `GET messages`, `messages/search?q=` (history by name or phone digits, all time), `messages/[id]`, `messages/[id]/reply`, `messages/[id]/samples`, `messages/[id]/quick-actions/[presetId]`, `presets`, `presets/[id]/variants` |
 | Bookings | `GET bookings` (buckets), `bookings/[id]`, `bookings/[id]/shot`, `bookings/[id]/complete`, `bookings/[id]/reopen`, `bookings/[id]/invoice`, `bookings/[id]/invoice-sent`, `bookings/[id]/airspace`, `bookings/gallery-visits`; PATCH `bookings/[id]` takes `dateTentative`, `dropboxFolderLink`, and the booleans `showcase`/`stagingRequestsEnabled`/`hidePayOnline` (a body of only those booleans skips the full rewrite) |
 | Schedule | `GET schedule`, `reminders`, `reminders/[id]`, `reminders/[id]/done`, `schedule/follow-ups/[listingId]/dismiss` and `/restore` |
-| Activity | `GET activity` (read-only; `?days=` default 14, `?agent=` name filter): one timeline across interactions, message sends/responds, gallery views, portfolio sessions/events and booking milestones, plus attention items — invoices waiting for payment with each job's last gallery view, jobs shot but not invoiced, and open reminders. No pipeline, follow-up feeds or reply triage. For the assistant's periodic check-ins. |
+| Activity | `GET activity` (read-only; `?days=` default 14, `?agent=` name filter): one timeline across interactions, message sends/responds, gallery views, portfolio sessions/events and booking milestones, plus attention items — invoices waiting for payment with each job's last gallery view, jobs shot but not invoiced, and open reminders, and YouTube uploads that failed or came back locked private (`youtubeFailed`). No pipeline, follow-up feeds or reply triage. For the assistant's periodic check-ins. |
 | Follow Up | `GET follow-up` (feeds, stats, day/week counter) |
 | Finances | `GET finances`, `finances/trips`, `finances/expenses`, `finances/jobs`, `finances/taxes`, `finances/settings`, `finances/profit-first` (GET report, PATCH `{ profit, ownerPay, tax, opex }`), `finances/receipts/read` |
 | Portfolio pages | `portfolio-links`, `portfolio-links/[id]`, `/prefill`, `/catalog`, `/images`, `/overview` |
@@ -2087,7 +2087,7 @@ in the inbox), or `live`. Nothing flips a market's mode except Lukas.
 booking's own), `contact_agent_id`, `job_date`, `date_tentative`,
 `lockbox_code`, `notes`, line items in `booking_line_items` (`description`,
 `amount` in whole dollars, negative for a deduction; the total is their sum), `dropbox_folder_link`,
-`dropbox_upload_link` / `dropbox_upload_path` / `upload_token` (a shooter's raw-file folder and upload page), `media_share_link` / `media_share_link_at` (a Dropbox/Drive link a shooter pasted instead; the copy is tracked in `media_imports` / `media_import_files`), `gallery_token`,
+`dropbox_upload_link` / `dropbox_upload_path` / `upload_token` (a shooter's raw-file folder and upload page), `media_share_link` / `media_share_link_at` (a Dropbox/Drive link a shooter pasted instead; the copy is tracked in `media_imports` / `media_import_files`), `gallery_token`, (the gallery folder's videos go to YouTube: `youtube_uploads`, see **YouTube auto-upload**),
 `invoice_number`, `square_invoice_id` / `square_invoice_url`,
 `paid_at`, and the hours columns.
 
@@ -2364,6 +2364,154 @@ tentative day: "You asked for <the days they picked>. We'll confirm"), upcoming 
 bar filling from shoot to deadline with time left), late (past 10:00 and not
 delivered: neutral "final touches", never a negative countdown), delivered
 (gallery has photos). Tests: `npx tsx --test scripts/test-photo-delivery.mts`.
+
+#### Booking media: where every file lives (audit 2026-12-30)
+
+One booking's media is spread over four stores. Nothing ties them together
+except the booking id (and, for Dropbox, the shared link on the booking).
+
+| Media | Where the bytes are | How the booking points at it | Shown on |
+|---|---|---|---|
+| Delivered photos | Dropbox folder behind `bookings.dropbox_folder_link` (a shared-folder **link**, no path or folder id stored) | that link + `gallery_token` (gallery live once set) | client gallery, share view, agent dashboard, listing cards (`highlight_photos`) — listed live, cached 60 s (`listGalleryMedia`) |
+| Delivered videos (walkthrough film, social cut, drone) | same folder, top level, any of `.mp4 .mov .m4v .webm` | same | gallery (player + download), dashboard Video tab; YouTube copies in `youtube_uploads` |
+| Raw shooter files | `<DROPBOX_JOBS_ROOT>/<address>/1 Shooter Upload` (`dropbox_upload_path`); legacy `/Media Uploads/<address>`; pasted Drive/Dropbox links copied in via `media_imports` | `dropbox_upload_path`, `upload_token`, `media_share_link` | booking dialog upload status only |
+| Social kit | Vercel Blob `kits/<bookingId>/<mediaId>/…` (source); a copy in `<gallery folder>/Social/` made by `scripts/sync-kit-dropbox.mts` | `booking_media` kind `social_kit` | dashboard Social tab; the Dropbox copy only through the gallery zip |
+| Reels / films / flyers made outside Dropbox | Vercel Blob URLs | `booking_media` kind `reel` / `video` (`data.url`) / `flyer` (`data.files`), `approved` to show | dashboard only |
+| Thumbnails | none stored: Dropbox thumbnails on demand (`/api/gallery/<token>/thumbnail`) | — | everywhere |
+| YouTube links | YouTube | `youtube_uploads` (since 2026-12-30; before that only pasted into texts by hand) | dashboard + gallery "Link for MLS" |
+
+Findings (severity; none block YouTube upload, which keys on the Dropbox file id):
+
+1. **Folder roots drifted (low).** Aug–Oct galleries are top-level nicknamed
+   folders (`/Wingfoot`, `/SouthBank`, `/Arline Way`); Nov on they're
+   `/Real Estate Galleries/<name>`, where names drift too (`122 Lebleu`, `55th
+   St`, `Umpqua`, a client's name, three `test` folders). The app never reads
+   the path, only the link, so this only hurts humans. Follow-up: store the
+   folder id/path next to the link when it's set.
+2. **Old gallery links are public *edit* links (medium).** At least the Aug/Sept
+   ones (`/Wingfoot`, `/SouthBank`) are `access_level: edit`, audience public;
+   newer ones are view-only. Anyone holding the raw Dropbox link could change
+   delivered files. Follow-up: re-share them view-only and update the column.
+3. **Video naming has no convention (low).** `Video.mov`, `video.mp4`,
+   `Timeline 1.mp4`, `Social.mov`, `Full Length.mov`. Horizontal and vertical
+   cuts are only told apart by name, so YouTube titles say "Social Video" only
+   when the name has social/reel/short/vertical/story ("Drone Video" for
+   drone/aerial), else "Video Tour". Follow-up: export as `Video Tour.mov` /
+   `Social Reel.mov`.
+4. **Videos outside any booking (low).** `/Arline Way/Timeline 1.mp4`,
+   `/Summit Sky/Social.mov`, `/Southview/*.mov` (another account's shared
+   namespace) and `/Trucks` aren't any booking's gallery, so nothing tracks them.
+5. **Two video systems on the dashboard (medium).** The Video tab merges
+   Dropbox gallery videos with approved `booking_media` reel/video Blob URLs;
+   the client gallery shows only the Dropbox ones. And `booking_media` kind
+   `video` doubles as an **add-on request** (a draft with `{label, price,
+   requested}` and no url, written by `/api/a/<token>/addons` for a *listing
+   reel*), while the schema comment says requests/reels are `reel`. Follow-up:
+   record reel requests as `reel` (or in `booking_requests`), and deliver all
+   finished video through the gallery folder so one place feeds both views.
+6. **Social kit lives twice (low).** Blob is the source; the Dropbox `Social/`
+   copy is synced by hand and goes stale after an agent edits a post.
+7. **Completed jobs with no media record (low).** 425 W Maple St, 321 Arcadia
+   Dr, 535 Oak Terrace: paid, no gallery folder (delivered outside the app).
+8. **No delivery email exists.** Delivery is "Copy gallery link" (texted by
+   Lukas), which also moves the booking to `invoice_sent`. So the YouTube link
+   reaches agents through the gallery page and the dashboard, not an email.
+9. **Dropbox secrets are Vercel-sensitive:** `DROPBOX_*` don't come down with
+   `vercel env pull`, so nothing Dropbox runs locally; use the production
+   dry run below to see real folders.
+
+#### YouTube auto-upload (2026-12-30)
+
+Agents need a YouTube link for the MLS. Videos in a booking's delivered
+gallery folder upload to Lukas's channel and show as a copyable **Link for
+MLS** under each video on the agent dashboard (Video tab, and the Overview's
+Video card) and the client gallery. Code: `src/lib/youtube/` (`pipeline.ts`
+the state machine, `meta.ts` titles/descriptions, `googleClient.ts`,
+`dropboxSource.ts`, `store.ts`, `links.ts`), table `youtube_uploads` (see its
+schema comment for the statuses), setting `app_settings.youtube_privacy`.
+
+- **Inert without credentials.** `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`,
+  `YOUTUBE_REFRESH_TOKEN` (Vercel env, production; never in the DB or logs).
+  Missing any → `youtubeDeps()` is null: the cron answers `{enabled:false}`,
+  delivery hooks do nothing, no rows, no links. Optional: `YOUTUBE_AUTO_SINCE`
+  (ISO date, default 2026-12-30), `YOUTUBE_OAUTH_ORIGIN` (override the OAuth
+  redirect origin).
+- **Detection** (`detectBookingVideos`): top-level video files in the gallery
+  folder, keyed by Dropbox file id + `content_hash` (unique per booking), so a
+  file is never queued twice, a rename isn't a new video, and a re-export is a
+  new version (an older version that hadn't uploaded yet is marked `ignored`;
+  one already on YouTube is left alone). A file saved < 5 min ago waits.
+- **Triggers.** (1) Delivery: a new gallery token (`getOrAssignGalleryToken`,
+  web or Flambient) or a swapped folder on a live gallery runs detect + upload
+  in `after()`. (2) **Sweep**: `/api/cron/youtube-uploads` every 10 min
+  (`vercel.json`) re-checks galleries delivered since `YOUTUBE_AUTO_SINCE` and
+  in the last 60 days, continues uploads, and re-checks privacy. A sweep, not
+  Dropbox webhooks: webhooks fire per account with no folder, need a cursor
+  per folder and a public endpoint, and a 10-minute delay doesn't matter for
+  an MLS link. Older galleries (videos Lukas already put up by hand) are only
+  touched from the booking dialog. (3) Manual: booking dialog → YouTube.
+- **Upload.** `videos.insert`, resumable, 8 MiB chunks streamed from a Dropbox
+  temporary link (Range reads) through the function to YouTube; the session
+  URL is saved **before** the first byte and `uploaded_bytes` after each chunk,
+  so a run that hits its 260 s budget or dies resumes where it was, and one
+  that died after YouTube finished recovers the id by querying the session
+  instead of uploading again. A row with `youtube_video_id` is never uploaded
+  again, by Retry or anything else. `notifySubscribers=false`, category 22,
+  not made for kids. Thumbnail = the booking's first highlight photo (else
+  first gallery photo), best-effort.
+- **Title/description** (`meta.ts`): "<address>, <city>, <state> | Video Tour"
+  (numbered when two share a label), description "<label> of <address>.
+  Filmed <Month YYYY> by Hahn Media…" + lukashahn.media. Nothing about the
+  agent.
+- **Privacy**: Settings → YouTube, default **unlisted** (MLS links work, the
+  channel stays clean). YouTube reports back what it actually set; agents see
+  a link only when it's unlisted/public (or Lukas pasted it). **An API project
+  that hasn't passed YouTube's compliance audit gets every upload locked
+  private**; those rows show "YouTube set this video to private" in the dialog
+  and the activity feed, and the sweep retries setting the requested privacy
+  every 6 h (Retry re-checks at once).
+- **Failures** (`error_kind`): `auth` (token missing/revoked → reconnect),
+  `quota` (waits until 00:05 Pacific, not counted as a try), `too_large`
+  (> 256 GB), `missing` (file moved out of Dropbox / gallery removed / video
+  deleted on YouTube), `rejected` (YouTube refused the metadata or file),
+  `other` (network/5xx: retried with backoff, `failed` after 5 tries). They
+  show in the booking dialog's YouTube section, Settings → YouTube, and the
+  activity API's `attention.youtubeFailed` (with privacy-locked uploads);
+  agents only ever see "Preparing your YouTube link…". No push.
+- **Booking dialog → YouTube** (`src/app/booked/YouTubeSection.tsx`, actions
+  in `youtubeActions.ts`): per video status/progress, Copy/Open, **Retry**,
+  **Skip** (`ignored`), **Paste link** (attach a video Lukas uploaded by hand:
+  `manual`, never re-uploaded), **Find videos** (detect now; works before the
+  token exists, rows then wait as pending).
+- **Settings → YouTube** (`YouTubeCard.tsx`): connected or which env vars are
+  missing, **Connect YouTube** (→ `/api/youtube/oauth/start`, admin session;
+  scope `https://www.googleapis.com/auth/youtube`, offline, consent), privacy,
+  counts and failures. The callback (`/api/youtube/oauth/callback`) shows the
+  channel name and the refresh token **once** with the `vercel env add`
+  command; it stores nothing.
+- **Dry runs.** No network: `npx tsx scripts/youtube-dry-run.mts` (fake
+  Dropbox + fake YouTube + in-memory store, end to end, asserts 2 uploads and
+  no duplicates). Real folders, no writes, works before the token:
+  `curl -H "Authorization: Bearer $CRON_SECRET" "https://realestate.lukashahn.art/api/cron/youtube-uploads?dryRun=1[&booking=<uuid>]"`
+  lists each video, whether it's tracked, and the title/description it would
+  get. Tests: `npx tsx --test scripts/test-youtube.mts`.
+- **Quota**: 10,000 units/day by default; check the project's Quotas page for
+  what `videos.insert` costs (it decides uploads/day). A quota hit just waits
+  for the reset.
+
+Google Cloud setup (once): project → enable **YouTube Data API v3** → OAuth
+consent screen: External, app name, Lukas's email, add the scope above,
+**Publish app → In production** (in Testing, refresh tokens die after 7 days;
+an unverified app just shows a warning to Lukas, the only user) → Credentials
+→ OAuth client ID, type **Web application**, authorized redirect URI
+`https://realestate.lukashahn.art/api/youtube/oauth/callback` (plus
+`http://localhost:3000/api/youtube/oauth/callback` for local) → put the id and
+secret in Vercel production env as `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET`,
+redeploy → Settings → YouTube → Connect YouTube (pick the Hahn Media channel)
+→ add the shown token as `YOUTUBE_REFRESH_TOKEN`, redeploy. Then file the
+**YouTube API Services audit** form (support.google.com/youtube/contact/yt_api_form)
+to lift the private lock, and phone-verify the channel (custom thumbnails,
+videos over 15 min).
 
 Booking credit: `attributeBookingToSend()` in `src/lib/agentIdentity.ts`
 links a booking to the outreach send that won it.

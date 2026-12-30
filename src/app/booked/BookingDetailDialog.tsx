@@ -13,6 +13,7 @@ import { HighlightPhotosButton } from "./HighlightPhotosButton";
 import { ShowcaseToggle } from "./ShowcaseToggle";
 import { GalleryActivity } from "./GalleryActivity";
 import { AirspaceSection } from "./AirspaceSection";
+import { YouTubeSection } from "./YouTubeSection";
 import { ShooterSection } from "./ShooterSection";
 import { ListingRow } from "@/app/ListingRow";
 import { AgentRow } from "@/app/AgentRow";
@@ -165,6 +166,8 @@ export function BookingDetailDialog({
         </div>
 
         <AirspaceSection booking={booking} />
+
+        {booking.dropboxFolderLink && <YouTubeSection booking={booking} />}
 
         {booking.lineItems.length > 0 && (
           <div className="border-t pt-3">

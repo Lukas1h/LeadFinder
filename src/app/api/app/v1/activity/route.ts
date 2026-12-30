@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq, gte, inArray, isNull, max, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, max, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentInteractions,
@@ -17,6 +17,7 @@ import {
   portfolioSessions,
   reminders,
   replyRuns,
+  youtubeUploads,
 } from "@/db/schema";
 import { requireAppAuth } from "@/lib/appApiAuth";
 import { groupBookings, loadBookingsWithDetails } from "@/app/booked/data";
@@ -54,9 +55,9 @@ import { formatDuration } from "@/lib/bridgeEvents";
  * that the activity alone doesn't surface: invoices out but not paid (with
  * each job's last gallery view, so "has she even looked?" is answered in the
  * same call), jobs shot but not invoiced yet, auto-reply runs currently
- * flagged for Lukas, and the latest nightly text check per phone when it
- * found missing texts or failed. Open reminders are included for the same
- * reason.
+ * flagged for Lukas, the latest nightly text check per phone when it found
+ * missing texts or failed, and failed or stalled YouTube uploads. Open
+ * reminders are included for the same reason.
  *
  * Read-only. Nothing here sends, schedules or otherwise contacts anyone.
  *
@@ -441,6 +442,49 @@ export async function GET(req: Request) {
       .orderBy(desc(bridgeEvents.at))
       .limit(1000),
   ]);
+
+  const youtubeFailed = agentFilter
+    ? []
+    : (
+        await db
+          .select({
+            id: youtubeUploads.id,
+            bookingId: youtubeUploads.bookingId,
+            listingAddress: listings.address,
+            bookingAddress: bookings.address,
+            fileName: youtubeUploads.fileName,
+            status: youtubeUploads.status,
+            errorKind: youtubeUploads.errorKind,
+            lastError: youtubeUploads.lastError,
+            updatedAt: youtubeUploads.updatedAt,
+          })
+          .from(youtubeUploads)
+          .leftJoin(bookings, eq(bookings.id, youtubeUploads.bookingId))
+          .leftJoin(listings, eq(listings.id, bookings.listingId))
+          .where(
+            or(
+              eq(youtubeUploads.status, "failed"),
+              // On YouTube but not as asked (e.g. locked private), or deleted there.
+              and(eq(youtubeUploads.status, "uploaded"), isNotNull(youtubeUploads.lastError)),
+              and(
+                inArray(youtubeUploads.status, ["pending", "uploading"]),
+                isNotNull(youtubeUploads.errorKind),
+                lt(youtubeUploads.updatedAt, new Date(now.getTime() - 60 * 60 * 1000)),
+              ),
+            ),
+          )
+          .orderBy(desc(youtubeUploads.updatedAt))
+          .limit(20)
+      ).map((r) => ({
+        id: r.id,
+        bookingId: r.bookingId,
+        address: r.listingAddress ?? r.bookingAddress ?? "",
+        fileName: r.fileName,
+        status: r.status,
+        errorKind: r.errorKind,
+        lastError: r.lastError,
+        updatedAt: r.updatedAt,
+      }));
 
   const gallery = galleryRows
     .map((r) => ({ r, ua: parseUserAgent(r.userAgent) }))
@@ -953,6 +997,7 @@ export async function GET(req: Request) {
       openReminders,
       flaggedReplies,
       textCheck,
+      youtubeFailed,
     },
   });
 }

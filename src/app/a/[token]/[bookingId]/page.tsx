@@ -9,6 +9,7 @@ import { PhotoGrid } from "../PhotoGrid";
 import { KitGrid } from "../KitGrid";
 import { AddOns } from "../AddOns";
 import { DeliveryCountdown } from "../DeliveryCountdown";
+import { MlsLink } from "../MlsLink";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -34,6 +35,8 @@ export default async function BookingPage({ params }: Params) {
   const hasVideo = !!b.galleryToken && b.videoNames.length > 0;
   const hasKit = !!b.kit && b.kit.posts.length > 0;
   const hasAnyVideo = hasVideo || b.reels.length > 0;
+  // The Overview's Video card offers the first ready YouTube link.
+  const firstReadyLink = hasVideo ? b.videoNames.map((n) => b.videoLinks[n]).find((l) => l?.state === "ready") : undefined;
   const zip = (what: string) => `/api/a/${token}/${b.id}/download?what=${what}`;
   const sections = [
     { id: "overview", label: "Overview", show: true },
@@ -223,6 +226,11 @@ export default async function BookingPage({ params }: Params) {
                       loading="lazy"
                       className="aspect-video w-full rounded-md bg-muted object-cover ring-1 ring-foreground/5"
                     />
+                    {firstReadyLink && (
+                      <div className="mt-3">
+                        <MlsLink link={firstReadyLink} />
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
               )}
@@ -289,6 +297,7 @@ export default async function BookingPage({ params }: Params) {
                                 </a>
                               </Button>
                             </div>
+                            {b.videoLinks[name] && <MlsLink link={b.videoLinks[name]} />}
                           </div>
                         );
                       })}
