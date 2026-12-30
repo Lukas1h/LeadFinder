@@ -55,7 +55,7 @@ const sheets = new Map<string, string | null>(); // market → base64 PDF, null 
 let regularSheet: string | null = null;
 if (regular) {
   const page = await browser.newPage();
-  await page.setContent(pricingSheetHtml(mk.prices("local"), { featured: true }), { waitUntil: "load" });
+  await page.setContent(pricingSheetHtml(mk.prices("local"), { featured: true, menu: mk.pricingMenu("local") }), { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
   const pdf = Buffer.from(await page.pdf({ format: "Letter", printBackground: true }));
   await page.close();
