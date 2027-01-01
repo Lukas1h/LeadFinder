@@ -15,8 +15,8 @@ import type {
 /** States where Titus doesn't write pay-at-close agents (regional availability). */
 export const TITUS_UNSUPPORTED_AGENT_STATES = ["ND", "RI", "SD", "VT"];
 
-/** Lukas's policy (2026-12-30): no pay at close in California markets for now. */
-export const TITUS_HIDDEN_STATES = ["CA"];
+/** California enabled Jan 1, 2027 after Titus confirmed CA eligibility. */
+export const TITUS_HIDDEN_STATES: string[] = [];
 
 const norm = (state: string | null | undefined): string => (state ?? "").trim().toUpperCase();
 

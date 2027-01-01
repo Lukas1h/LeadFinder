@@ -2577,13 +2577,11 @@ refresh a checkout), routes `POST /api/a/<token>/titus` and
     paid — Lukas sees it in the Titus dashboard and uses "Mark paid".
   - **`off`**: neither → no button, no prompts, nothing.
 - **Who sees it** (`eligibility.ts`): Oregon markets (Local, Regional,
-  Portland incl. its WA towns, Coast). Hidden in **California** (Sacramento,
-  Southern California) by Lukas's call — Titus's own rule is that a CA
-  business/home/listing needs home *and* listing in CA, and Titus Lending
-  doesn't originate in CA, so we keep it off until he decides otherwise
-  (`TITUS_HIDDEN_STATES`). Also hidden in Titus's unsupported agent states
-  (ND, RI, SD, VT). A booking's state = its listing's, else its own, else the
-  agent's market; unknown → hidden.
+  Portland incl. its WA towns, Coast) and **California** (Sacramento,
+  Southern California; enabled Jan 1, 2027 after Titus confirmed CA
+  eligibility). `TITUS_HIDDEN_STATES` is currently empty. Also hidden in
+  Titus's unsupported agent states (ND, RI, SD, VT). A booking's state = its
+  listing's, else its own, else the agent's market; unknown → hidden.
 - **Agent dashboard** (`/a/<token>/<bookingId>`, Invoice tab; rules in
   `paymentActions`): unpaid → **Pay now online** (the Square invoice's
   `public_url`; hidden when the booking has no Square copy yet — Lukas makes

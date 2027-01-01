@@ -201,8 +201,8 @@ test("eligibility: state and market rules", () => {
   assert.equal(titusStateAllowed("RI"), false);
   assert.equal(titusStateAllowed("SD"), false);
   assert.equal(titusStateAllowed("VT"), false);
-  assert.equal(titusStateAllowed("CA"), false);
-  assert.equal(titusStateAllowed(" ca "), false);
+  assert.equal(titusStateAllowed("CA"), true);
+  assert.equal(titusStateAllowed(" ca "), true);
   assert.equal(titusStateAllowed(""), false);
   assert.equal(titusStateAllowed(null), false);
   assert.equal(titusStateAllowed(undefined), false);
@@ -213,9 +213,9 @@ test("eligibility: state and market rules", () => {
   assert.equal(titusMarketAllowed({ state: "OR", states: ["WA"] }), true);
   assert.equal(titusMarketAllowed({ state: "WA", states: ["OR"] }), true);
   assert.equal(titusMarketAllowed({ state: "OR", states: ["ND"] }), true);
-  assert.equal(titusMarketAllowed({ state: "CA" }), false);
-  assert.equal(titusMarketAllowed({ state: "CA", states: ["OR"] }), false);
-  assert.equal(titusMarketAllowed({ state: "OR", states: ["CA"] }), false);
+  assert.equal(titusMarketAllowed({ state: "CA" }), true);
+  assert.equal(titusMarketAllowed({ state: "CA", states: ["OR"] }), true);
+  assert.equal(titusMarketAllowed({ state: "OR", states: ["CA"] }), true);
   assert.equal(titusMarketAllowed({ state: "ND" }), false);
 });
 
